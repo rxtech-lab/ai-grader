@@ -13,6 +13,13 @@ import {
   type Submission,
 } from "./schema";
 import z from "zod";
+import {
+  compileAndDeploySolidity,
+  callSolidityFunction,
+  getEventsFromContract,
+  isAnvilRunning,
+  type User,
+} from "./solidity";
 
 const questionJsonSchema = z.toJSONSchema(questionSchema);
 
@@ -49,11 +56,18 @@ For each coding question, you will receive:
    - If code has runtime errors: evaluate the logic and syntax, give partial credit for correct approach
    - If execution fails due to missing dependencies, use installDependencies first and retry
 
-2. **For other languages (Solidity, Rust, Go, etc.):**
+2. **For Solidity smart contracts:**
+   - Use the deploySolidity tool to compile and deploy the student's contract to a local Anvil blockchain
+   - Use the callContractFunction tool to test contract functions with various inputs
+   - Use the getContractEvents tool to verify events were emitted correctly
+   - If Anvil is not running, grade based on static analysis of the code
+   - Check for common vulnerabilities (reentrancy, overflow, access control)
+   - Use different users (user1-user6) to test multi-party scenarios (e.g., token transfers between accounts)
+
+3. **For other languages (Rust, Go, etc.):**
    - Perform static analysis of syntax correctness
    - Evaluate logical correctness against requirements
    - Check for proper use of language idioms and best practices
-   - For Solidity specifically: check for common vulnerabilities (reentrancy, overflow, access control)
 
 **Partial Credit Guidelines for Coding:**
 - 100%: Code runs correctly, produces expected output, follows best practices
@@ -222,10 +236,160 @@ export const executeCodeTool = (sandbox: Sandbox) =>
     },
   });
 
+// User type for Solidity tools
+const userSchema = z.enum([
+  "user1",
+  "user2",
+  "user3",
+  "user4",
+  "user5",
+  "user6",
+]);
+
+// Tool 3: Deploy Solidity Contract (runs on host machine, not in sandbox)
+export const deploySolidityTool = (abi: string | null) =>
+  tool({
+    name: "deploySolidity",
+    description:
+      "Compile and deploy a Solidity smart contract to a local Anvil blockchain. Returns the deployed contract address and ABI. The ABI should be saved and passed to callContractFunction and getContractEvents tools for subsequent interactions. Use different users (user1-user6) to test multi-party scenarios.",
+    inputSchema: z.object({
+      code: z
+        .string()
+        .describe("The complete Solidity source code to compile and deploy"),
+      user: userSchema.describe(
+        "The user account to deploy from (user1-user6)"
+      ),
+    }),
+    execute: async ({ code, user }) => {
+      // Check if Anvil is running
+      const anvilRunning = await isAnvilRunning();
+      if (!anvilRunning) {
+        return {
+          success: false,
+          error:
+            "Anvil blockchain is not running. Cannot test Solidity code execution. Please grade based on static analysis.",
+          contractAddress: null,
+          abi: null,
+        };
+      }
+
+      try {
+        const { contractAddress, abi: compiledAbi } =
+          await compileAndDeploySolidity(code, user as User);
+        abi = compiledAbi;
+        return {
+          success: true,
+          contractAddress,
+          message: `Contract deployed successfully at ${contractAddress}`,
+        };
+      } catch (error) {
+        return {
+          success: false,
+          error: error instanceof Error ? error.message : String(error),
+          contractAddress: null,
+          abi: null,
+        };
+      }
+    },
+  });
+
+// Tool 4: Call Contract Function (runs on host machine, not in sandbox)
+export const callContractFunctionTool = (abi: string | null) =>
+  tool({
+    name: "callContractFunction",
+    description:
+      "Call a function on a deployed Solidity contract. For view/pure functions, returns the result. For state-changing functions, returns the transaction receipt. The contract must have been deployed using deploySolidity first, and you must pass the ABI returned from that deployment.",
+    inputSchema: z.object({
+      contractAddress: z
+        .string()
+        .describe("The address of the deployed contract"),
+      functionName: z.string().describe("The name of the function to call"),
+      user: userSchema.describe("The user account to call from (user1-user6)"),
+      args: z
+        .array(z.any())
+        .optional()
+        .describe("Optional array of function arguments"),
+    }),
+    execute: async ({ contractAddress, functionName, user, args = [] }) => {
+      try {
+        if (!abi) {
+          throw new Error(
+            "ABI is not available. Please deploy the contract first."
+          );
+        }
+        const result = await callSolidityFunction(
+          contractAddress,
+          functionName,
+          abi,
+          user as User,
+          ...args
+        );
+
+        return {
+          success: true,
+          result,
+        };
+      } catch (error) {
+        return {
+          success: false,
+          error: error instanceof Error ? error.message : String(error),
+          result: null,
+        };
+      }
+    },
+  });
+
+// Tool 5: Get Contract Events (runs on host machine, not in sandbox)
+export const getContractEventsTool = (abi: string | null) =>
+  tool({
+    name: "getContractEvents",
+    description:
+      "Retrieve events emitted by a deployed Solidity contract. Useful for verifying that certain actions occurred (e.g., Transfer events in ERC20). The contract must have been deployed using deploySolidity first, and you must pass the ABI returned from that deployment.",
+    inputSchema: z.object({
+      contractAddress: z
+        .string()
+        .describe("The address of the deployed contract"),
+      eventName: z
+        .string()
+        .optional()
+        .describe(
+          "Optional event name to filter by (e.g., 'Transfer', 'Approval')"
+        ),
+    }),
+    execute: async ({ contractAddress, eventName }) => {
+      try {
+        if (!abi) {
+          throw new Error(
+            "ABI is not available. Please deploy the contract first."
+          );
+        }
+        const events = await getEventsFromContract(
+          contractAddress,
+          abi,
+          eventName
+        );
+
+        return {
+          success: true,
+          events,
+          count: events.length,
+        };
+      } catch (error) {
+        return {
+          success: false,
+          error: error instanceof Error ? error.message : String(error),
+          events: [],
+          count: 0,
+        };
+      }
+    },
+  });
+
 // Grade question tool that emits events
 const gradeQuestionTool = (
   gradedQuestions: GradeQuestion[],
   spec: Homework,
+  onQuestionStart: (questionIndex: number) => void,
   onQuestionGraded: (grade: GradeQuestion, maxPoints: number) => void
 ) =>
   tool({
@@ -234,6 +398,9 @@ const gradeQuestionTool = (
       "Grade a question. Please when grading, always call this tool. Only call this tool for the question not the sub questions. Do not exceed the maximum points available for the question.",
     inputSchema: gradeQuestionSchema,
     execute: async ({ index, score, feedback }) => {
+      // Emit question_start event
+      onQuestionStart(index);
+
       // check the index is valid
       if (index < 0 || index >= spec.questions.length) {
         throw new Error(`Invalid index: ${index}`);
@@ -268,9 +435,11 @@ async function* runGradingWithSandbox(
   sandbox: Sandbox,
   gradedQuestions: GradeQuestion[],
   eventQueue: GradingEvent[],
+  onQuestionStart: (questionIndex: number) => void,
   onQuestionGraded: (grade: GradeQuestion, maxPoints: number) => void
 ): AsyncGenerator<GradingEvent> {
   const encodedHomeworkSpec = encode(homework);
+  let abi: string | null = null;
 
   const agent = new Agent({
     model,
@@ -279,12 +448,21 @@ async function* runGradingWithSandbox(
       gradeQuestion: gradeQuestionTool(
         gradedQuestions,
         homework,
+        onQuestionStart,
         onQuestionGraded
       ),
       installDependencies: installDependenciesTool(sandbox),
       executeCode: executeCodeTool(sandbox),
+      // Solidity tools (run on host machine, not in sandbox)
+      deploySolidity: deploySolidityTool(abi),
+      callContractFunction: callContractFunctionTool(abi),
+      getContractEvents: getContractEventsTool(abi),
     },
-    stopWhen: stepCountIs(20),
+    stopWhen: [
+      // Stop when all questions are graded
+      () => gradedQuestions.length >= homework.questions.length,
+      stepCountIs(20), // Safety fallback to prevent infinite loops
+    ],
   });
 
   const result = agent.stream({
@@ -306,66 +484,15 @@ async function* runGradingWithSandbox(
     ],
   });
 
-  for await (const chunk of result.textStream) {
+  for await (const event of result.fullStream) {
+    // Drain queued events on every stream event (including tool calls/results)
     while (eventQueue.length > 0) {
       yield eventQueue.shift()!;
     }
-    yield { type: "text_delta", textDelta: chunk };
-  }
 
-  while (eventQueue.length > 0) {
-    yield eventQueue.shift()!;
-  }
-}
-
-// Helper to run grading without sandbox tools
-async function* runGradingWithoutSandbox(
-  submission: Submission,
-  homework: Homework,
-  model: LanguageModel,
-  gradedQuestions: GradeQuestion[],
-  eventQueue: GradingEvent[],
-  onQuestionGraded: (grade: GradeQuestion, maxPoints: number) => void
-): AsyncGenerator<GradingEvent> {
-  const encodedHomeworkSpec = encode(homework);
-
-  const agent = new Agent({
-    model,
-    system: generalPrompt,
-    tools: {
-      gradeQuestion: gradeQuestionTool(
-        gradedQuestions,
-        homework,
-        onQuestionGraded
-      ),
-    },
-    stopWhen: stepCountIs(20),
-  });
-
-  const result = agent.stream({
-    messages: [
-      {
-        role: "user",
-        content: [
-          {
-            type: "text",
-            text: `Please grade the following submission using the given homework grading criteria: ${encodedHomeworkSpec}`,
-          },
-          {
-            type: "file",
-            data: await Bun.file(submission.filePath).arrayBuffer(),
-            mediaType: "application/pdf",
-          },
-        ],
-      },
-    ],
-  });
-
-  for await (const chunk of result.textStream) {
-    while (eventQueue.length > 0) {
-      yield eventQueue.shift()!;
+    if (event.type === "text-delta") {
+      yield { type: "text_delta", textDelta: event.text };
     }
-    yield { type: "text_delta", textDelta: chunk };
   }
 
   while (eventQueue.length > 0) {
@@ -378,7 +505,7 @@ export async function* gradeSubmission(
   submission: Submission,
   homework: Homework,
   model: LanguageModel,
-  sandbox: Sandbox | null = null
+  sandbox: Sandbox
 ): AsyncGenerator<GradingEvent> {
   const gradedQuestions: GradeQuestion[] = [];
 
@@ -391,6 +518,13 @@ export async function* gradeSubmission(
   // Queue for tool call events
   const eventQueue: GradingEvent[] = [];
 
+  const onQuestionStart = (questionIndex: number) => {
+    eventQueue.push({
+      type: "question_start",
+      questionIndex,
+    });
+  };
+
   const onQuestionGraded = (grade: GradeQuestion, maxPoints: number) => {
     eventQueue.push({
       type: "question_done",
@@ -402,27 +536,16 @@ export async function* gradeSubmission(
   };
 
   try {
-    // Run with or without sandbox
-    if (sandbox) {
-      yield* runGradingWithSandbox(
-        submission,
-        homework,
-        model,
-        sandbox,
-        gradedQuestions,
-        eventQueue,
-        onQuestionGraded
-      );
-    } else {
-      yield* runGradingWithoutSandbox(
-        submission,
-        homework,
-        model,
-        gradedQuestions,
-        eventQueue,
-        onQuestionGraded
-      );
-    }
+    yield* runGradingWithSandbox(
+      submission,
+      homework,
+      model,
+      sandbox,
+      gradedQuestions,
+      eventQueue,
+      onQuestionStart,
+      onQuestionGraded
+    );
 
     // Calculate total grade
     const totalGrade = gradedQuestions.reduce((sum, q) => sum + q.score, 0);

@@ -31,11 +31,14 @@ export const readHomeworkSpec = async (filePath: string): Promise<Homework> => {
 };
 
 export const parseStudentInfo = (filePath: string): Student => {
-  // split the file path by _ and first part is the name, second part is the student id
-  const [name, studentId] = filePath.split("_");
+  // Extract filename from path and remove .pdf extension
+  const filename = filePath.split("/").pop()?.replace(/\.pdf$/i, "") || "";
+
+  // Split by _ - first part is name, second part is student id
+  const [name, studentId] = filename.split("_");
 
   if (!name || !studentId) {
-    throw new Error(`Invalid file path: ${filePath}`);
+    throw new Error(`Invalid filename format: ${filename}. Expected format: Name_StudentId.pdf`);
   }
 
   return {

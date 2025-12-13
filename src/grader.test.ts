@@ -21,13 +21,13 @@ describe("progress", () => {
     const progress = createInitialProgress(
       "/path/to/homework.json",
       testFolderPath,
-      "grades.csv",
+      "grades.db",
       "auto"
     );
 
     expect(progress.homeworkSpecPath).toBe("/path/to/homework.json");
     expect(progress.folderPath).toBe(testFolderPath);
-    expect(progress.outputCsv).toBe("grades.csv");
+    expect(progress.outputDb).toBe("grades.db");
     expect(progress.mode).toBe("auto");
     expect(progress.gradedStudentIds).toEqual([]);
     expect(progress.lastUpdated).toBeDefined();
@@ -37,7 +37,7 @@ describe("progress", () => {
     const progress = createInitialProgress(
       "/path/to/homework.json",
       testFolderPath,
-      "grades.csv",
+      "grades.db",
       "manual"
     );
 
@@ -47,7 +47,7 @@ describe("progress", () => {
     expect(loaded).not.toBeNull();
     expect(loaded!.homeworkSpecPath).toBe(progress.homeworkSpecPath);
     expect(loaded!.folderPath).toBe(progress.folderPath);
-    expect(loaded!.outputCsv).toBe(progress.outputCsv);
+    expect(loaded!.outputDb).toBe(progress.outputDb);
     expect(loaded!.mode).toBe(progress.mode);
     expect(loaded!.gradedStudentIds).toEqual(progress.gradedStudentIds);
   });
@@ -61,7 +61,7 @@ describe("progress", () => {
     const progress = createInitialProgress(
       "/path/to/homework.json",
       testFolderPath,
-      "grades.csv",
+      "grades.db",
       "auto"
     );
 
@@ -80,7 +80,7 @@ describe("progress", () => {
     const progress = createInitialProgress(
       "/path/to/homework.json",
       testFolderPath,
-      "grades.csv",
+      "grades.db",
       "auto"
     );
     progress.gradedStudentIds = ["11111", "22222"];
@@ -92,7 +92,7 @@ describe("progress", () => {
     const progress = createInitialProgress(
       "/path/to/homework.json",
       testFolderPath,
-      "grades.csv",
+      "grades.db",
       "auto"
     );
     progress.gradedStudentIds = ["11111", "22222"];
@@ -104,7 +104,7 @@ describe("progress", () => {
     const progress = createInitialProgress(
       "/path/to/homework.json",
       testFolderPath,
-      "grades.csv",
+      "grades.db",
       "auto"
     );
     await saveProgress(progress);

@@ -1,0 +1,373 @@
+import { describe, test, expect, beforeAll, afterAll, beforeEach } from "bun:test";
+import {
+  compileAndDeploySolidity,
+  callSolidityFunction,
+  getEventsFromContract,
+  isAnvilRunning,
+} from "./solidity";
+import type { Subprocess } from "bun";
+
+describe("solidity", () => {
+  let anvilProcess: Subprocess | null = null;
+
+  // Start Anvil before all tests
+  beforeAll(async () => {
+    // Check if Anvil is already running
+    if (await isAnvilRunning()) {
+      console.log("Anvil is already running, using existing instance");
+      return;
+    }
+
+    // Start Anvil subprocess
+    anvilProcess = Bun.spawn(["anvil", "--host", "127.0.0.1", "--port", "8545"], {
+      stdout: "pipe",
+      stderr: "pipe",
+    });
+
+    // Wait for Anvil to be ready
+    const maxAttempts = 30;
+    for (let i = 0; i < maxAttempts; i++) {
+      if (await isAnvilRunning()) {
+        console.log("Anvil started successfully");
+        return;
+      }
+      await Bun.sleep(100);
+    }
+
+    throw new Error("Failed to start Anvil");
+  });
+
+  // Stop Anvil after all tests
+  afterAll(async () => {
+    if (anvilProcess) {
+      anvilProcess.kill();
+      anvilProcess = null;
+    }
+  });
+
+  describe("compileAndDeploySolidity", () => {
+    test("should compile and deploy a simple contract", async () => {
+      const code = `
+        // SPDX-License-Identifier: MIT
+        pragma solidity ^0.8.0;
+
+        contract SimpleStorage {
+          uint256 public value;
+
+          function setValue(uint256 _value) public {
+            value = _value;
+          }
+
+          function getValue() public view returns (uint256) {
+            return value;
+          }
+        }
+      `;
+
+      const { contractAddress, abi } = await compileAndDeploySolidity(code, "user1");
+
+      expect(contractAddress).toBeDefined();
+      expect(contractAddress).toMatch(/^0x[a-fA-F0-9]{40}$/);
+      expect(abi).toBeDefined();
+      expect(JSON.parse(abi)).toBeArray();
+    });
+
+    test("should throw error for invalid Solidity code", async () => {
+      const invalidCode = `
+        pragma solidity ^0.8.0;
+
+        contract Invalid {
+          function broken() {
+            // Missing return type causes error
+            return 42;
+          }
+      `;
+
+      await expect(compileAndDeploySolidity(invalidCode, "user1")).rejects.toThrow(
+        /Solidity compilation failed/
+      );
+    });
+
+    test("should deploy with different users", async () => {
+      const code = `
+        // SPDX-License-Identifier: MIT
+        pragma solidity ^0.8.0;
+
+        contract Simple {
+          uint256 public value = 100;
+        }
+      `;
+
+      const result1 = await compileAndDeploySolidity(code, "user1");
+      const result2 = await compileAndDeploySolidity(code, "user2");
+
+      // Different deployments should have different addresses
+      expect(result1.contractAddress).not.toBe(result2.contractAddress);
+    });
+  });
+
+  describe("callSolidityFunction", () => {
+    test("should call view function", async () => {
+      const code = `
+        // SPDX-License-Identifier: MIT
+        pragma solidity ^0.8.0;
+
+        contract Counter {
+          uint256 private count = 42;
+
+          function getCount() public view returns (uint256) {
+            return count;
+          }
+        }
+      `;
+
+      const { contractAddress, abi } = await compileAndDeploySolidity(code, "user1");
+      const result = await callSolidityFunction(contractAddress, "getCount", abi, "user1");
+
+      expect(result).toBe("42");
+    });
+
+    test("should call state-changing function", async () => {
+      const code = `
+        // SPDX-License-Identifier: MIT
+        pragma solidity ^0.8.0;
+
+        contract Counter {
+          uint256 public count;
+
+          function increment() public {
+            count += 1;
+          }
+        }
+      `;
+
+      const { contractAddress, abi } = await compileAndDeploySolidity(code, "user1");
+
+      // Call increment
+      const txResult = await callSolidityFunction(contractAddress, "increment", abi, "user1");
+      expect(txResult.status).toBe("success");
+
+      // Verify the count increased
+      const count = await callSolidityFunction(contractAddress, "count", abi, "user1");
+      expect(count).toBe("1");
+    });
+
+    test("should call function with arguments", async () => {
+      const code = `
+        // SPDX-License-Identifier: MIT
+        pragma solidity ^0.8.0;
+
+        contract Calculator {
+          function add(uint256 a, uint256 b) public pure returns (uint256) {
+            return a + b;
+          }
+        }
+      `;
+
+      const { contractAddress, abi } = await compileAndDeploySolidity(code, "user1");
+      const result = await callSolidityFunction(contractAddress, "add", abi, "user1", 10, 20);
+
+      expect(result).toBe("30");
+    });
+
+    test("should throw error for unknown function name", async () => {
+      const code = `
+        // SPDX-License-Identifier: MIT
+        pragma solidity ^0.8.0;
+
+        contract Empty {
+          uint256 public value;
+        }
+      `;
+
+      const { contractAddress, abi } = await compileAndDeploySolidity(code, "user1");
+
+      await expect(
+        callSolidityFunction(contractAddress, "nonexistent", abi, "user1")
+      ).rejects.toThrow(/Function 'nonexistent' not found/);
+    });
+
+    test("should call function as different users", async () => {
+      const code = `
+        // SPDX-License-Identifier: MIT
+        pragma solidity ^0.8.0;
+
+        contract WhoAmI {
+          function getSender() public view returns (address) {
+            return msg.sender;
+          }
+        }
+      `;
+
+      const { contractAddress, abi } = await compileAndDeploySolidity(code, "user1");
+
+      const sender1 = await callSolidityFunction(contractAddress, "getSender", abi, "user1");
+      const sender2 = await callSolidityFunction(contractAddress, "getSender", abi, "user2");
+
+      // Different users should have different addresses
+      expect(sender1).not.toBe(sender2);
+    });
+  });
+
+  describe("getEventsFromContract", () => {
+    test("should retrieve emitted events", async () => {
+      const code = `
+        // SPDX-License-Identifier: MIT
+        pragma solidity ^0.8.0;
+
+        contract EventEmitter {
+          event ValueChanged(uint256 indexed oldValue, uint256 indexed newValue);
+
+          uint256 public value;
+
+          function setValue(uint256 _value) public {
+            uint256 oldValue = value;
+            value = _value;
+            emit ValueChanged(oldValue, _value);
+          }
+        }
+      `;
+
+      const { contractAddress, abi } = await compileAndDeploySolidity(code, "user1");
+
+      // Call setValue to emit an event
+      await callSolidityFunction(contractAddress, "setValue", abi, "user1", 100);
+
+      // Get events
+      const events = await getEventsFromContract(contractAddress, abi);
+
+      expect(events.length).toBeGreaterThan(0);
+      expect(events[0].eventName).toBe("ValueChanged");
+      expect(events[0].args.oldValue).toBe("0");
+      expect(events[0].args.newValue).toBe("100");
+    });
+
+    test("should filter events by name", async () => {
+      const code = `
+        // SPDX-License-Identifier: MIT
+        pragma solidity ^0.8.0;
+
+        contract MultiEvent {
+          event EventA(uint256 value);
+          event EventB(string message);
+
+          function emitA(uint256 _value) public {
+            emit EventA(_value);
+          }
+
+          function emitB(string memory _message) public {
+            emit EventB(_message);
+          }
+        }
+      `;
+
+      const { contractAddress, abi } = await compileAndDeploySolidity(code, "user1");
+
+      await callSolidityFunction(contractAddress, "emitA", abi, "user1", 42);
+      await callSolidityFunction(contractAddress, "emitB", abi, "user1", "hello");
+
+      // Filter for only EventA
+      const eventsA = await getEventsFromContract(contractAddress, abi, "EventA");
+
+      expect(eventsA.length).toBe(1);
+      expect(eventsA[0].eventName).toBe("EventA");
+    });
+
+    test("should return empty array for contract with no emitted events", async () => {
+      const code = `
+        // SPDX-License-Identifier: MIT
+        pragma solidity ^0.8.0;
+
+        contract NoEvents {
+          uint256 public value;
+
+          function setValue(uint256 _value) public {
+            value = _value;
+          }
+        }
+      `;
+
+      const { contractAddress, abi } = await compileAndDeploySolidity(code, "user1");
+      await callSolidityFunction(contractAddress, "setValue", abi, "user1", 100);
+
+      const events = await getEventsFromContract(contractAddress, abi);
+
+      expect(events).toEqual([]);
+    });
+  });
+
+  describe("integration: ERC20-like token", () => {
+    test("should deploy and interact with a simple token contract", async () => {
+      const code = `
+        // SPDX-License-Identifier: MIT
+        pragma solidity ^0.8.0;
+
+        contract SimpleToken {
+          string public name = "Test Token";
+          string public symbol = "TST";
+          uint8 public decimals = 18;
+          uint256 public totalSupply;
+
+          mapping(address => uint256) public balanceOf;
+
+          event Transfer(address indexed from, address indexed to, uint256 value);
+
+          constructor() {
+            totalSupply = 1000000 * 10 ** 18;
+            balanceOf[msg.sender] = totalSupply;
+          }
+
+          function transfer(address to, uint256 amount) public returns (bool) {
+            require(balanceOf[msg.sender] >= amount, "Insufficient balance");
+            balanceOf[msg.sender] -= amount;
+            balanceOf[to] += amount;
+            emit Transfer(msg.sender, to, amount);
+            return true;
+          }
+        }
+      `;
+
+      // Deploy as user1
+      const { contractAddress, abi } = await compileAndDeploySolidity(code, "user1");
+
+      // Verify name
+      const name = await callSolidityFunction(contractAddress, "name", abi, "user1");
+      expect(name).toBe("Test Token");
+
+      // Verify symbol
+      const symbol = await callSolidityFunction(contractAddress, "symbol", abi, "user1");
+      expect(symbol).toBe("TST");
+
+      // Verify total supply
+      const totalSupply = await callSolidityFunction(contractAddress, "totalSupply", abi, "user1");
+      expect(totalSupply).toBe("1000000000000000000000000");
+
+      // Get user2's address by calling a helper
+      const helperCode = `
+        // SPDX-License-Identifier: MIT
+        pragma solidity ^0.8.0;
+        contract Helper {
+          function getAddress() public view returns (address) {
+            return msg.sender;
+          }
+        }
+      `;
+      const helper = await compileAndDeploySolidity(helperCode, "user2");
+      const user2Address = await callSolidityFunction(helper.contractAddress, "getAddress", helper.abi, "user2");
+
+      // Transfer tokens from user1 to user2
+      const transferAmount = "100000000000000000000"; // 100 tokens
+      await callSolidityFunction(contractAddress, "transfer", abi, "user1", user2Address, transferAmount);
+
+      // Check user2's balance
+      const user2Balance = await callSolidityFunction(contractAddress, "balanceOf", abi, "user1", user2Address);
+      expect(user2Balance).toBe(transferAmount);
+
+      // Check Transfer event
+      const events = await getEventsFromContract(contractAddress, abi, "Transfer");
+      expect(events.length).toBe(1);
+      expect(events[0].args.to.toLowerCase()).toBe(user2Address.toLowerCase());
+      expect(events[0].args.value).toBe(transferAmount);
+    });
+  });
+});

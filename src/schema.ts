@@ -88,17 +88,22 @@ export interface GradingEvent {
 export interface GradingProgress {
   homeworkSpecPath: string;
   folderPath: string;
-  outputCsv: string;
+  outputDb: string;
   mode: "auto" | "manual";
   gradedStudentIds: string[];
   lastUpdated: string;
 }
 
-export const gradingProgressSchema = z.object({
-  homeworkSpecPath: z.string(),
-  folderPath: z.string(),
-  outputCsv: z.string(),
-  mode: z.enum(["auto", "manual"]),
-  gradedStudentIds: z.array(z.string()),
-  lastUpdated: z.string(),
-});
+export const gradingProgressSchema = z
+  .object({
+    homeworkSpecPath: z.string(),
+    folderPath: z.string(),
+    outputDb: z.string().optional(),
+    mode: z.enum(["auto", "manual"]),
+    gradedStudentIds: z.array(z.string()),
+    lastUpdated: z.string(),
+  })
+  .transform((data) => ({
+    ...data,
+    outputDb: data.outputDb ?? "",
+  }));

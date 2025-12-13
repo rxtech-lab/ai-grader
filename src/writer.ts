@@ -1,120 +1,114 @@
+import { Database } from "bun:sqlite";
 import type { Student, Question } from "./schema";
 
-export const exportCsv = (
-  writeHeader: boolean,
-  students: Student[]
-): string => {
-  const lines: string[] = [];
+/**
+ * Initialize the grades database with tables
+ */
+export const initializeGradesDb = (dbPath: string): void => {
+  const db = new Database(dbPath, { create: true });
 
-  // Determine the max number of questions for consistent columns
-  const maxQuestions = Math.max(
-    0,
-    ...students.map((s) => s.gradePerQuestion.length)
-  );
+  db.run(`
+    CREATE TABLE IF NOT EXISTS students (
+      student_id TEXT PRIMARY KEY,
+      name TEXT NOT NULL,
+      total_grade REAL NOT NULL
+    )
+  `);
 
-  if (writeHeader) {
-    const questionHeaders = Array.from(
-      { length: maxQuestions },
-      (_, i) => `Q${i + 1}`
-    );
-    const header = ["Name", "Student ID", ...questionHeaders, "Total Grade"];
-    lines.push(header.map(escapeCSV).join(","));
-  }
+  db.run(`
+    CREATE TABLE IF NOT EXISTS grades (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      student_id TEXT NOT NULL,
+      question_index INTEGER NOT NULL,
+      score REAL,
+      feedback TEXT,
+      FOREIGN KEY (student_id) REFERENCES students(student_id),
+      UNIQUE(student_id, question_index)
+    )
+  `);
 
-  for (const student of students) {
-    const questionGrades = Array.from(
-      { length: maxQuestions },
-      (_, i) => student.gradePerQuestion[i]?.score?.toString() ?? ""
-    );
-    const row = [
-      student.name,
-      student.studentId,
-      ...questionGrades,
-      student.totalGrade.toString(),
-    ];
-    lines.push(row.map(escapeCSV).join(","));
-  }
-
-  return lines.join("\n");
-};
-
-const escapeCSV = (value: string): string => {
-  if (value.includes(",") || value.includes('"') || value.includes("\n")) {
-    return `"${value.replace(/"/g, '""')}"`;
-  }
-  return value;
-};
-
-export const appendCsv = async (
-  filePath: string,
-  csv: string
-): Promise<void> => {
-  const file = Bun.file(filePath);
-  const exists = await file.exists();
-
-  if (!exists) {
-    await Bun.write(filePath, csv);
-    return;
-  }
-
-  const existingContent = await file.text();
-  const newContent = existingContent.endsWith("\n")
-    ? existingContent + csv
-    : existingContent + "\n" + csv;
-  await Bun.write(filePath, newContent);
+  db.close();
 };
 
 /**
- * Write grades to CSV file with headers
+ * Save or update a student's grade (upsert)
  */
-export const writeGradesToCsv = async (
-  students: Student[],
-  questions: Question[],
-  filePath: string
-): Promise<void> => {
-  const questionHeaders = questions.map((_, i) => `Q${i + 1}`);
-  const header = ["Name", "Student ID", ...questionHeaders, "Total Grade"];
-  const headerLine = header.map(escapeCSV).join(",");
-
-  if (students.length === 0) {
-    await Bun.write(filePath, headerLine + "\n");
-    return;
-  }
-
-  const lines: string[] = [headerLine];
-  for (const student of students) {
-    const questionGrades = questions.map(
-      (_, i) => student.gradePerQuestion.find((g) => g.index === i)?.score?.toString() ?? ""
-    );
-    const row = [
-      student.name,
-      student.studentId,
-      ...questionGrades,
-      student.totalGrade.toString(),
-    ];
-    lines.push(row.map(escapeCSV).join(","));
-  }
-
-  await Bun.write(filePath, lines.join("\n") + "\n");
-};
-
-/**
- * Append a single student grade to CSV file
- */
-export const appendGradeToCsv = async (
+export const saveGrade = (
   student: Student,
   questions: Question[],
-  filePath: string
-): Promise<void> => {
-  const questionGrades = questions.map(
-    (_, i) => student.gradePerQuestion.find((g) => g.index === i)?.score?.toString() ?? ""
+  dbPath: string
+): void => {
+  const db = new Database(dbPath);
+
+  // Upsert student
+  db.run(
+    `
+    INSERT INTO students (student_id, name, total_grade)
+    VALUES (?, ?, ?)
+    ON CONFLICT(student_id) DO UPDATE SET
+      name = excluded.name,
+      total_grade = excluded.total_grade
+  `,
+    [student.studentId, student.name, student.totalGrade]
   );
-  const row = [
-    student.name,
-    student.studentId,
-    ...questionGrades,
-    student.totalGrade.toString(),
-  ];
-  const csv = row.map(escapeCSV).join(",");
-  await appendCsv(filePath, csv);
+
+  // Upsert grades for each question
+  const upsertGrade = db.prepare(`
+    INSERT INTO grades (student_id, question_index, score, feedback)
+    VALUES (?, ?, ?, ?)
+    ON CONFLICT(student_id, question_index) DO UPDATE SET
+      score = excluded.score,
+      feedback = excluded.feedback
+  `);
+
+  for (let i = 0; i < questions.length; i++) {
+    const grade = student.gradePerQuestion.find((g) => g.index === i);
+    upsertGrade.run(
+      student.studentId,
+      i,
+      grade?.score ?? null,
+      grade?.feedback ?? null
+    );
+  }
+
+  db.close();
+};
+
+/**
+ * Get all graded students from the database
+ */
+export const getGradedStudents = (dbPath: string): Student[] => {
+  const db = new Database(dbPath);
+
+  const students = db
+    .query<
+      { student_id: string; name: string; total_grade: number },
+      []
+    >("SELECT student_id, name, total_grade FROM students ORDER BY name")
+    .all();
+
+  const result: Student[] = students.map((s) => {
+    const grades = db
+      .query<
+        { question_index: number; score: number | null; feedback: string | null },
+        [string]
+      >(
+        "SELECT question_index, score, feedback FROM grades WHERE student_id = ? ORDER BY question_index"
+      )
+      .all(s.student_id);
+
+    return {
+      studentId: s.student_id,
+      name: s.name,
+      totalGrade: s.total_grade,
+      gradePerQuestion: grades.map((g) => ({
+        index: g.question_index,
+        score: g.score ?? 0,
+        feedback: g.feedback ?? "",
+      })),
+    };
+  });
+
+  db.close();
+  return result;
 };

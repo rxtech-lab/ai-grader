@@ -93,13 +93,13 @@ export async function markStudentAsGraded(
 export function createInitialProgress(
   homeworkSpecPath: string,
   folderPath: string,
-  outputCsv: string,
+  outputDb: string,
   mode: "auto" | "manual"
 ): GradingProgress {
   return {
     homeworkSpecPath,
     folderPath,
-    outputCsv,
+    outputDb,
     mode,
     gradedStudentIds: [],
     lastUpdated: new Date().toISOString(),

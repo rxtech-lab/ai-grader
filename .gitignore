@@ -35,3 +35,7 @@ report.[0-9]_.[0-9]_.[0-9]_.[0-9]_.json
 .env
 submissions
 *.pdf
+*.csv
+.grader-progress.json
+*.log
+!*.test.ts
