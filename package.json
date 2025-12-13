@@ -1,0 +1,25 @@
+{
+  "name": "grader",
+  "module": "index.ts",
+  "type": "module",
+  "private": true,
+  "devDependencies": {
+    "@types/bun": "latest"
+  },
+  "peerDependencies": {
+    "typescript": "^5"
+  },
+  "scripts": {
+    "test": "bun vitest"
+  },
+  "dependencies": {
+    "@openrouter/ai-sdk-provider": "^1.5.3",
+    "@toon-format/toon": "^2.1.0",
+    "ai": "^5.0.113",
+    "ink": "^6.5.1",
+    "react": "^19.2.3",
+    "vitest": "^4.0.15",
+    "zod": "^4.1.13",
+    "zod-to-json-schema": "^3.25.0"
+  }
+}
