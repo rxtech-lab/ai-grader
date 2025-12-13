@@ -4,11 +4,29 @@ import {
   type Student,
   type Submission,
 } from "./schema";
+import { parse } from "yaml";
+
+export const parseHomeworkSpec = (
+  content: string,
+  extension: string
+): Homework => {
+  if (extension === "json") {
+    return homeworkSchema.parse(content);
+  } else if (extension === "yaml" || extension === "yml") {
+    return homeworkSchema.parse(parse(content));
+  } else {
+    throw new Error(`Invalid file extension: ${extension}`);
+  }
+};
 
 export const readHomeworkSpec = async (filePath: string): Promise<Homework> => {
   const file = Bun.file(filePath);
+  const extension = file.name!.split(".").pop();
   const content = await file.text();
-  const homework = homeworkSchema.parse(content);
+  if (!extension) {
+    throw new Error(`Invalid file path: ${filePath}`);
+  }
+  const homework = parseHomeworkSpec(content, extension);
   return homework;
 };
 

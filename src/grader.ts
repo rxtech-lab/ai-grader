@@ -1,11 +1,15 @@
-import { type LanguageModelV2 } from "@openrouter/ai-sdk-provider";
+import { type LanguageModel } from "ai";
 import { encode } from "@toon-format/toon";
-import { streamText, tool } from "ai";
+import { Experimental_Agent as Agent, stepCountIs, tool } from "ai";
+import { Sandbox } from "@vercel/sandbox";
+import ms from "ms";
 import {
   gradeQuestionSchema,
   questionSchema,
   type GradeQuestion,
+  type GradingEvent,
   type Homework,
+  type Student,
   type Submission,
 } from "./schema";
 import z from "zod";
@@ -39,10 +43,11 @@ For each coding question, you will receive:
 
 **Grading Process:**
 1. **For JavaScript/TypeScript/Python code:**
-   - Execute the code using the Vercel Sandbox to verify it runs
+   - Execute the code using the executeCode tool to verify it runs
    - Compare actual output against expected output
    - If code runs but output differs: deduct partial points based on how close the logic is
    - If code has runtime errors: evaluate the logic and syntax, give partial credit for correct approach
+   - If execution fails due to missing dependencies, use installDependencies first and retry
 
 2. **For other languages (Solidity, Rust, Go, etc.):**
    - Perform static analysis of syntax correctness
@@ -102,7 +107,127 @@ For each question, provide:
 - Consider the context and difficulty level appropriate for the course
 `;
 
-const gradeQuestionTool = (totalGrades: GradeQuestion[], spec: Homework) =>
+// Create sandbox once per grading session
+export async function createGradingSandbox(): Promise<Sandbox> {
+  return await Sandbox.create({
+    teamId: process.env.VERCEL_TEAM_ID!,
+    projectId: process.env.VERCEL_PROJECT_ID!,
+    token: process.env.VERCEL_TOKEN!,
+    resources: { vcpus: 4 },
+    timeout: ms("5m"),
+  });
+}
+
+// Tool 1: Install Dependencies
+export const installDependenciesTool = (sandbox: Sandbox) =>
+  tool({
+    name: "installDependencies",
+    description:
+      "Install dependencies in the sandbox. Use npm for JS/TS packages, pip for Python, dnf for system packages.",
+    inputSchema: z.object({
+      packages: z.array(z.string()).describe("List of packages to install"),
+      packageManager: z
+        .enum(["npm", "pip", "dnf"])
+        .describe("Package manager to use"),
+    }),
+    execute: async ({ packages, packageManager }) => {
+      let cmd: string;
+      let args: string[];
+
+      switch (packageManager) {
+        case "npm":
+          cmd = "npm";
+          args = ["install", ...packages];
+          break;
+        case "pip":
+          cmd = "pip";
+          args = ["install", ...packages];
+          break;
+        case "dnf":
+          cmd = "sudo";
+          args = ["dnf", "install", "-y", ...packages];
+          break;
+        default:
+          throw new Error(`Unsupported package manager: ${packageManager}`);
+      }
+
+      const result = await sandbox.runCommand(cmd, args);
+      return {
+        success: result.exitCode === 0,
+        output: result.stdout,
+        error: result.stderr || null,
+      };
+    },
+  });
+
+// Tool 2: Execute Code (with retry support)
+export const executeCodeTool = (sandbox: Sandbox) =>
+  tool({
+    name: "executeCode",
+    description:
+      "Execute student code in the sandbox. If execution fails due to missing dependencies, use installDependencies first and retry with isRetry=true.",
+    inputSchema: z.object({
+      code: z.string().describe("The code to execute"),
+      language: z
+        .enum(["javascript", "typescript", "python"])
+        .describe("Programming language"),
+      expectedOutput: z
+        .string()
+        .optional()
+        .describe("Expected output to compare against"),
+      isRetry: z
+        .boolean()
+        .optional()
+        .describe(
+          "Set to true if this is a retry after installing dependencies"
+        ),
+    }),
+    execute: async ({ code, language, expectedOutput, isRetry }) => {
+      const ext =
+        language === "python" ? "py" : language === "typescript" ? "ts" : "js";
+      const filename = `student_code.${ext}`;
+
+      // Write code to file in sandbox
+      await sandbox.writeFiles([
+        { path: filename, content: Buffer.from(code, "utf-8") },
+      ]);
+
+      // Execute based on language
+      let result;
+      if (language === "python") {
+        result = await sandbox.runCommand("python3", [filename]);
+      } else if (language === "typescript") {
+        result = await sandbox.runCommand("bun", [filename]);
+      } else {
+        result = await sandbox.runCommand("node", [filename]);
+      }
+
+      const stdout = await result.stdout();
+      const stderr = await result.stderr();
+      const output = stdout.trim();
+      const passed = expectedOutput ? output === expectedOutput.trim() : true;
+      const hasMissingDeps =
+        stderr?.includes("ModuleNotFoundError") ||
+        stderr?.includes("Cannot find module") ||
+        stderr?.includes("command not found");
+
+      return {
+        output,
+        passed,
+        error: stderr || null,
+        exitCode: result.exitCode,
+        hasMissingDependencies: hasMissingDeps && !isRetry,
+        suggestRetry: hasMissingDeps && !isRetry,
+      };
+    },
+  });
+
+// Grade question tool that emits events
+const gradeQuestionTool = (
+  gradedQuestions: GradeQuestion[],
+  spec: Homework,
+  onQuestionGraded: (grade: GradeQuestion, maxPoints: number) => void
+) =>
   tool({
     name: "gradeQuestion",
     description:
@@ -114,58 +239,217 @@ const gradeQuestionTool = (totalGrades: GradeQuestion[], spec: Homework) =>
         throw new Error(`Invalid index: ${index}`);
       }
 
+      const maxPoints = spec.questions[index]!.totalPoints;
+
       // check if the score is greater than the total points available for the question
-      if (score > spec.questions[index]!.totalPoints) {
+      if (score > maxPoints) {
         throw new Error(
-          `Score is greater than the total points available for the question: ${score} > ${
-            spec.questions[index]!.totalPoints
-          }`
+          `Score is greater than the total points available for the question: ${score} > ${maxPoints}`
         );
       }
 
-      totalGrades.push({
-        index,
-        score,
-        feedback,
-      });
+      const grade: GradeQuestion = { index, score, feedback };
+      gradedQuestions.push(grade);
+      onQuestionGraded(grade, maxPoints);
 
-      return `Question graded successfully. Total graded questions: ${totalGrades.length}`;
+      return `Question ${
+        index + 1
+      } graded successfully with score ${score}/${maxPoints}. Total graded questions: ${
+        gradedQuestions.length
+      }`;
     },
   });
 
-export async function gradeSubmission(
+// Helper to run grading with sandbox tools
+async function* runGradingWithSandbox(
   submission: Submission,
   homework: Homework,
-  model: LanguageModelV2
-) {
+  model: LanguageModel,
+  sandbox: Sandbox,
+  gradedQuestions: GradeQuestion[],
+  eventQueue: GradingEvent[],
+  onQuestionGraded: (grade: GradeQuestion, maxPoints: number) => void
+): AsyncGenerator<GradingEvent> {
   const encodedHomeworkSpec = encode(homework);
-  const gradedQuestions: GradeQuestion[] = [];
 
-  const { textStream } = streamText({
+  const agent = new Agent({
     model,
+    system: generalPrompt,
     tools: {
-      gradeQuestion: gradeQuestionTool(gradedQuestions, homework),
+      gradeQuestion: gradeQuestionTool(
+        gradedQuestions,
+        homework,
+        onQuestionGraded
+      ),
+      installDependencies: installDependenciesTool(sandbox),
+      executeCode: executeCodeTool(sandbox),
     },
+    stopWhen: stepCountIs(20),
+  });
+
+  const result = agent.stream({
     messages: [
-      {
-        role: "system",
-        content: generalPrompt,
-      },
       {
         role: "user",
         content: [
           {
             type: "text",
-            text: `Please grade the following submissions using the given homework grading criteria: ${encodedHomeworkSpec}`,
+            text: `Please grade the following submission using the given homework grading criteria: ${encodedHomeworkSpec}`,
           },
           {
             type: "file",
             data: await Bun.file(submission.filePath).arrayBuffer(),
             mediaType: "application/pdf",
-            filename: "student_submission.pdf",
           },
         ],
       },
     ],
   });
+
+  for await (const chunk of result.textStream) {
+    while (eventQueue.length > 0) {
+      yield eventQueue.shift()!;
+    }
+    yield { type: "text_delta", textDelta: chunk };
+  }
+
+  while (eventQueue.length > 0) {
+    yield eventQueue.shift()!;
+  }
+}
+
+// Helper to run grading without sandbox tools
+async function* runGradingWithoutSandbox(
+  submission: Submission,
+  homework: Homework,
+  model: LanguageModel,
+  gradedQuestions: GradeQuestion[],
+  eventQueue: GradingEvent[],
+  onQuestionGraded: (grade: GradeQuestion, maxPoints: number) => void
+): AsyncGenerator<GradingEvent> {
+  const encodedHomeworkSpec = encode(homework);
+
+  const agent = new Agent({
+    model,
+    system: generalPrompt,
+    tools: {
+      gradeQuestion: gradeQuestionTool(
+        gradedQuestions,
+        homework,
+        onQuestionGraded
+      ),
+    },
+    stopWhen: stepCountIs(20),
+  });
+
+  const result = agent.stream({
+    messages: [
+      {
+        role: "user",
+        content: [
+          {
+            type: "text",
+            text: `Please grade the following submission using the given homework grading criteria: ${encodedHomeworkSpec}`,
+          },
+          {
+            type: "file",
+            data: await Bun.file(submission.filePath).arrayBuffer(),
+            mediaType: "application/pdf",
+          },
+        ],
+      },
+    ],
+  });
+
+  for await (const chunk of result.textStream) {
+    while (eventQueue.length > 0) {
+      yield eventQueue.shift()!;
+    }
+    yield { type: "text_delta", textDelta: chunk };
+  }
+
+  while (eventQueue.length > 0) {
+    yield eventQueue.shift()!;
+  }
+}
+
+// Main grading function as async iterator
+export async function* gradeSubmission(
+  submission: Submission,
+  homework: Homework,
+  model: LanguageModel,
+  sandbox: Sandbox | null = null
+): AsyncGenerator<GradingEvent> {
+  const gradedQuestions: GradeQuestion[] = [];
+
+  // Emit start event
+  yield {
+    type: "start",
+    student: submission.student,
+  };
+
+  // Queue for tool call events
+  const eventQueue: GradingEvent[] = [];
+
+  const onQuestionGraded = (grade: GradeQuestion, maxPoints: number) => {
+    eventQueue.push({
+      type: "question_done",
+      questionIndex: grade.index,
+      score: grade.score,
+      maxPoints,
+      feedback: grade.feedback,
+    });
+  };
+
+  try {
+    // Run with or without sandbox
+    if (sandbox) {
+      yield* runGradingWithSandbox(
+        submission,
+        homework,
+        model,
+        sandbox,
+        gradedQuestions,
+        eventQueue,
+        onQuestionGraded
+      );
+    } else {
+      yield* runGradingWithoutSandbox(
+        submission,
+        homework,
+        model,
+        gradedQuestions,
+        eventQueue,
+        onQuestionGraded
+      );
+    }
+
+    // Calculate total grade
+    const totalGrade = gradedQuestions.reduce((sum, q) => sum + q.score, 0);
+    const totalPoints = homework.questions.reduce(
+      (sum, q) => sum + q.totalPoints,
+      0
+    );
+    const homeworkPoints = homework.totalPoints;
+    const totalPointsBasedOnHomework =
+      (totalGrade / totalPoints) * homeworkPoints;
+
+    // Update student with grades
+    const gradedStudent: Student = {
+      ...submission.student,
+      gradePerQuestion: gradedQuestions,
+      totalGrade: totalPointsBasedOnHomework,
+    };
+
+    // Emit complete event
+    yield {
+      type: "complete",
+      student: gradedStudent,
+    };
+  } catch (error) {
+    yield {
+      type: "error",
+      error: error instanceof Error ? error : new Error(String(error)),
+    };
+  }
 }

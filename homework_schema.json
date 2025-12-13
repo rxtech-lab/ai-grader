@@ -1,0 +1,71 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "title": {
+      "type": "string"
+    },
+    "description": {
+      "type": "string"
+    },
+    "questions": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/__schema0"
+      }
+    },
+    "totalPoints": {
+      "type": "number"
+    }
+  },
+  "required": [
+    "title",
+    "description",
+    "questions",
+    "totalPoints"
+  ],
+  "additionalProperties": false,
+  "$defs": {
+    "__schema0": {
+      "type": "object",
+      "properties": {
+        "title": {
+          "description": "The title of the question",
+          "type": "string"
+        },
+        "description": {
+          "description": "The description of the question",
+          "type": "string"
+        },
+        "options": {
+          "description": "The options for the question",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "answer": {
+          "description": "The correct answer for the question",
+          "type": "string"
+        },
+        "totalPoints": {
+          "description": "The total points available for the question",
+          "type": "number"
+        },
+        "questions": {
+          "description": "The sub questions of the question",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/__schema0"
+          }
+        }
+      },
+      "required": [
+        "title",
+        "description",
+        "totalPoints"
+      ],
+      "additionalProperties": false
+    }
+  }
+}

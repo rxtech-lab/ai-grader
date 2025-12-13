@@ -3,8 +3,8 @@ import { z } from "zod";
 export type Question = {
   title: string;
   description: string;
-  options: string[];
-  answer: string;
+  options?: string[];
+  answer?: string;
   questions?: Question[];
   totalPoints: number;
 };
@@ -13,8 +13,14 @@ export const questionSchema: z.ZodType<Question> = z.lazy(() =>
   z.object({
     title: z.string().describe("The title of the question"),
     description: z.string().describe("The description of the question"),
-    options: z.array(z.string()).describe("The options for the question"),
-    answer: z.string().describe("The correct answer for the question"),
+    options: z
+      .array(z.string())
+      .describe("The options for the question")
+      .optional(),
+    answer: z
+      .string()
+      .describe("The correct answer for the question")
+      .optional(),
     totalPoints: z
       .number()
       .describe("The total points available for the question"),
@@ -29,6 +35,7 @@ export const homeworkSchema = z.object({
   title: z.string(),
   description: z.string(),
   questions: z.array(questionSchema),
+  totalPoints: z.number(),
 });
 
 export type Homework = z.infer<typeof homeworkSchema>;
@@ -56,3 +63,42 @@ export const submissionSchema = z.object({
 });
 
 export type Submission = z.infer<typeof submissionSchema>;
+
+// Grading Event Types for streaming grading progress
+export type GradingEventType =
+  | "start" // Grading started for a student
+  | "question_start" // Started grading a question
+  | "question_done" // Question graded with score
+  | "text_delta" // Text streaming chunk
+  | "complete" // All questions graded
+  | "error"; // Error occurred
+
+export interface GradingEvent {
+  type: GradingEventType;
+  questionIndex?: number;
+  score?: number;
+  maxPoints?: number;
+  feedback?: string;
+  textDelta?: string;
+  student?: Student;
+  error?: Error;
+}
+
+// Progress tracking types for resume functionality
+export interface GradingProgress {
+  homeworkSpecPath: string;
+  folderPath: string;
+  outputCsv: string;
+  mode: "auto" | "manual";
+  gradedStudentIds: string[];
+  lastUpdated: string;
+}
+
+export const gradingProgressSchema = z.object({
+  homeworkSpecPath: z.string(),
+  folderPath: z.string(),
+  outputCsv: z.string(),
+  mode: z.enum(["auto", "manual"]),
+  gradedStudentIds: z.array(z.string()),
+  lastUpdated: z.string(),
+});

@@ -1,0 +1,302 @@
+# yaml-language-server: $schema=./homework_schema.json
+
+title: "Homework 1"
+description: "This is the first homework for the course."
+totalPoints: 10
+questions:
+  - title: |
+      Implement a proof-of-work algorithm that discovers a nonce (a
+      number) which, when appended to the string "Hello, world!",
+      produces a cryptographic hash (like SHA-256) with at least four
+      leading zeros.
+    description: |
+      The student should write code to justify their answer. 
+      The correct answer is 4250. 
+      Anyone without the correct answer will deduct 2 point.
+      Anyone who doesn't provide the correct logic will deduct 6 points.
+      Anyone whose code doesn't run will deduct 2 points.
+    totalPoints: 10
+    answer: "4250"
+  - title: |
+      Even when all nodes are honest, blocks will occasionally get
+      orphaned: if two miners Alice and Bob discover blocks nearly
+      simultaneously, neither will have time to hear about the other's
+      block before broadcasting his/hers
+    description: |
+      The student write down the correct answer and proof.
+    totalPoints: 20
+    questions:
+      - title: What determines whose block will end up on the consensus branch?
+        description: |
+          Students should provide the similar explanation as the answer. Other answer but with similar logic will be accepted.
+          If no answer is provided, 0 point will be given.
+          If the answer is incorrect, but with reasoning, 2 point will be given.
+          Otherwise, 4 points will be given.
+        totalPoints: 4
+        answer: |
+          Bitcoin's consensus selects the chain with the most cumulative proof-of-work (often described as the “longest chain,” 
+          but it;s really most work).
+          When Alice and Bob find blocks at nearly the same time, 
+          the network temporarily has a fork; different nodes may accept different tips based on which block they hear first. 
+          The fork resolves when the next block is found on top of one tip; 
+          that branch now has more work, and the other block becomes stale/orphaned.
+      - title: |
+          What factors affect the rate of orphan blocks? Please derive a formula
+          for the rate based on these parameters.
+        description: |
+          The student should identify key factors and derive a formula.
+          Full credit (6 points): Correctly identifies factors (propagation delay, block interval, block size, network bandwidth) AND derives formula P_orphan ≈ δ/T or equivalent.
+          Partial credit (2-4 points): Identifies most factors but formula is incomplete or has minor errors.
+          Minimal credit (1 point): Lists some factors but no formula or incorrect reasoning.
+          No credit (0 points): No answer or completely incorrect.
+        totalPoints: 6
+        answer: |
+          Key factors affecting orphan block rate:
+          1. Block propagation delay (δ) - Time for a block to propagate across the network
+          2. Block interval time (T) - Average time between blocks (e.g., ~10 min for Bitcoin)
+          3. Block size (B) - Larger blocks take longer to propagate
+          4. Network bandwidth - Affects propagation speed
+          5. Network topology/size - Number of nodes and their connectivity
+
+          Formula derivation:
+          Simple model: P_orphan ≈ δ/T
+
+          More detailed: P_orphan = 1 - e^(-λδ) where λ = 1/T
+          For small λδ, this approximates to P_orphan ≈ δ/T
+
+          Incorporating block size: δ = δ_0 + B/bandwidth
+          Complete formula: P_orphan ≈ (δ_0 + B/bandwidth) / T
+
+          Example: For Bitcoin with T≈600s and δ≈15s, P_orphan ≈ 15/600 ≈ 2.5%
+
+          Key insight: Shorter block times or larger blocks increase orphan rates.
+      - title: |
+          If Bob hears about Alice's block just before he's about to broadcast his,
+          does that mean he wasted his effort?
+        description: |
+          The student should explain whether mining effort is wasted and why.
+          Full credit (5 points): Correctly explains that effort is NOT wasted - Bob should still broadcast and the computational work contributes to network security regardless.
+          Partial credit (2-3 points): Partially correct reasoning but missing key points about why effort isn't wasted.
+          Minimal credit (1 point): Incorrect conclusion but shows some understanding of mining.
+          No credit (0 points): No answer or completely incorrect.
+        totalPoints: 5
+        answer: |
+          No, Bob did not necessarily waste his effort. Several reasons:
+
+          1. Bob should still broadcast his block - There's a chance his block propagates faster to
+             some parts of the network, and subsequent miners might build on his block instead of Alice's.
+
+          2. The "race" isn't over - The fork resolves when the NEXT block is found. If a miner
+             who received Bob's block first finds the next block, Bob's chain wins.
+
+          3. Even if Bob's block becomes orphaned, his computational work contributed to:
+             - Network security (making attacks more expensive)
+             - His own practice/infrastructure testing
+             - Potential uncle rewards (in Ethereum pre-merge, orphaned blocks still earned partial rewards)
+
+          4. The work itself validated transactions and demonstrated proof-of-work, even if not
+             included in the final chain.
+
+          Key insight: Mining is probabilistic; "losing" one race doesn't mean the effort was worthless.
+      - title: |
+          Do all miners have their blocks orphaned at the same rate, or are some
+          miners affected disproportionately?
+        description: |
+          The student should analyze whether orphan rates are equal across miners.
+          Full credit (5 points): Correctly identifies that larger miners are disproportionately ADVANTAGED (lower orphan rates) and explains why (network position, block propagation advantages).
+          Partial credit (2-3 points): Identifies disproportion exists but reasoning is incomplete or partially incorrect.
+          Minimal credit (1 point): Acknowledges differences but no valid reasoning.
+          No credit (0 points): No answer or claims all miners have equal orphan rates.
+        totalPoints: 5
+        answer: |
+          No, miners are NOT affected equally. Larger miners have a significant advantage:
+
+          1. Selfish Mining Advantage: A large miner finds their own next block more often. When they
+             find a block, they can immediately start mining on it WITHOUT waiting for propagation.
+             Smaller miners must wait to hear about the block, losing precious time.
+
+          2. Network Position: Large mining pools often have better network connectivity:
+             - Multiple well-connected nodes globally
+             - Direct peering with other large pools
+             - Faster block propagation infrastructure (e.g., relay networks like FIBRE)
+
+          3. Propagation Head Start: When a large miner finds a block, they begin mining the next
+             block instantly. By the time small miners hear about it, the large miner already has
+             a head start of δ seconds.
+
+          4. Quantified Advantage: If a miner has fraction α of hash power, their effective
+             orphan rate decreases because proportion α of "competing" blocks are their own
+             (no propagation delay to themselves).
+
+          Formula: Effective orphan rate ≈ (1-α) × δ/T
+
+          This creates centralization pressure - larger miners earn proportionally MORE than their
+          hash rate share, incentivizing consolidation.
+  - title: Multiple choices
+    description: |
+      The student should select the correct answer from the options.
+    totalPoints: 9
+    questions:
+      - title: Which of the following is not a use case of Bitcoin?
+        description: |
+          The student should select the correct answer from the options.
+        options:
+          - A. Digital gold, i.e., alternative store of value
+          - B. Micropayments, for example, pay per view or pay per article
+          - C. Government bond with fixed interest payments
+          - D. Machine to machine payments in IoT system
+        answer: C. Government bond with fixed interest payments
+        totalPoints: 3
+      - title: |
+          Elliptic Curve Cryptosystems generally rely on which problem's hardness for security?
+        description: |
+          The student should select the correct answer from the options.
+        options:
+          - A. Prime Integer Factorization
+          - B. Discrete Logarithm
+          - C. Point Doubling
+          - D. Subset Sum
+        answer: B. Discrete Logarithm
+        totalPoints: 3
+      - title: |
+          In Bitcoin, a ________ is used to redeem a previous transaction output
+        description: |
+          The student should select the correct answer from the options.
+        options:
+          - A. scriptSig
+          - B. scriptPubKey
+          - C. Pay-to-PubKey-hash
+          - D. Pay-to-Script-Hash
+        totalPoints: 3
+        answer: A. scriptSig
+  - title: Fill in the blank
+    description: |
+      The student should fill in the blank with the correct answer.
+    totalPoints: 10
+    questions:
+      - title: |
+          How many hashes do you need to compute in order to prove membership in a Merkle Tree? Assume that the tree is full and has n leaves.
+        description: |
+          The student should fill in the blank with the correct answer.
+        answer: log2(n)
+        totalPoints: 3
+      - title: Which digital signature scheme does Bitcoin use
+        description: |
+          The student should select the correct answer from the options.
+        answer: ECDSA (Elliptic Curve Digital Signature Algorithm)
+        totalPoints: 3
+      - title: Which of the below A), B), C), and D) type Bitcoin nodes have the following functions?
+        description: |
+          The student should select the correct answer from the options.
+        options:
+          - A) Bitcoin Core
+          - B) Full Node
+          - C) Solo Miner
+          - D) Lightweight (SPV) wallet
+        answer: |
+          I) Full Blockchain Function: A) Bitcoin Core, B) Full Node, C) Solo Miner
+          II) Network Routing Function: A) Bitcoin Core, B) Full Node, C) Solo Miner, D) Lightweight (SPV) wallet
+        totalPoints: 4
+  - title: |
+      Movie Ticket Booking Problem - Write a smart contract that allows users to book movie
+      tickets, manage available seats, and handle payments. Testing your contract and
+      capturing the screen for the following actions: 1) Deploy the Contract, 2) Purchase Tickets,
+      3) Check Available Seats, 4) Check Tickets Bought, 5) Use the getTotalTicketsBought
+      function to check how many tickets a specific address has purchased.
+    description: |
+      The student should write a complete Solidity smart contract and provide screenshots of testing.
+
+      Smart Contract (10 points):
+      - Contract structure and state variables (2 points): All required variables defined correctly.
+      - buyTicket function (4 points): Proper validation, payment handling, state updates, and event emission.
+      - Getter functions (2 points): getAvailableSeats and getTotalTicketsBought implemented correctly.
+      - Event definition (2 points): TicketPurchased event properly defined and emitted.
+
+      Screenshots (10 points - 2 points each, deduct 2 points for each missing screenshot):
+      1. Deploy the Contract
+      2. Purchase Tickets
+      3. Check Available Seats
+      4. Check Tickets Bought
+      5. Use getTotalTicketsBought function to check how many tickets a specific address has purchased
+
+      Requirements:
+      Define the Contract: Create a contract named MovieTicketBooking.
+      ❑ State Variables:
+      ❖ string public movieName: The name of the movie.
+      ❖ uint public ticketPrice: The price of each ticket.
+      ❖ uint public totalSeats: The total number of seats available for the movie.
+      ❖ uint public availableSeats: The number of available seats.
+      ❖ mapping(address => uint) public ticketsBought: A mapping to track how many tickets each user has purchased.
+      ❑ Functions:
+      ❖ buyTicket(uint _numberOfTickets):
+      ✓ Ensure that the number of tickets requested does not exceed the available seats.
+      ✓ Calculate the total cost and require that the user sends enough Ether to cover the purchase.
+      ✓ Update the availableSeats and ticketsBought mapping accordingly.
+      ✓ Emit an event called TicketPurchased that logs the buyer's address and the number of tickets purchased.
+      ❖ getAvailableSeats():
+      ✓ This function returns the number of available seats.
+      ❖ getTotalTicketsBought(address _buyer):
+      ✓ This function returns the number of tickets purchased by a specific address.
+      ❑ Events:
+      ❖ Define an event called TicketPurchased with parameters for the buyer's address and the number of tickets purchased.
+
+      Use smart contract tool to call the functions and check the event with correct parameters.
+    totalPoints: 20
+    answer: |
+      // SPDX-License-Identifier: MIT
+      pragma solidity ^0.8.0;
+
+      contract MovieTicketBooking {
+          // State Variables
+          string public movieName;
+          uint public ticketPrice;
+          uint public totalSeats;
+          uint public availableSeats;
+          mapping(address => uint) public ticketsBought;
+
+          // Event
+          event TicketPurchased(address indexed buyer, uint numberOfTickets);
+
+          // Constructor to initialize the contract
+          constructor(string memory _movieName, uint _ticketPrice, uint _totalSeats) {
+              movieName = _movieName;
+              ticketPrice = _ticketPrice;
+              totalSeats = _totalSeats;
+              availableSeats = _totalSeats;
+          }
+
+          // Function to buy tickets
+          function buyTicket(uint _numberOfTickets) public payable {
+              // Check if enough seats are available
+              require(_numberOfTickets > 0, "Must buy at least one ticket");
+              require(_numberOfTickets <= availableSeats, "Not enough seats available");
+
+              // Calculate total cost
+              uint totalCost = _numberOfTickets * ticketPrice;
+
+              // Check if enough Ether was sent
+              require(msg.value >= totalCost, "Insufficient Ether sent");
+
+              // Update state
+              availableSeats -= _numberOfTickets;
+              ticketsBought[msg.sender] += _numberOfTickets;
+
+              // Refund excess Ether if any
+              if (msg.value > totalCost) {
+                  payable(msg.sender).transfer(msg.value - totalCost);
+              }
+
+              // Emit event
+              emit TicketPurchased(msg.sender, _numberOfTickets);
+          }
+
+          // Function to get available seats
+          function getAvailableSeats() public view returns (uint) {
+              return availableSeats;
+          }
+
+          // Function to get total tickets bought by an address
+          function getTotalTicketsBought(address _buyer) public view returns (uint) {
+              return ticketsBought[_buyer];
+          }
+      }
