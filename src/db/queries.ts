@@ -1,0 +1,823 @@
+import { eq, and, desc, sql } from "drizzle-orm";
+import { EventEmitter } from "events";
+import type { DB } from "./index";
+import {
+  students,
+  homeworks,
+  questions,
+  gradedQuestions,
+  contracts,
+  type NewStudent,
+  type NewHomework,
+  type NewQuestion,
+  type NewGradedQuestion,
+  type NewContract,
+  type GradedQuestion,
+  homeworkFeedback,
+} from "./schema";
+import type { Homework, Student as StudentType } from "../schema";
+
+// ============================================================================
+// EVENT EMITTER FOR GRADED QUESTION CHANGES
+// ============================================================================
+
+export interface GradedQuestionChangeEvent {
+  type: "created" | "updated" | "deleted";
+  gradedQuestion: GradedQuestion;
+  studentId: string;
+  homeworkId: string;
+  questionIndex: number;
+}
+
+const gradedQuestionEmitter = new EventEmitter();
+
+export { gradedQuestionEmitter };
+
+function emitGradedQuestionChange(
+  db: DB,
+  type: GradedQuestionChangeEvent["type"],
+  gradedQuestion: GradedQuestion
+) {
+  const question = db
+    .select()
+    .from(questions)
+    .where(eq(questions.id, gradedQuestion.questionId))
+    .get();
+
+  if (question) {
+    const event: GradedQuestionChangeEvent = {
+      type,
+      gradedQuestion,
+      studentId: gradedQuestion.studentId,
+      homeworkId: question.homeworkId,
+      questionIndex: question.index,
+    };
+    gradedQuestionEmitter.emit("change", event);
+  }
+}
+
+export async function* subscribeToGradedQuestion(
+  studentId: string,
+  homeworkId: string,
+  signal?: AbortSignal
+): AsyncGenerator<GradedQuestionChangeEvent> {
+  const queue: GradedQuestionChangeEvent[] = [];
+  let resolve: (() => void) | null = null;
+
+  const handler = (event: GradedQuestionChangeEvent) => {
+    if (event.studentId === studentId && event.homeworkId === homeworkId) {
+      queue.push(event);
+      resolve?.();
+      resolve = null;
+    }
+  };
+
+  gradedQuestionEmitter.on("change", handler);
+  signal?.addEventListener("abort", () => {
+    resolve?.();
+    resolve = null;
+  });
+
+  try {
+    while (!signal?.aborted) {
+      if (queue.length > 0) {
+        yield queue.shift()!;
+      } else {
+        await new Promise<void>((r) => (resolve = r));
+      }
+    }
+  } finally {
+    gradedQuestionEmitter.off("change", handler);
+  }
+}
+
+// ============================================================================
+// STUDENTS CRUD
+// ============================================================================
+
+export function createStudent(db: DB, studentId: string, name: string) {
+  return db.insert(students).values({ studentId, name }).returning().get();
+}
+
+export function getStudent(db: DB, studentId: string) {
+  return db
+    .select()
+    .from(students)
+    .where(eq(students.studentId, studentId))
+    .get();
+}
+
+export function getAllStudents(db: DB) {
+  return db.select().from(students).all();
+}
+
+export function updateStudent(
+  db: DB,
+  studentId: string,
+  data: Partial<Omit<NewStudent, "studentId">>
+) {
+  return db
+    .update(students)
+    .set(data)
+    .where(eq(students.studentId, studentId))
+    .returning()
+    .get();
+}
+
+export function deleteStudent(db: DB, studentId: string) {
+  return db
+    .delete(students)
+    .where(eq(students.studentId, studentId))
+    .returning()
+    .get();
+}
+
+export function upsertStudent(db: DB, studentId: string, name: string) {
+  return db
+    .insert(students)
+    .values({ studentId, name })
+    .onConflictDoUpdate({
+      target: students.studentId,
+      set: { name },
+    })
+    .returning()
+    .get();
+}
+
+// ============================================================================
+// HOMEWORKS CRUD
+// ============================================================================
+
+export function createHomework(db: DB, homeworkSpec: Homework) {
+  // Insert homework
+  const homework = db
+    .insert(homeworks)
+    .values({
+      id: homeworkSpec.id,
+      title: homeworkSpec.title,
+      description: homeworkSpec.description,
+      totalPoints: homeworkSpec.totalPoints,
+      spec: homeworkSpec,
+    })
+    .returning()
+    .get();
+
+  // Create questions from spec (top-level only)
+  for (let i = 0; i < homeworkSpec.questions.length; i++) {
+    const q = homeworkSpec.questions[i]!;
+    db.insert(questions)
+      .values({
+        homeworkId: homeworkSpec.id,
+        index: i,
+        title: q.title,
+        possibleScore: q.totalPoints,
+      })
+      .run();
+  }
+
+  return homework;
+}
+
+export function getHomework(db: DB, homeworkId: string) {
+  return db.select().from(homeworks).where(eq(homeworks.id, homeworkId)).get();
+}
+
+export function getAllHomeworks(db: DB) {
+  return db.select().from(homeworks).all();
+}
+
+export function updateHomework(
+  db: DB,
+  homeworkId: string,
+  data: Partial<Omit<NewHomework, "id">>
+) {
+  return db
+    .update(homeworks)
+    .set(data)
+    .where(eq(homeworks.id, homeworkId))
+    .returning()
+    .get();
+}
+
+export function deleteHomework(db: DB, homeworkId: string) {
+  // Questions and graded_questions will cascade delete
+  return db
+    .delete(homeworks)
+    .where(eq(homeworks.id, homeworkId))
+    .returning()
+    .get();
+}
+
+export function upsertHomework(db: DB, homeworkSpec: Homework) {
+  // Check if homework exists
+  const existing = getHomework(db, homeworkSpec.id);
+
+  if (existing) {
+    // Update homework
+    db.update(homeworks)
+      .set({
+        title: homeworkSpec.title,
+        description: homeworkSpec.description,
+        totalPoints: homeworkSpec.totalPoints,
+        spec: homeworkSpec,
+      })
+      .where(eq(homeworks.id, homeworkSpec.id))
+      .run();
+
+    // Delete existing questions and recreate
+    db.delete(questions).where(eq(questions.homeworkId, homeworkSpec.id)).run();
+
+    for (let i = 0; i < homeworkSpec.questions.length; i++) {
+      const q = homeworkSpec.questions[i]!;
+      db.insert(questions)
+        .values({
+          homeworkId: homeworkSpec.id,
+          index: i,
+          title: q.title,
+          possibleScore: q.totalPoints,
+        })
+        .run();
+    }
+
+    return getHomework(db, homeworkSpec.id)!;
+  }
+
+  return createHomework(db, homeworkSpec);
+}
+
+// ============================================================================
+// QUESTIONS CRUD
+// ============================================================================
+
+export function createQuestion(
+  db: DB,
+  homeworkId: string,
+  index: number,
+  title: string,
+  possibleScore: number
+) {
+  return db
+    .insert(questions)
+    .values({ homeworkId, index, title, possibleScore })
+    .returning()
+    .get();
+}
+
+export function getQuestion(db: DB, questionId: number) {
+  return db.select().from(questions).where(eq(questions.id, questionId)).get();
+}
+
+export function getQuestionsByHomework(db: DB, homeworkId: string) {
+  return db
+    .select()
+    .from(questions)
+    .where(eq(questions.homeworkId, homeworkId))
+    .orderBy(questions.index)
+    .all();
+}
+
+export function getQuestionByHomeworkAndIndex(
+  db: DB,
+  homeworkId: string,
+  index: number
+) {
+  return db
+    .select()
+    .from(questions)
+    .where(
+      and(eq(questions.homeworkId, homeworkId), eq(questions.index, index))
+    )
+    .get();
+}
+
+export function updateQuestion(
+  db: DB,
+  questionId: number,
+  data: Partial<Omit<NewQuestion, "id">>
+) {
+  return db
+    .update(questions)
+    .set(data)
+    .where(eq(questions.id, questionId))
+    .returning()
+    .get();
+}
+
+export function deleteQuestion(db: DB, questionId: number) {
+  return db
+    .delete(questions)
+    .where(eq(questions.id, questionId))
+    .returning()
+    .get();
+}
+
+// ============================================================================
+// GRADED QUESTIONS CRUD
+// ============================================================================
+
+export function createGradedQuestion(
+  db: DB,
+  studentId: string,
+  questionId: number,
+  score: number = 0,
+  feedback: string = ""
+) {
+  const result = db
+    .insert(gradedQuestions)
+    .values({ studentId, questionId, score, feedback })
+    .returning()
+    .get();
+  emitGradedQuestionChange(db, "created", result);
+  return result;
+}
+
+export function getGradedQuestion(db: DB, id: number) {
+  return db
+    .select()
+    .from(gradedQuestions)
+    .where(eq(gradedQuestions.id, id))
+    .get();
+}
+
+export function getGradedQuestionsByStudent(db: DB, studentId: string) {
+  return db
+    .select()
+    .from(gradedQuestions)
+    .where(eq(gradedQuestions.studentId, studentId))
+    .all();
+}
+
+export function getGradedQuestionsByHomework(db: DB, homeworkId: string) {
+  return db
+    .select({
+      gradedQuestion: gradedQuestions,
+      question: questions,
+    })
+    .from(gradedQuestions)
+    .innerJoin(questions, eq(gradedQuestions.questionId, questions.id))
+    .where(eq(questions.homeworkId, homeworkId))
+    .all();
+}
+
+export function getGradedQuestionByStudentAndQuestion(
+  db: DB,
+  studentId: string,
+  questionId: number
+) {
+  return db
+    .select()
+    .from(gradedQuestions)
+    .where(
+      and(
+        eq(gradedQuestions.studentId, studentId),
+        eq(gradedQuestions.questionId, questionId)
+      )
+    )
+    .get();
+}
+
+export function updateGradedQuestion(
+  db: DB,
+  id: number,
+  data: Partial<Omit<NewGradedQuestion, "id">>
+) {
+  const result = db
+    .update(gradedQuestions)
+    .set(data)
+    .where(eq(gradedQuestions.id, id))
+    .returning()
+    .get();
+  if (result) {
+    emitGradedQuestionChange(db, "updated", result);
+  }
+  return result;
+}
+
+export function deleteGradedQuestion(db: DB, id: number) {
+  const result = db
+    .delete(gradedQuestions)
+    .where(eq(gradedQuestions.id, id))
+    .returning()
+    .get();
+  if (result) {
+    emitGradedQuestionChange(db, "deleted", result);
+  }
+  return result;
+}
+
+// ============================================================================
+// CONTRACTS CRUD
+// ============================================================================
+
+export function createContract(
+  db: DB,
+  gradedQuestionId: number,
+  address: string,
+  abi: string
+) {
+  return db
+    .insert(contracts)
+    .values({ gradedQuestionId, address, abi })
+    .returning()
+    .get();
+}
+
+export function getContract(db: DB, contractId: number) {
+  return db.select().from(contracts).where(eq(contracts.id, contractId)).get();
+}
+
+export function getContractsByGradedQuestion(db: DB, gradedQuestionId: number) {
+  return db
+    .select()
+    .from(contracts)
+    .where(eq(contracts.gradedQuestionId, gradedQuestionId))
+    .orderBy(desc(contracts.id)) // Use id for consistent ordering (auto-increment)
+    .all();
+}
+
+export function updateContract(
+  db: DB,
+  contractId: number,
+  data: Partial<Omit<NewContract, "id">>
+) {
+  return db
+    .update(contracts)
+    .set(data)
+    .where(eq(contracts.id, contractId))
+    .returning()
+    .get();
+}
+
+export function deleteContract(db: DB, contractId: number) {
+  return db
+    .delete(contracts)
+    .where(eq(contracts.id, contractId))
+    .returning()
+    .get();
+}
+
+// ============================================================================
+// COMPOSITE QUERIES
+// ============================================================================
+
+/**
+ * Create all graded_questions for a student based on homework spec with initial score=0
+ */
+export function createQuestionsForStudent(
+  db: DB,
+  homework: Homework,
+  student: StudentType
+) {
+  // Ensure student exists
+  upsertStudent(db, student.studentId, student.name);
+
+  // Get all questions for this homework
+  const homeworkQuestions = getQuestionsByHomework(db, homework.id);
+
+  // Create graded questions for each question with score=0
+  const created: Array<typeof gradedQuestions.$inferSelect> = [];
+  for (const q of homeworkQuestions) {
+    // Check if already exists
+    const existing = getGradedQuestionByStudentAndQuestion(
+      db,
+      student.studentId,
+      q.id
+    );
+    if (!existing) {
+      const gq = createGradedQuestion(db, student.studentId, q.id, 0, "");
+      created.push(gq);
+    } else {
+      created.push(existing);
+    }
+  }
+
+  return created;
+}
+
+/**
+ * Get students who have grades for a specific homework (with their grades)
+ */
+export function getStudentsWithGrades(db: DB, homeworkId: string) {
+  const result = db
+    .select({
+      student: students,
+      gradedQuestion: gradedQuestions,
+      question: questions,
+    })
+    .from(students)
+    .innerJoin(
+      gradedQuestions,
+      eq(students.studentId, gradedQuestions.studentId)
+    )
+    .innerJoin(questions, eq(gradedQuestions.questionId, questions.id))
+    .where(eq(questions.homeworkId, homeworkId))
+    .all();
+
+  // Group by student
+  const studentMap = new Map<
+    string,
+    {
+      student: typeof students.$inferSelect;
+      grades: Array<{
+        questionIndex: number;
+        score: number;
+        feedback: string | null;
+        possibleScore: number;
+      }>;
+    }
+  >();
+
+  for (const row of result) {
+    if (!studentMap.has(row.student.studentId)) {
+      studentMap.set(row.student.studentId, {
+        student: row.student,
+        grades: [],
+      });
+    }
+    studentMap.get(row.student.studentId)!.grades.push({
+      questionIndex: row.question.index,
+      score: row.gradedQuestion.score,
+      feedback: row.gradedQuestion.feedback,
+      possibleScore: row.question.possibleScore,
+    });
+  }
+
+  return Array.from(studentMap.values());
+}
+
+/**
+ * Update a specific grade by student/question index
+ */
+export function updateGrade(
+  db: DB,
+  studentId: string,
+  questionIndex: number,
+  homeworkId: string,
+  score: number,
+  feedback: string
+) {
+  // Find the question
+  const question = getQuestionByHomeworkAndIndex(db, homeworkId, questionIndex);
+  if (!question) {
+    throw new Error(
+      `Question not found: homework=${homeworkId}, index=${questionIndex}`
+    );
+  }
+
+  // Find the graded question
+  const gradedQuestion = getGradedQuestionByStudentAndQuestion(
+    db,
+    studentId,
+    question.id
+  );
+  if (!gradedQuestion) {
+    throw new Error(
+      `Graded question not found: student=${studentId}, question=${question.id}`
+    );
+  }
+
+  return updateGradedQuestion(db, gradedQuestion.id, { score, feedback });
+}
+
+/**
+ * Get all grades for a student on a homework
+ */
+export function getStudentGrades(
+  db: DB,
+  studentId: string,
+  homeworkId: string
+) {
+  return db
+    .select({
+      gradedQuestion: gradedQuestions,
+      question: questions,
+    })
+    .from(gradedQuestions)
+    .innerJoin(questions, eq(gradedQuestions.questionId, questions.id))
+    .where(
+      and(
+        eq(gradedQuestions.studentId, studentId),
+        eq(questions.homeworkId, homeworkId)
+      )
+    )
+    .orderBy(questions.index)
+    .all();
+}
+
+/**
+ * Calculate: (sum of scores / sum of possible scores) * homework.totalPoints
+ */
+export function calculateStudentTotalScore(
+  db: DB,
+  studentId: string,
+  homeworkId: string
+): number {
+  const homework = getHomework(db, homeworkId);
+  if (!homework) {
+    throw new Error(`Homework not found: ${homeworkId}`);
+  }
+
+  const grades = getStudentGrades(db, studentId, homeworkId);
+  if (grades.length === 0) {
+    return 0;
+  }
+
+  const sumScores = grades.reduce((sum, g) => sum + g.gradedQuestion.score, 0);
+  const sumPossible = grades.reduce(
+    (sum, g) => sum + g.question.possibleScore,
+    0
+  );
+
+  if (sumPossible === 0) {
+    return 0;
+  }
+
+  return (sumScores / sumPossible) * homework.totalPoints;
+}
+
+/**
+ * Calculate totals for all students with grades for a homework
+ */
+export function calculateAllStudentsTotalScores(db: DB, homeworkId: string) {
+  const studentsWithGrades = getStudentsWithGrades(db, homeworkId);
+  const homework = getHomework(db, homeworkId);
+
+  if (!homework) {
+    throw new Error(`Homework not found: ${homeworkId}`);
+  }
+
+  return studentsWithGrades.map((sw) => {
+    const sumScores = sw.grades.reduce((sum, g) => sum + g.score, 0);
+    const sumPossible = sw.grades.reduce((sum, g) => sum + g.possibleScore, 0);
+    const totalScore =
+      sumPossible === 0 ? 0 : (sumScores / sumPossible) * homework.totalPoints;
+
+    return {
+      student: sw.student,
+      grades: sw.grades,
+      totalScore,
+    };
+  });
+}
+
+// ============================================================================
+// CONTRACT/ABI QUERIES
+// ============================================================================
+
+/**
+ * Save deployed contract
+ */
+export function saveContract(
+  db: DB,
+  gradedQuestionId: number,
+  address: string,
+  abi: string
+) {
+  return createContract(db, gradedQuestionId, address, abi);
+}
+
+/**
+ * Get most recent contract for a question
+ */
+export function getLatestContract(db: DB, gradedQuestionId: number) {
+  return db
+    .select()
+    .from(contracts)
+    .where(eq(contracts.gradedQuestionId, gradedQuestionId))
+    .orderBy(desc(contracts.id)) // Use id for consistent ordering (auto-increment)
+    .limit(1)
+    .get();
+}
+
+/**
+ * Get ABI for contract interactions (from most recent contract)
+ */
+export function getContractAbi(
+  db: DB,
+  gradedQuestionId: number
+): string | null {
+  const contract = getLatestContract(db, gradedQuestionId);
+  return contract?.abi ?? null;
+}
+
+/**
+ * Get gradedQuestionId by studentId, questionIndex, and homeworkId
+ */
+export function getGradedQuestionId(
+  db: DB,
+  studentId: string,
+  questionIndex: number,
+  homeworkId: string
+): number | null {
+  const question = getQuestionByHomeworkAndIndex(db, homeworkId, questionIndex);
+  if (!question) return null;
+
+  const gradedQuestion = getGradedQuestionByStudentAndQuestion(
+    db,
+    studentId,
+    question.id
+  );
+  return gradedQuestion?.id ?? null;
+}
+
+/**
+ * Get ABI by studentId, questionIndex, and homeworkId
+ */
+export function getContractAbiByStudent(
+  db: DB,
+  studentId: string,
+  questionIndex: number,
+  homeworkId: string
+): string | null {
+  const gradedQuestionId = getGradedQuestionId(
+    db,
+    studentId,
+    questionIndex,
+    homeworkId
+  );
+  if (!gradedQuestionId) return null;
+  return getContractAbi(db, gradedQuestionId);
+}
+
+/**
+ * Save contract by studentId, questionIndex, and homeworkId
+ */
+export function saveContractByStudent(
+  db: DB,
+  studentId: string,
+  questionIndex: number,
+  homeworkId: string,
+  address: string,
+  abi: string
+) {
+  const gradedQuestionId = getGradedQuestionId(
+    db,
+    studentId,
+    questionIndex,
+    homeworkId
+  );
+  if (!gradedQuestionId) {
+    throw new Error(
+      `Graded question not found for student=${studentId}, questionIndex=${questionIndex}, homework=${homeworkId}`
+    );
+  }
+  return saveContract(db, gradedQuestionId, address, abi);
+}
+
+/**
+ * Get contract address for contract interactions (from most recent contract)
+ */
+export function getLatestContractAddress(
+  db: DB,
+  gradedQuestionId: number
+): string | null {
+  const contract = getLatestContract(db, gradedQuestionId);
+  return contract?.address ?? null;
+}
+
+// ============================================================================
+// HOMEWORK FEEDBACK CRUD
+// ============================================================================
+
+export function updateHomeworkFeedback(db: DB, id: number, feedback: string) {
+  return db
+    .update(homeworkFeedback)
+    .set({ feedback })
+    .where(eq(homeworkFeedback.id, id))
+    .returning()
+    .get();
+}
+
+export function createHomeworkFeedback(
+  db: DB,
+  studentId: string,
+  homeworkId: string,
+  feedback: string
+) {
+  const existing = getHomeworkFeedback(db, studentId, homeworkId);
+  if (existing) {
+    return updateHomeworkFeedback(db, existing.id, feedback);
+  }
+  return db
+    .insert(homeworkFeedback)
+    .values({ studentId, homeworkId, feedback })
+    .returning()
+    .get();
+}
+
+export function getHomeworkFeedback(
+  db: DB,
+  studentId: string,
+  homeworkId: string
+) {
+  return db
+    .select()
+    .from(homeworkFeedback)
+    .where(
+      and(
+        eq(homeworkFeedback.studentId, studentId),
+        eq(homeworkFeedback.homeworkId, homeworkId)
+      )
+    )
+    .get();
+}

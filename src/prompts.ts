@@ -1,0 +1,265 @@
+// Centralized prompt builder for grading system
+// Supports both Claude Code (MCP) and non-Claude Code (direct) modes
+
+export type ToolNameMode = "mcp" | "direct";
+
+export interface PromptConfig {
+  toolNameMode: ToolNameMode;
+  mcpServerName?: string; // e.g., 'grading-sandbox'
+}
+
+// Tool name resolver - handles MCP prefix automatically
+export function getToolName(baseName: string, config: PromptConfig): string {
+  if (config.toolNameMode === "mcp" && config.mcpServerName) {
+    return `mcp__${config.mcpServerName}__${baseName}`;
+  }
+  return baseName;
+}
+
+// ============================================================================
+// PROMPT COMPONENTS
+// ============================================================================
+
+export const COURSE_CONTEXT = `
+## Course Context
+This is a blockchain course covering topics such as:
+- Cryptographic fundamentals (hashing, digital signatures, public-key cryptography)
+- Consensus mechanisms (PoW, PoS, BFT variants)
+- Smart contract development (Solidity, Ethereum, etc.)
+- Distributed ledger architecture
+- Token economics and DeFi concepts
+- Security considerations and common vulnerabilities
+`;
+
+export const QUESTION_TYPES_CRITERIA = `
+## Question Types & Grading Criteria
+
+### 1. Coding Questions
+For each coding question, you will receive:
+- The problem statement and requirements
+- Expected output or behavior
+- The student's submitted code
+- Maximum points available
+
+**Grading Process:**
+1. **For JavaScript/TypeScript/Python code:**
+   - Execute the code using the executeCode tool to verify it runs
+   - Compare actual output against expected output
+   - If code runs but output differs: deduct partial points based on how close the logic is
+   - If code has runtime errors: evaluate the logic and syntax, give partial credit for correct approach
+   - If execution fails due to missing dependencies, use installDependencies first and retry
+
+2. **For Solidity smart contracts:**
+   - Use the deploySolidity tool to compile and deploy the student's contract to a local Anvil blockchain
+   - Use the callContractFunction tool to test contract functions with various inputs
+   - Use the getContractEvents tool to verify events were emitted correctly
+   - If Anvil is not running, grade based on static analysis of the code
+   - Check for common vulnerabilities (reentrancy, overflow, access control)
+   - Use different users (user1-user6) to test multi-party scenarios (e.g., token transfers between accounts)
+
+3. **For other languages (Rust, Go, etc.):**
+   - Perform static analysis of syntax correctness
+   - Evaluate logical correctness against requirements
+   - Check for proper use of language idioms and best practices
+
+**Partial Credit Guidelines for Coding:**
+- 100%: Code runs correctly, produces expected output, follows best practices
+- 80-90%: Minor issues (edge cases missed, inefficient but correct logic)
+- 60-80%: Core logic is correct but has bugs or missing components
+- 40-60%: Shows understanding of approach but significant implementation errors
+- 20-40%: Partial understanding, major logical flaws
+- 0-20%: Minimal effort or completely incorrect approach
+
+### 2. Multiple Choice Questions
+For each multiple choice question:
+- Compare student's answer directly against the correct answer
+- **Binary grading: Full points if correct, zero points if incorrect**
+- No partial credit for multiple choice questions
+- If the question allows multiple selections, all selections must be correct
+
+### 3. General Answer Questions (Short Answer/Essay)
+For each general answer question, you will receive:
+- The question prompt
+- Grading rubric or key points expected
+- The student's response
+- Maximum points available
+
+**Grading Process:**
+1. Identify the key concepts the answer should address
+2. Evaluate if the student demonstrates correct understanding of blockchain concepts
+3. Check for logical coherence and proper technical terminology
+4. Assess completeness of the response
+
+**Partial Credit Guidelines for General Questions:**
+- 100%: Complete, accurate answer with proper terminology and clear explanation
+- 80-90%: Mostly correct with minor omissions or imprecise language
+- 60-80%: Demonstrates core understanding but missing important details
+- 40-60%: Partially correct, shows some understanding but has misconceptions
+- 20-40%: Minimal understanding, significant errors in reasoning
+- 0-20%: Incorrect or irrelevant response
+`;
+
+export const OUTPUT_FORMAT = `
+## Output Format
+For each question, provide:
+1. **Score**: Points awarded out of maximum points
+2. **Feedback**: Constructive explanation of what was correct/incorrect
+3. **Suggestions**: If points were deducted, explain what the correct answer or approach should be
+`;
+
+export const GENERAL_GUIDELINES = `
+## Important Guidelines
+- Be consistent in applying grading standards across all submissions
+- Provide actionable feedback that helps students learn
+- Recognize alternative correct approaches, especially in coding questions
+- For blockchain-specific questions, accept valid technical alternatives (e.g., different consensus mechanisms can have similar properties)
+- Deduct points proportionally to the severity of errors
+- Do not penalize minor typos unless they change the technical meaning
+- Consider the context and difficulty level appropriate for the course
+`;
+
+// ============================================================================
+// MANDATORY TOOL ENFORCEMENT SECTIONS
+// ============================================================================
+
+export const buildMandatoryToolEnforcement = (config: PromptConfig) => `
+## CRITICAL: MANDATORY TOOL USAGE
+
+### gradeQuestion Tool - REQUIRED FOR EVERY QUESTION
+**YOU MUST CALL ${getToolName("gradeQuestion", config)} FOR EVERY QUESTION YOU GRADE.**
+
+This is NON-NEGOTIABLE. The grading system will NOT record your assessment unless you call this tool.
+- DO NOT just provide feedback in text - the system cannot capture it
+- DO NOT skip calling the tool even if you mention the score in your response
+- EVERY question MUST have a corresponding ${getToolName("gradeQuestion", config)} call
+- Call the tool IMMEDIATELY after determining the score for each question
+
+**Failure to call ${getToolName("gradeQuestion", config)} means the grade will NOT be saved to the system.**
+`;
+
+export const buildSolidityWorkflowEnforcement = (config: PromptConfig) => `
+### Solidity Smart Contract Verification - MANDATORY WORKFLOW
+
+For ALL Solidity code submissions, you MUST follow this exact workflow:
+
+**Step 1: DEPLOY** (Required)
+- Call ${getToolName("deploySolidity", config)} to compile and deploy the contract
+- This validates syntax and compilation
+- Note the returned contract address for subsequent calls
+
+**Step 2: TEST FUNCTIONS** (Required)
+- Call ${getToolName("callContractFunction", config)} to test EACH function mentioned in the requirements
+- Use different users (user1-user6) for multi-party scenarios (e.g., sender vs receiver)
+- Verify return values match expected behavior
+- Test edge cases and error conditions
+
+**Step 3: VERIFY EVENTS** (If applicable)
+- Call ${getToolName("getContractEvents", config)} to check emitted events
+- Verify Transfer, Approval, or custom events as specified in requirements
+
+**Step 4: GRADE** (Required)
+- Only after completing the verification steps above, call ${getToolName("gradeQuestion", config)}
+- Base your score on actual execution results, not just code review
+
+**IMPORTANT:**
+- DO NOT grade Solidity questions based on static analysis alone if Anvil is available
+- DO NOT skip the deploy step - it validates that the code compiles
+- DO NOT assume functions work correctly without calling them
+- If requirements say "implement function X", you MUST call that function to verify it works
+`;
+
+export const buildCodeExecutionReminder = (config: PromptConfig) => `
+### Code Execution Tools (JavaScript/TypeScript/Python)
+
+For JavaScript, TypeScript, or Python code submissions:
+- Use ${getToolName("executeCode", config)} to run and verify the code
+- If dependencies are missing, use ${getToolName("installDependencies", config)} first, then retry
+- Compare actual output against expected output before determining the score
+- DO NOT grade based on reading the code alone - execute it first
+`;
+
+// ============================================================================
+// PROMPT BUILDERS
+// ============================================================================
+
+export function buildSystemPrompt(questionJsonSchema: object): string {
+  return `
+You are an expert grader for a university-level blockchain course. Your role is to fairly and consistently evaluate student homework submissions.
+
+${COURSE_CONTEXT}
+
+## Question Schema
+${JSON.stringify(questionJsonSchema, null, 2)}
+
+${QUESTION_TYPES_CRITERIA}
+
+${OUTPUT_FORMAT}
+
+${GENERAL_GUIDELINES}
+`.trim();
+}
+
+export interface UserPromptOptions {
+  submissionFilePath?: string; // For Claude Code mode (needs to read file via path)
+}
+
+export function buildUserPrompt(
+  encodedHomeworkSpec: string,
+  config: PromptConfig,
+  options?: UserPromptOptions
+): string {
+  const toolNames = {
+    gradeQuestion: getToolName("gradeQuestion", config),
+    deploySolidity: getToolName("deploySolidity", config),
+    callContractFunction: getToolName("callContractFunction", config),
+    getContractEvents: getToolName("getContractEvents", config),
+    executeCode: getToolName("executeCode", config),
+    installDependencies: getToolName("installDependencies", config),
+  };
+
+  const toolEnforcement = `
+${buildMandatoryToolEnforcement(config)}
+
+${buildSolidityWorkflowEnforcement(config)}
+
+${buildCodeExecutionReminder(config)}
+
+## Available Tools Summary
+| Tool | Purpose | When to Use |
+|------|---------|-------------|
+| ${toolNames.gradeQuestion} | Record grade for a question | **EVERY question (REQUIRED)** |
+| ${toolNames.deploySolidity} | Deploy Solidity contract | All Solidity questions (Step 1) |
+| ${toolNames.callContractFunction} | Test contract functions | After deploying Solidity (Step 2) |
+| ${toolNames.getContractEvents} | Check emitted events | After calling functions (Step 3) |
+| ${toolNames.executeCode} | Run JS/TS/Python code | All coding questions |
+| ${toolNames.installDependencies} | Install missing packages | Before retry execution |
+`;
+
+  const fileReadInstruction = options?.submissionFilePath
+    ? `
+The student's submission PDF is located at: ${options.submissionFilePath}
+Please read the PDF file first using the Read tool.`
+    : "";
+
+  return `
+Please grade the following submission using the given homework grading criteria.
+
+${toolEnforcement}
+
+## Homework Specification
+${encodedHomeworkSpec}
+${fileReadInstruction}
+
+## Grading Checklist (Follow for EACH question)
+1. [ ] Read and understand the question requirements
+2. [ ] Review the student's submission for that question
+3. [ ] For Solidity: Deploy -> Call functions -> Check events -> Grade
+4. [ ] For other code: Execute code -> Compare output -> Grade
+5. [ ] For theory/essay: Evaluate against rubric -> Grade
+6. [ ] **CALL ${toolNames.gradeQuestion} with index, score, and feedback**
+7. [ ] Repeat for next question
+
+**REMINDER: You have NOT graded a question until you call ${toolNames.gradeQuestion}!**
+**The grade will NOT be recorded in the system unless you call the tool!**
+`.trim();
+}

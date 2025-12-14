@@ -3,9 +3,15 @@ import type { Sandbox } from "@vercel/sandbox";
 import type { LanguageModel } from "ai";
 import { Box, Text, useApp, useInput } from "ink";
 import { useState, useRef, useEffect } from "react";
-import { createGradingSandbox, gradeSubmission } from "./grader";
+import { gradeSubmission } from "./grader";
 import { readHomeworkSpec, readSubmissions } from "./reader";
-import { initializeGradesDb, saveGrade } from "./writer";
+import {
+  initializeGradesDb,
+  saveGrade,
+  ensureHomework,
+  type DB,
+} from "./writer";
+import { subscribeToGradedQuestion } from "./db/queries";
 import type {
   GradeQuestion,
   GradingEvent,
@@ -13,6 +19,9 @@ import type {
   Student,
   Submission,
 } from "./schema";
+import { createGradingSandbox } from "./tools";
+import { GradingHeader } from "./components/grading-header";
+import { ScrollableBox } from "./components/scrollable-box";
 
 type AppState =
   | "input_spec"
@@ -23,8 +32,10 @@ type AppState =
   | "done";
 
 interface SimpleGraderProps {
-  model: LanguageModel;
+  model?: LanguageModel;
 }
+
+const SCROLL_VIEW_HEIGHT = 20;
 
 export function SimpleGrader({ model }: SimpleGraderProps) {
   const { exit } = useApp();
@@ -36,16 +47,16 @@ export function SimpleGrader({ model }: SimpleGraderProps) {
   const [submissions, setSubmissions] = useState<Submission[]>([]);
   const [currentIndex, setCurrentIndex] = useState(0);
   const [currentGrades, setCurrentGrades] = useState<GradeQuestion[]>([]);
-  const [currentlyGradingIndex, setCurrentlyGradingIndex] = useState<
-    number | undefined
-  >();
   const [completedStudent, setCompletedStudent] = useState<Student | null>(
     null
   );
   const [error, setError] = useState<string | null>(null);
+  const [assistantMessage, setAssistantMessage] = useState<string>("");
 
   const sandboxRef = useRef<Sandbox | null>(null);
+  const dbRef = useRef<DB | null>(null);
   const isGradingRef = useRef(false);
+  const abortControllerRef = useRef<AbortController | null>(null);
   const dbPath = `grades_${new Date().toISOString().split("T")[0]}.db`;
 
   const currentSubmission = submissions[currentIndex];
@@ -65,20 +76,67 @@ export function SimpleGrader({ model }: SimpleGraderProps) {
     }
   }, [state, currentIndex, currentSubmission, homework]);
 
+  // Subscribe to DB events for grade updates
+  useEffect(() => {
+    if (
+      state !== "grading" ||
+      !currentSubmission ||
+      !homework ||
+      !dbRef.current
+    ) {
+      return;
+    }
+
+    const abortController = new AbortController();
+    abortControllerRef.current = abortController;
+
+    const runSubscription = async () => {
+      try {
+        for await (const event of subscribeToGradedQuestion(
+          currentSubmission.student.studentId,
+          homework.id,
+          abortController.signal
+        )) {
+          if (event.type === "updated" || event.type === "created") {
+            setCurrentGrades((prev) => [
+              ...prev.filter((g) => g.index !== event.questionIndex),
+              {
+                index: event.questionIndex,
+                score: event.gradedQuestion.score,
+                feedback: event.gradedQuestion.feedback || "",
+              },
+            ]);
+          }
+        }
+      } catch {
+        // Subscription aborted or errored - ignore
+      }
+    };
+
+    runSubscription();
+
+    return () => {
+      abortController.abort();
+      abortControllerRef.current = null;
+    };
+  }, [state, currentSubmission, homework]);
+
   // Grade a specific student
   const gradeStudent = async (submission: Submission) => {
     if (!homework || !sandboxRef.current) return;
 
     setCurrentGrades([]);
-    setCurrentlyGradingIndex(undefined);
     setCompletedStudent(null);
 
     try {
       const generator = gradeSubmission(
         submission,
         homework,
-        model,
-        sandboxRef.current
+        sandboxRef.current,
+        dbRef.current!,
+        dbPath,
+        specPath,
+        model
       );
       for await (const event of generator) {
         handleGradingEvent(event);
@@ -116,7 +174,12 @@ export function SimpleGrader({ model }: SimpleGraderProps) {
         return;
       }
       setSubmissions(subs);
-      initializeGradesDb(dbPath);
+      // Initialize database and store homework spec
+      const db = initializeGradesDb(dbPath);
+      dbRef.current = db;
+      if (homework) {
+        ensureHomework(db, homework);
+      }
       sandboxRef.current = await createGradingSandbox();
       setState("grading");
       // useEffect will trigger grading once state updates
@@ -126,28 +189,16 @@ export function SimpleGrader({ model }: SimpleGraderProps) {
     }
   };
 
-  // Handle grading events
+  // Handle grading events (grade updates are handled by DB subscription)
   const handleGradingEvent = (event: GradingEvent) => {
     switch (event.type) {
-      case "question_done":
-        if (event.questionIndex !== undefined) {
-          setCurrentlyGradingIndex(event.questionIndex);
-        }
-        if (event.questionIndex !== undefined && event.score !== undefined) {
-          setCurrentGrades((prev) => [
-            ...prev.filter((g) => g.index !== event.questionIndex),
-            {
-              index: event.questionIndex!,
-              score: event.score!,
-              feedback: event.feedback || "",
-            },
-          ]);
-        }
+      case "text_delta":
+        setAssistantMessage((prev) => prev + event.textDelta);
         break;
       case "complete":
-        if (event.student && homework) {
+        if (event.student && homework && dbRef.current) {
           setCompletedStudent(event.student);
-          saveGrade(event.student, homework.questions, dbPath);
+          saveGrade(dbRef.current, event.student, homework);
           setState("waiting_confirm");
         }
         break;
@@ -244,26 +295,28 @@ export function SimpleGrader({ model }: SimpleGraderProps) {
     const currentScore = currentGrades.reduce((sum, g) => sum + g.score, 0);
     return (
       <Box flexDirection="column" padding={1}>
-        <Box
-          flexDirection="row"
-          alignItems="flex-start"
-          justifyContent="flex-start"
-          gap={1}
-        >
-          <Spinner type="dots" />
-          <Text bold color="cyan">
-            Grading Progress: {currentIndex + 1}/{totalStudents}
-          </Text>
-        </Box>
+        <GradingHeader
+          currentIndex={currentIndex}
+          totalStudents={totalStudents}
+          studentName={currentSubmission.student.name}
+          studentId={currentSubmission.student.studentId}
+          currentScore={currentScore}
+          maxScore={maxScore}
+          model={model}
+          isGrading
+        />
         <Box marginTop={1} flexDirection="column">
-          <Text bold>
-            Student: {currentSubmission.student.name} (
-            {currentSubmission.student.studentId}) | Current score:{" "}
-            {currentScore}/{maxScore}
-          </Text>
-          {currentGrades.length > 0 && (
+          {assistantMessage.length > 0 && (
+            <ScrollableBox
+              content={assistantMessage}
+              height={SCROLL_VIEW_HEIGHT}
+              title="Assistant Message"
+              autoScroll
+            />
+          )}
+          {currentGrades.length > 0 && !assistantMessage && (
             <Box marginTop={1} flexDirection="column">
-              <Text>Feedback</Text>
+              <Text bold>Feedback</Text>
               <Text dimColor wrap="wrap">
                 {currentGrades[currentGrades.length - 1]?.feedback ??
                   "No feedback yet"}
@@ -276,39 +329,44 @@ export function SimpleGrader({ model }: SimpleGraderProps) {
   }
 
   if (state === "waiting_confirm" && completedStudent && homework) {
+    const finalScore = completedStudent.gradePerQuestion.reduce(
+      (sum, g) => sum + g.score,
+      0
+    );
+    const feedbackContent = homework.questions
+      .map((q, i) => {
+        const grade = completedStudent.gradePerQuestion.find(
+          (g) => g.index === i
+        );
+        const lines = [`Q${i + 1}: ${grade?.score || 0}/${q.totalPoints}`];
+        if (grade?.feedback) {
+          lines.push(`  ${grade.feedback}`);
+        }
+        return lines.join("\n");
+      })
+      .join("\n\n");
     return (
       <Box flexDirection="column" padding={1}>
-        <Text bold color="cyan">
-          SIMPLE GRADER
-        </Text>
-        <Text dimColor>
-          Progress: {currentIndex + 1}/{totalStudents}
-        </Text>
+        <GradingHeader
+          currentIndex={currentIndex}
+          totalStudents={totalStudents}
+          studentName={completedStudent.name}
+          studentId={completedStudent.studentId}
+          currentScore={finalScore}
+          maxScore={maxScore}
+          model={model}
+        />
         <Box marginTop={1} flexDirection="column">
           <Text bold color="green">
             Completed: {completedStudent.name}
           </Text>
-          <Box marginTop={1} flexDirection="column">
-            {homework.questions.map((q, i) => {
-              const grade = completedStudent.gradePerQuestion.find(
-                (g) => g.index === i
-              );
-              return (
-                <Box key={i} flexDirection="column">
-                  <Text>
-                    {" "}
-                    Q{i + 1}: {grade?.score || 0}/{q.totalPoints}
-                  </Text>
-                  {grade?.feedback && (
-                    <Text dimColor wrap="wrap">
-                      {" "}
-                      {grade.feedback}
-                    </Text>
-                  )}
-                </Box>
-              );
-            })}
-          </Box>
+          <ScrollableBox
+            content={feedbackContent}
+            height={SCROLL_VIEW_HEIGHT}
+            title="Feedback"
+            borderColor="green"
+            autoScroll={false}
+          />
           <Box marginTop={1}>
             <Text bold>
               Total: {completedStudent.totalGrade.toFixed(1)}/

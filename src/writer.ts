@@ -1,114 +1,166 @@
-import { Database } from "bun:sqlite";
-import type { Student, Question } from "./schema";
+/**
+ * Database writer module - thin wrapper around Drizzle ORM queries
+ *
+ * This module provides backward-compatible exports for database operations
+ * while using the new Drizzle-based implementation underneath.
+ */
+
+import { createDb, initializeDb, type DB } from "./db";
+import * as queries from "./db/queries";
+import type { Homework, Student } from "./schema";
+
+// Re-export from db modules for direct access
+export { createDb, initializeDb, createInMemoryDb, type DB } from "./db";
+export * from "./db/queries";
+
+// ============================================================================
+// BACKWARD-COMPATIBLE FUNCTIONS
+// ============================================================================
 
 /**
  * Initialize the grades database with tables
+ * @deprecated Use createDb() and initializeDb() instead for more control
  */
-export const initializeGradesDb = (dbPath: string): void => {
-  const db = new Database(dbPath, { create: true });
-
-  db.run(`
-    CREATE TABLE IF NOT EXISTS students (
-      student_id TEXT PRIMARY KEY,
-      name TEXT NOT NULL,
-      total_grade REAL NOT NULL
-    )
-  `);
-
-  db.run(`
-    CREATE TABLE IF NOT EXISTS grades (
-      id INTEGER PRIMARY KEY AUTOINCREMENT,
-      student_id TEXT NOT NULL,
-      question_index INTEGER NOT NULL,
-      score REAL,
-      feedback TEXT,
-      FOREIGN KEY (student_id) REFERENCES students(student_id),
-      UNIQUE(student_id, question_index)
-    )
-  `);
-
-  db.close();
+export const initializeGradesDb = (dbPath: string): DB => {
+  const db = createDb(dbPath);
+  initializeDb(db);
+  return db;
 };
 
 /**
  * Save or update a student's grade (upsert)
+ * This maintains the old API signature for backward compatibility
  */
 export const saveGrade = (
+  db: DB,
   student: Student,
-  questions: Question[],
-  dbPath: string
+  homework: Homework
 ): void => {
-  const db = new Database(dbPath);
-
   // Upsert student
-  db.run(
-    `
-    INSERT INTO students (student_id, name, total_grade)
-    VALUES (?, ?, ?)
-    ON CONFLICT(student_id) DO UPDATE SET
-      name = excluded.name,
-      total_grade = excluded.total_grade
-  `,
-    [student.studentId, student.name, student.totalGrade]
-  );
+  queries.upsertStudent(db, student.studentId, student.name);
 
-  // Upsert grades for each question
-  const upsertGrade = db.prepare(`
-    INSERT INTO grades (student_id, question_index, score, feedback)
-    VALUES (?, ?, ?, ?)
-    ON CONFLICT(student_id, question_index) DO UPDATE SET
-      score = excluded.score,
-      feedback = excluded.feedback
-  `);
+  // Ensure homework exists and get questions
+  const homeworkQuestions = queries.getQuestionsByHomework(db, homework.id);
 
-  for (let i = 0; i < questions.length; i++) {
-    const grade = student.gradePerQuestion.find((g) => g.index === i);
-    upsertGrade.run(
-      student.studentId,
-      i,
-      grade?.score ?? null,
-      grade?.feedback ?? null
-    );
+  // Update grades for each graded question
+  for (const grade of student.gradePerQuestion) {
+    const question = homeworkQuestions.find((q) => q.index === grade.index);
+    if (question) {
+      // Find or create the graded question
+      let gradedQuestion = queries.getGradedQuestionByStudentAndQuestion(
+        db,
+        student.studentId,
+        question.id
+      );
+
+      if (!gradedQuestion) {
+        gradedQuestion = queries.createGradedQuestion(
+          db,
+          student.studentId,
+          question.id,
+          grade.score,
+          grade.feedback
+        );
+      } else {
+        queries.updateGradedQuestion(db, gradedQuestion.id, {
+          score: grade.score,
+          feedback: grade.feedback,
+        });
+      }
+    }
   }
-
-  db.close();
 };
 
 /**
  * Get all graded students from the database
+ * Returns students with their grades for a specific homework
  */
-export const getGradedStudents = (dbPath: string): Student[] => {
-  const db = new Database(dbPath);
+export const getGradedStudents = (db: DB, homeworkId: string): Student[] => {
+  const studentsWithGrades = queries.getStudentsWithGrades(db, homeworkId);
+  const homework = queries.getHomework(db, homeworkId);
 
-  const students = db
-    .query<
-      { student_id: string; name: string; total_grade: number },
-      []
-    >("SELECT student_id, name, total_grade FROM students ORDER BY name")
-    .all();
+  if (!homework) {
+    return [];
+  }
 
-  const result: Student[] = students.map((s) => {
-    const grades = db
-      .query<
-        { question_index: number; score: number | null; feedback: string | null },
-        [string]
-      >(
-        "SELECT question_index, score, feedback FROM grades WHERE student_id = ? ORDER BY question_index"
-      )
-      .all(s.student_id);
+  return studentsWithGrades.map((sw) => {
+    const sumScores = sw.grades.reduce((sum, g) => sum + g.score, 0);
+    const sumPossible = sw.grades.reduce((sum, g) => sum + g.possibleScore, 0);
+    const totalGrade =
+      sumPossible === 0
+        ? 0
+        : (sumScores / sumPossible) * homework.totalPoints;
 
     return {
-      studentId: s.student_id,
-      name: s.name,
-      totalGrade: s.total_grade,
-      gradePerQuestion: grades.map((g) => ({
-        index: g.question_index,
-        score: g.score ?? 0,
+      studentId: sw.student.studentId,
+      name: sw.student.name,
+      totalGrade,
+      gradePerQuestion: sw.grades.map((g) => ({
+        index: g.questionIndex,
+        score: g.score,
         feedback: g.feedback ?? "",
       })),
     };
   });
+};
 
-  db.close();
-  return result;
+/**
+ * Initialize grading for a student - creates all graded questions with score=0
+ */
+export const initializeStudentGrading = (
+  db: DB,
+  homework: Homework,
+  student: Student
+): void => {
+  queries.createQuestionsForStudent(db, homework, student);
+};
+
+/**
+ * Update a single question grade
+ */
+export const updateQuestionGrade = (
+  db: DB,
+  studentId: string,
+  homeworkId: string,
+  questionIndex: number,
+  score: number,
+  feedback: string
+): void => {
+  queries.updateGrade(db, studentId, questionIndex, homeworkId, score, feedback);
+};
+
+/**
+ * Get or create homework from spec
+ */
+export const ensureHomework = (db: DB, homework: Homework): void => {
+  queries.upsertHomework(db, homework);
+};
+
+/**
+ * Get homework spec from database
+ */
+export const getHomeworkSpec = (db: DB, homeworkId: string): Homework | null => {
+  const hw = queries.getHomework(db, homeworkId);
+  return hw?.spec ?? null;
+};
+
+/**
+ * Calculate total score for a student
+ */
+export const calculateTotalScore = (
+  db: DB,
+  studentId: string,
+  homeworkId: string
+): number => {
+  return queries.calculateStudentTotalScore(db, studentId, homeworkId);
+};
+
+/**
+ * Get all students (regardless of grades)
+ */
+export const getAllStudentsFromDb = (db: DB): Array<{
+  studentId: string;
+  name: string;
+}> => {
+  return queries.getAllStudents(db);
 };

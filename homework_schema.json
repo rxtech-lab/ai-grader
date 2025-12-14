@@ -2,6 +2,10 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "type": "object",
   "properties": {
+    "id": {
+      "description": "The id of the homework",
+      "type": "string"
+    },
     "title": {
       "type": "string"
     },
@@ -19,6 +23,7 @@
     }
   },
   "required": [
+    "id",
     "title",
     "description",
     "questions",

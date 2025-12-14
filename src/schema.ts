@@ -32,6 +32,7 @@ export const questionSchema: z.ZodType<Question> = z.lazy(() =>
 );
 
 export const homeworkSchema = z.object({
+  id: z.string().describe("The id of the homework"),
   title: z.string(),
   description: z.string(),
   questions: z.array(questionSchema),

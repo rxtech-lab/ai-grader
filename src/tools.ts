@@ -1,0 +1,431 @@
+import { Sandbox } from "@vercel/sandbox";
+import { tool } from "ai";
+import ms from "ms";
+import z from "zod";
+import {
+  type GradeQuestion,
+  type Homework,
+  gradeQuestionSchema,
+} from "./schema";
+import {
+  isAnvilRunning,
+  compileAndDeploySolidity,
+  type User,
+  callSolidityFunction,
+  getEventsFromContract,
+} from "./solidity";
+
+import type { DB } from "./db";
+import { saveContractByStudent, getContractAbiByStudent } from "./db/queries";
+
+// Grading context for Solidity tools
+export interface GradingContext {
+  db: DB;
+  studentId: string;
+  questionIndex: number;
+  homeworkId: string;
+}
+
+// ============================================================================
+// ENHANCED TOOL DESCRIPTIONS
+// These emphasize mandatory usage and proper workflow
+// ============================================================================
+
+export const GRADE_QUESTION_DESCRIPTION = `MANDATORY: Grade a question and record the score in the system.
+YOU MUST call this tool for EVERY question - scores are NOT saved to the system otherwise.
+Only call this tool for top-level questions, not sub-questions.
+Do not exceed the maximum points available for the question.
+DO NOT skip this tool. DO NOT just mention scores in text - the system cannot capture it.`;
+
+export const INSTALL_DEPENDENCIES_DESCRIPTION = `Install dependencies in the sandbox before retrying code execution.
+Use npm for JavaScript/TypeScript packages, pip for Python packages, dnf for system packages.
+Call this when executeCode fails due to missing modules, then retry with isRetry=true.`;
+
+export const EXECUTE_CODE_DESCRIPTION = `Execute student code in the sandbox to verify it runs correctly.
+REQUIRED for grading JavaScript/TypeScript/Python coding questions.
+Compare actual output against expected output before determining the score.
+If execution fails due to missing dependencies, use installDependencies first and retry with isRetry=true.
+DO NOT grade coding questions based on code review alone - execute the code first.`;
+
+export const DEPLOY_SOLIDITY_DESCRIPTION = `REQUIRED FIRST STEP for Solidity grading: Compile and deploy a smart contract to Anvil.
+You MUST call this before callContractFunction or getContractEvents.
+This validates that the code compiles correctly and is syntactically valid.
+Returns the contract address needed for subsequent function calls.
+Use different users (user1-user6) to test deployment from different accounts.`;
+
+export const CALL_CONTRACT_FUNCTION_DESCRIPTION = `REQUIRED SECOND STEP for Solidity grading: Test contract functions after deployment.
+You MUST test the functions mentioned in requirements before grading - do not grade based on code review alone.
+For view/pure functions, returns the result. For state-changing functions, returns the transaction receipt.
+Use different users (user1-user6) to test multi-party scenarios (e.g., sender vs receiver in transfers).
+If requirements say "implement function X", you MUST call that function to verify it works.`;
+
+export const GET_CONTRACT_EVENTS_DESCRIPTION = `VERIFICATION STEP for Solidity grading: Check events emitted by the contract.
+Call this after executing state-changing functions to verify events were emitted correctly.
+Required when the homework specifies event requirements (e.g., Transfer events in ERC20).
+Optional event name filter to check specific events.`;
+
+// Create sandbox once per grading session
+export async function createGradingSandbox(): Promise<Sandbox> {
+  return await Sandbox.create({
+    teamId: process.env.VERCEL_TEAM_ID!,
+    projectId: process.env.VERCEL_PROJECT_ID!,
+    token: process.env.VERCEL_TOKEN!,
+    resources: { vcpus: 2 },
+    timeout: ms("5m"),
+  });
+}
+
+// Schema for installDependencies tool
+export const installDependenciesSchema = z.object({
+  packages: z.array(z.string()).describe("List of packages to install"),
+  packageManager: z
+    .enum(["npm", "pip", "dnf"])
+    .describe("Package manager to use"),
+});
+
+// Execute function for installDependencies tool
+export async function executeInstallDependencies(
+  sandbox: Sandbox,
+  params: z.infer<typeof installDependenciesSchema>
+) {
+  const { packages, packageManager } = params;
+  let cmd: string;
+  let args: string[];
+
+  switch (packageManager) {
+    case "npm":
+      cmd = "npm";
+      args = ["install", ...packages];
+      break;
+    case "pip":
+      cmd = "pip";
+      args = ["install", ...packages];
+      break;
+    case "dnf":
+      cmd = "sudo";
+      args = ["dnf", "install", "-y", ...packages];
+      break;
+    default:
+      throw new Error(`Unsupported package manager: ${packageManager}`);
+  }
+
+  const result = await sandbox.runCommand(cmd, args);
+  return {
+    success: result.exitCode === 0,
+    output: result.stdout,
+    error: result.stderr || null,
+  };
+}
+
+// Tool 1: Install Dependencies (Vercel AI SDK)
+export const installDependenciesTool = (sandbox: Sandbox) =>
+  tool({
+    name: "installDependencies",
+    description: INSTALL_DEPENDENCIES_DESCRIPTION,
+    inputSchema: installDependenciesSchema,
+    execute: (params) => executeInstallDependencies(sandbox, params),
+  });
+
+// Schema for executeCode tool
+export const executeCodeSchema = z.object({
+  code: z.string().describe("The code to execute"),
+  language: z
+    .enum(["javascript", "typescript", "python"])
+    .describe("Programming language"),
+  expectedOutput: z
+    .string()
+    .optional()
+    .describe("Expected output to compare against"),
+  isRetry: z
+    .boolean()
+    .optional()
+    .describe("Set to true if this is a retry after installing dependencies"),
+});
+
+// Execute function for executeCode tool
+export async function executeCode(
+  sandbox: Sandbox,
+  params: z.infer<typeof executeCodeSchema>
+) {
+  const { code, language, expectedOutput, isRetry } = params;
+  const ext =
+    language === "python" ? "py" : language === "typescript" ? "ts" : "js";
+  const filename = `student_code.${ext}`;
+
+  // Write code to file in sandbox
+  await sandbox.writeFiles([
+    { path: filename, content: Buffer.from(code, "utf-8") },
+  ]);
+
+  // Execute based on language
+  let result;
+  if (language === "python") {
+    result = await sandbox.runCommand("python3", [filename]);
+  } else if (language === "typescript") {
+    result = await sandbox.runCommand("bun", [filename]);
+  } else {
+    result = await sandbox.runCommand("node", [filename]);
+  }
+
+  const stdout = await result.stdout();
+  const stderr = await result.stderr();
+  const output = stdout.trim();
+  const passed = expectedOutput ? output === expectedOutput.trim() : true;
+  const hasMissingDeps =
+    stderr?.includes("ModuleNotFoundError") ||
+    stderr?.includes("Cannot find module") ||
+    stderr?.includes("command not found");
+
+  return {
+    output,
+    passed,
+    error: stderr || null,
+    exitCode: result.exitCode,
+    hasMissingDependencies: hasMissingDeps && !isRetry,
+    suggestRetry: hasMissingDeps && !isRetry,
+  };
+}
+
+// Tool 2: Execute Code (Vercel AI SDK)
+export const executeCodeTool = (sandbox: Sandbox) =>
+  tool({
+    name: "executeCode",
+    description: EXECUTE_CODE_DESCRIPTION,
+    inputSchema: executeCodeSchema,
+    execute: (params) => executeCode(sandbox, params),
+  });
+
+// User type for Solidity tools
+const userSchema = z.enum([
+  "user1",
+  "user2",
+  "user3",
+  "user4",
+  "user5",
+  "user6",
+]);
+
+// Schema for deploySolidity tool
+export const deploySoliditySchema = z.object({
+  code: z
+    .string()
+    .describe("The complete Solidity source code to compile and deploy"),
+  user: userSchema.describe("The user account to deploy from (user1-user6)"),
+});
+
+// Execute function for deploySolidity tool
+export async function executeDeploySolidity(
+  params: z.infer<typeof deploySoliditySchema>,
+  ctx: GradingContext
+) {
+  const { code, user } = params;
+  const { db, studentId, questionIndex, homeworkId } = ctx;
+
+  // Check if Anvil is running
+  const anvilRunning = await isAnvilRunning();
+  if (!anvilRunning) {
+    return {
+      success: false,
+      error:
+        "Anvil blockchain is not running. Cannot test Solidity code execution. Please grade based on static analysis.",
+      contractAddress: null,
+    };
+  }
+
+  try {
+    const { contractAddress, abi: compiledAbi } =
+      await compileAndDeploySolidity(code, user as User);
+    // Save contract to database
+    const savedContract = saveContractByStudent(
+      db,
+      studentId,
+      questionIndex,
+      homeworkId,
+      contractAddress,
+      compiledAbi
+    );
+    return {
+      id: savedContract.id,
+      success: true,
+      contractAddress,
+      message: `Contract deployed successfully at ${contractAddress}`,
+    };
+  } catch (error) {
+    return {
+      success: false,
+      error: error instanceof Error ? error.message : String(error),
+      contractAddress: null,
+    };
+  }
+}
+
+// Tool 3: Deploy Solidity Contract (Vercel AI SDK)
+export const deploySolidityTool = (ctx: GradingContext) =>
+  tool({
+    name: "deploySolidity",
+    description: DEPLOY_SOLIDITY_DESCRIPTION,
+    inputSchema: deploySoliditySchema,
+    execute: (params) => executeDeploySolidity(params, ctx),
+  });
+
+// Schema for callContractFunction tool
+export const callContractFunctionSchema = z.object({
+  contractAddress: z.string().describe("The address of the deployed contract"),
+  functionName: z.string().describe("The name of the function to call"),
+  user: userSchema.describe("The user account to call from (user1-user6)"),
+  args: z
+    .array(z.any())
+    .optional()
+    .describe("Optional array of function arguments"),
+});
+
+// Execute function for callContractFunction tool
+export async function executeCallContractFunction(
+  params: z.infer<typeof callContractFunctionSchema>,
+  ctx: GradingContext
+) {
+  const { contractAddress, functionName, user, args = [] } = params;
+  const { db, studentId, questionIndex, homeworkId } = ctx;
+
+  try {
+    const abi = getContractAbiByStudent(
+      db,
+      studentId,
+      questionIndex,
+      homeworkId
+    );
+    if (!abi) {
+      throw new Error(
+        "ABI is not available. Please deploy the contract first."
+      );
+    }
+    const result = await callSolidityFunction(
+      contractAddress,
+      functionName,
+      abi,
+      user as User,
+      ...args
+    );
+
+    return {
+      success: true,
+      result,
+    };
+  } catch (error) {
+    return {
+      success: false,
+      error: error instanceof Error ? error.message : String(error),
+      result: null,
+    };
+  }
+}
+
+// Tool 4: Call Contract Function (Vercel AI SDK)
+export const callContractFunctionTool = (ctx: GradingContext) =>
+  tool({
+    name: "callContractFunction",
+    description: CALL_CONTRACT_FUNCTION_DESCRIPTION,
+    inputSchema: callContractFunctionSchema,
+    execute: (params) => executeCallContractFunction(params, ctx),
+  });
+
+// Schema for getContractEvents tool
+export const getContractEventsSchema = z.object({
+  contractAddress: z.string().describe("The address of the deployed contract"),
+  eventName: z
+    .string()
+    .optional()
+    .describe(
+      "Optional event name to filter by (e.g., 'Transfer', 'Approval')"
+    ),
+});
+
+// Execute function for getContractEvents tool
+export async function executeGetContractEvents(
+  params: z.infer<typeof getContractEventsSchema>,
+  ctx: GradingContext
+) {
+  const { contractAddress, eventName } = params;
+  const { db, studentId, questionIndex, homeworkId } = ctx;
+
+  try {
+    const abi = getContractAbiByStudent(
+      db,
+      studentId,
+      questionIndex,
+      homeworkId
+    );
+    if (!abi) {
+      throw new Error(
+        "ABI is not available. Please deploy the contract first."
+      );
+    }
+    const events = await getEventsFromContract(contractAddress, abi, eventName);
+
+    return {
+      success: true,
+      events,
+      count: events.length,
+    };
+  } catch (error) {
+    return {
+      success: false,
+      error: error instanceof Error ? error.message : String(error),
+      events: [],
+      count: 0,
+    };
+  }
+}
+
+// Tool 5: Get Contract Events (Vercel AI SDK)
+export const getContractEventsTool = (ctx: GradingContext) =>
+  tool({
+    name: "getContractEvents",
+    description: GET_CONTRACT_EVENTS_DESCRIPTION,
+    inputSchema: getContractEventsSchema,
+    execute: (params) => executeGetContractEvents(params, ctx),
+  });
+
+// Execute function for gradeQuestion tool
+export async function executeGradeQuestion(
+  params: z.infer<typeof gradeQuestionSchema>,
+  gradedQuestions: GradeQuestion[],
+  spec: Homework
+) {
+  const { index, score, feedback } = params;
+
+  // check the index is valid
+  if (index < 0 || index >= spec.questions.length) {
+    throw new Error(`Invalid index: ${index}`);
+  }
+
+  const maxPoints = spec.questions[index]!.totalPoints;
+
+  // check if the score is greater than the total points available for the question
+  if (score > maxPoints) {
+    throw new Error(
+      `Score is greater than the total points available for the question: ${score} > ${maxPoints}`
+    );
+  }
+
+  const grade: GradeQuestion = { index, score, feedback };
+  gradedQuestions.push(grade);
+
+  return `Question ${
+    index + 1
+  } graded successfully with score ${score}/${maxPoints}. Total graded questions: ${
+    gradedQuestions.length
+  }`;
+}
+
+// Grade question tool (Vercel AI SDK)
+export const gradeQuestionTool = (
+  gradedQuestions: GradeQuestion[],
+  spec: Homework
+) =>
+  tool({
+    name: "gradeQuestion",
+    description: GRADE_QUESTION_DESCRIPTION,
+    inputSchema: gradeQuestionSchema,
+    execute: (params) => executeGradeQuestion(params, gradedQuestions, spec),
+  });

@@ -39,3 +39,4 @@ submissions
 .grader-progress.json
 *.log
 !*.test.ts
+*.db
