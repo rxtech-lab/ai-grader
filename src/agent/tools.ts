@@ -17,6 +17,7 @@ import {
   getContractAbiByStudent,
   updateGrade,
   countGradedQuestions,
+  getStudentQuestionByIndex,
 } from "../db/queries";
 
 // Grading context for Solidity tools
@@ -393,7 +394,7 @@ export async function executeGradeQuestion(
   ctx: GradingContext,
   spec: Homework
 ) {
-  const { index, score, feedback } = params;
+  const { index, score, feedback, action = "replace" } = params;
 
   // check the index is valid
   if (index < 0 || index >= spec.questions.length) {
@@ -401,16 +402,45 @@ export async function executeGradeQuestion(
   }
 
   const maxPoints = spec.questions[index]!.totalPoints;
+  const currentGradedQuestion = getStudentQuestionByIndex(
+    ctx.db,
+    ctx.studentId,
+    index,
+    ctx.homeworkId
+  );
+  if (!currentGradedQuestion) {
+    throw new Error(`Graded question not found for index: ${index}`);
+  }
+  let currentScore = currentGradedQuestion?.score ?? 0;
+
+  switch (action) {
+    case "append":
+      currentScore += score;
+      break;
+    case "replace":
+      currentScore = score;
+      break;
+    case "deduct":
+      currentScore -= score;
+      break;
+  }
 
   // check if the score is greater than the total points available for the question
-  if (score > maxPoints) {
+  if (currentScore > maxPoints) {
     throw new Error(
-      `Score is greater than the total points available for the question: ${score} > ${maxPoints}`
+      `Score is greater than the total points available for the question: ${currentScore} > ${maxPoints}`
     );
   }
 
   // Update grade in database
-  updateGrade(ctx.db, ctx.studentId, index, ctx.homeworkId, score, feedback);
+  updateGrade(
+    ctx.db,
+    ctx.studentId,
+    index,
+    ctx.homeworkId,
+    currentScore,
+    feedback
+  );
 
   // Count total graded questions
   const totalGraded = countGradedQuestions(
@@ -419,9 +449,7 @@ export async function executeGradeQuestion(
     ctx.homeworkId
   );
 
-  return `Question ${
-    index + 1
-  } graded successfully with score ${score}/${maxPoints}. Total graded questions: ${totalGraded}`;
+  return `Question ${index} graded successfully with score ${currentScore}/${maxPoints}. Total graded questions: ${totalGraded}`;
 }
 
 // Grade question tool (Vercel AI SDK)

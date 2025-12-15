@@ -35,8 +35,8 @@ export function GradingContent({ model }: GradingContentProps) {
     completedStudent,
     error,
     setError,
-    assistantMessage,
-    setAssistantMessage,
+    messages,
+    setMessages,
     currentSubmission,
     totalStudents,
     maxScore,
@@ -97,7 +97,7 @@ export function GradingContent({ model }: GradingContentProps) {
       if (state !== "confirm_grade") return;
 
       if (input.toLowerCase() === "y" || key.return) {
-        setAssistantMessage("");
+        setMessages([]);
         gradeCurrentStudent();
       } else if (input.toLowerCase() === "n") {
         const nextIndex = currentIndex + 1;
@@ -178,7 +178,7 @@ export function GradingContent({ model }: GradingContentProps) {
         submission={currentSubmission}
         currentGrades={currentGrades}
         maxScore={maxScore}
-        assistantMessage={assistantMessage}
+        messages={messages}
         scrollViewHeight={SCROLL_VIEW_HEIGHT}
         model={model}
         error={error}

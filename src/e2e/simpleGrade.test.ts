@@ -108,6 +108,36 @@ function setupAlreadyGraded(
   }
 }
 
+/**
+ * Set up partially graded state for a student (incomplete grading)
+ * Only grades some questions, leaving others with score=0
+ */
+function setupPartiallyGraded(
+  db: DB,
+  homework: Homework,
+  studentId: string,
+  partialScores: { index: number; score: number }[]
+): void {
+  const student: Student = {
+    studentId,
+    name: studentId,
+    gradePerQuestion: [],
+    totalGrade: 0,
+  };
+  queries.createQuestionsForStudent(db, homework, student);
+
+  for (const { index, score } of partialScores) {
+    queries.updateGrade(
+      db,
+      studentId,
+      index,
+      homework.id,
+      score,
+      `Partial feedback for Q${index + 1}`
+    );
+  }
+}
+
 // ============================================================================
 // TEST SUITE
 // ============================================================================
@@ -435,6 +465,146 @@ describe("SimpleGrader E2E Tests", () => {
       );
       expect(student2Grades[0]?.gradedQuestion.score).toBe(48); // New score
       expect(student2Grades[1]?.gradedQuestion.score).toBe(47); // New score
+
+      instance.unmount();
+    });
+  });
+
+  // ============================================================================
+  // SCENARIO 7: Grades preserved after homework re-upsert
+  // ============================================================================
+  describe("Scenario 7: Grades preserved after homework re-upsert", () => {
+    it("should preserve grades when homework is upserted again", () => {
+      // Pre-grade first student
+      setupAlreadyGraded(db, homework, "student-1", [45, 40]);
+
+      // Verify grades exist
+      const gradesBefore = queries.countGradedQuestions(
+        db,
+        "student-1",
+        homework.id
+      );
+      expect(gradesBefore).toBe(2);
+
+      // Re-upsert the same homework (simulating app restart/reload)
+      queries.upsertHomework(db, homework);
+
+      // Grades should still exist
+      const gradesAfter = queries.countGradedQuestions(
+        db,
+        "student-1",
+        homework.id
+      );
+      expect(gradesAfter).toBe(2);
+
+      // Verify the scores are unchanged
+      const studentGrades = queries.getStudentGrades(
+        db,
+        "student-1",
+        homework.id
+      );
+      expect(studentGrades[0]?.gradedQuestion.score).toBe(45);
+      expect(studentGrades[1]?.gradedQuestion.score).toBe(40);
+    });
+  });
+
+  // ============================================================================
+  // SCENARIO 8: Grades deleted and replaced when regrading
+  // ============================================================================
+  describe("Scenario 8: Grades deleted and replaced when regrading", () => {
+    it("should replace old grades with new grades when regrading", async () => {
+      // Pre-grade first student with initial scores
+      setupAlreadyGraded(db, homework, "student-1", [45, 40]);
+
+      // Verify original grades
+      const gradesBefore = queries.getStudentGrades(
+        db,
+        "student-1",
+        homework.id
+      );
+      expect(gradesBefore[0]?.gradedQuestion.score).toBe(45);
+      expect(gradesBefore[1]?.gradedQuestion.score).toBe(40);
+
+      // Create mock grader with different scores
+      const mockGrader = createMockGrader({ delay: 5, scores: [48, 47] });
+
+      const instance = render(
+        React.createElement(SimpleGrader, {
+          db,
+          grader: mockGrader,
+          skipSandbox: true,
+          initialMode: "grade",
+          initialHomework: homework,
+          initialSubmissions: submissions,
+        })
+      );
+
+      // First student - regrade
+      await waitForText(instance, "Alice");
+      await waitForText(instance, "already been graded");
+      pressKey(instance, "y"); // Confirm regrade
+      await waitForText(instance, "Completed", 10000);
+
+      // Verify grades are replaced with new scores (not appended)
+      const gradesAfter = queries.getStudentGrades(
+        db,
+        "student-1",
+        homework.id
+      );
+      expect(gradesAfter.length).toBe(2); // Still 2 questions
+      expect(gradesAfter[0]?.gradedQuestion.score).toBe(48); // New score
+      expect(gradesAfter[1]?.gradedQuestion.score).toBe(47); // New score
+
+      instance.unmount();
+    });
+  });
+
+  // ============================================================================
+  // SCENARIO 9: Partial grades cleared when regrading incomplete student
+  // ============================================================================
+  describe("Scenario 9: Partial grades cleared when regrading", () => {
+    it("should clear partial grades and regrade from scratch", async () => {
+      // Set up partially graded student (only Q1 graded, Q2 has score=0)
+      setupPartiallyGraded(db, homework, "student-1", [{ index: 0, score: 45 }]);
+
+      // Verify partial grades exist
+      const gradesBefore = queries.getStudentGrades(
+        db,
+        "student-1",
+        homework.id
+      );
+      expect(gradesBefore.length).toBe(2); // Both questions exist
+      expect(gradesBefore[0]?.gradedQuestion.score).toBe(45); // Q1 graded
+      expect(gradesBefore[1]?.gradedQuestion.score).toBe(0); // Q2 not graded
+
+      // Create mock grader with new scores
+      const mockGrader = createMockGrader({ delay: 5, scores: [48, 47] });
+
+      const instance = render(
+        React.createElement(SimpleGrader, {
+          db,
+          grader: mockGrader,
+          skipSandbox: true,
+          initialMode: "grade",
+          initialHomework: homework,
+          initialSubmissions: submissions,
+        })
+      );
+
+      // First student - should show ready to grade (partial grades don't count as "already graded")
+      await waitForText(instance, "Alice");
+      pressKey(instance, "y"); // Confirm grade
+      await waitForText(instance, "Completed", 10000);
+
+      // Verify all grades are fresh (partial grades were cleared)
+      const gradesAfter = queries.getStudentGrades(
+        db,
+        "student-1",
+        homework.id
+      );
+      expect(gradesAfter.length).toBe(2);
+      expect(gradesAfter[0]?.gradedQuestion.score).toBe(48); // New score
+      expect(gradesAfter[1]?.gradedQuestion.score).toBe(47); // New score
 
       instance.unmount();
     });

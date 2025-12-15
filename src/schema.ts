@@ -44,6 +44,12 @@ export type Homework = z.infer<typeof homeworkSchema>;
 export const gradeQuestionSchema = z.object({
   index: z.number().describe("The index of the question"),
   score: z.number().describe("The score awarded for the question"),
+  action: z
+    .enum(["append", "replace", "deduct"])
+    .describe(
+      "The action to take for the question. For sub questions, use action append to add up the score of the sub questions."
+    )
+    .optional(),
   feedback: z.string().describe("The feedback for the question"),
 });
 
@@ -73,6 +79,7 @@ export type GradingEventType =
   | "text_delta" // Text streaming chunk
   | "tool_use_call" // Tool use call
   | "tool_use_result" // Tool use result
+  | "tool_input_delta" // Tool input JSON delta (streaming)
   | "complete" // All questions graded
   | "error"; // Error occurred
 
@@ -83,18 +90,42 @@ export interface GradingEvent {
   maxPoints?: number;
   feedback?: string;
   toolUseCall?: {
+    id: string;
     name: string;
-    args: any;
+    args: Record<string, unknown>;
   };
   toolUseResult?: {
-    // The name of the tool that was called
+    id: string;
     name: string;
-    // The result of the tool use
-    result: any;
+    result: unknown;
+    isError?: boolean;
+  };
+  toolInputDelta?: {
+    id: string;
+    partialJson: string;
   };
   textDelta?: string;
   student?: Student;
   error?: Error;
+}
+
+// Message types for UI display
+export type GradingMessageType = "text" | "tool_call" | "tool_result";
+
+export interface GradingMessage {
+  id: string;
+  type: GradingMessageType;
+  // For text messages
+  content?: string;
+  // For tool calls
+  toolName?: string;
+  toolCallId?: string;
+  toolInput?: Record<string, unknown>;
+  // For tool results
+  toolResult?: unknown;
+  isError?: boolean;
+  // Timestamp for ordering
+  timestamp: number;
 }
 
 // Progress tracking types for resume functionality

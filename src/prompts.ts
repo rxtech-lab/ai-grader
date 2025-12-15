@@ -126,15 +126,24 @@ export const buildMandatoryToolEnforcement = (config: PromptConfig) => `
 ## CRITICAL: MANDATORY TOOL USAGE
 
 ### gradeQuestion Tool - REQUIRED FOR EVERY QUESTION
-**YOU MUST CALL ${getToolName("gradeQuestion", config)} FOR EVERY QUESTION YOU GRADE.**
+**YOU MUST CALL ${getToolName(
+  "gradeQuestion",
+  config
+)} FOR EVERY QUESTION YOU GRADE.**
 
 This is NON-NEGOTIABLE. The grading system will NOT record your assessment unless you call this tool.
 - DO NOT just provide feedback in text - the system cannot capture it
 - DO NOT skip calling the tool even if you mention the score in your response
-- EVERY question MUST have a corresponding ${getToolName("gradeQuestion", config)} call
+- EVERY question MUST have a corresponding ${getToolName(
+  "gradeQuestion",
+  config
+)} call
 - Call the tool IMMEDIATELY after determining the score for each question
 
-**Failure to call ${getToolName("gradeQuestion", config)} means the grade will NOT be saved to the system.**
+**Failure to call ${getToolName(
+  "gradeQuestion",
+  config
+)} means the grade will NOT be saved to the system.**
 `;
 
 export const buildSolidityWorkflowEnforcement = (config: PromptConfig) => `
@@ -143,12 +152,18 @@ export const buildSolidityWorkflowEnforcement = (config: PromptConfig) => `
 For ALL Solidity code submissions, you MUST follow this exact workflow:
 
 **Step 1: DEPLOY** (Required)
-- Call ${getToolName("deploySolidity", config)} to compile and deploy the contract
+- Call ${getToolName(
+  "deploySolidity",
+  config
+)} to compile and deploy the contract
 - This validates syntax and compilation
 - Note the returned contract address for subsequent calls
 
 **Step 2: TEST FUNCTIONS** (Required)
-- Call ${getToolName("callContractFunction", config)} to test EACH function mentioned in the requirements
+- Call ${getToolName(
+  "callContractFunction",
+  config
+)} to test EACH function mentioned in the requirements
 - Use different users (user1-user6) for multi-party scenarios (e.g., sender vs receiver)
 - Verify return values match expected behavior
 - Test edge cases and error conditions
@@ -158,7 +173,10 @@ For ALL Solidity code submissions, you MUST follow this exact workflow:
 - Verify Transfer, Approval, or custom events as specified in requirements
 
 **Step 4: GRADE** (Required)
-- Only after completing the verification steps above, call ${getToolName("gradeQuestion", config)}
+- Only after completing the verification steps above, call ${getToolName(
+  "gradeQuestion",
+  config
+)}
 - Base your score on actual execution results, not just code review
 
 **IMPORTANT:**
@@ -173,7 +191,10 @@ export const buildCodeExecutionReminder = (config: PromptConfig) => `
 
 For JavaScript, TypeScript, or Python code submissions:
 - Use ${getToolName("executeCode", config)} to run and verify the code
-- If dependencies are missing, use ${getToolName("installDependencies", config)} first, then retry
+- If dependencies are missing, use ${getToolName(
+  "installDependencies",
+  config
+)} first, then retry
 - Compare actual output against expected output before determining the score
 - DO NOT grade based on reading the code alone - execute it first
 `;
@@ -227,12 +248,22 @@ ${buildCodeExecutionReminder(config)}
 ## Available Tools Summary
 | Tool | Purpose | When to Use |
 |------|---------|-------------|
-| ${toolNames.gradeQuestion} | Record grade for a question | **EVERY question (REQUIRED)** |
-| ${toolNames.deploySolidity} | Deploy Solidity contract | All Solidity questions (Step 1) |
-| ${toolNames.callContractFunction} | Test contract functions | After deploying Solidity (Step 2) |
-| ${toolNames.getContractEvents} | Check emitted events | After calling functions (Step 3) |
+| ${
+    toolNames.gradeQuestion
+  } | Record grade for a question | **EVERY question (REQUIRED)** |
+| ${
+    toolNames.deploySolidity
+  } | Deploy Solidity contract | All Solidity questions (Step 1) |
+| ${
+    toolNames.callContractFunction
+  } | Test contract functions | After deploying Solidity (Step 2) |
+| ${
+    toolNames.getContractEvents
+  } | Check emitted events | After calling functions (Step 3) |
 | ${toolNames.executeCode} | Run JS/TS/Python code | All coding questions |
-| ${toolNames.installDependencies} | Install missing packages | Before retry execution |
+| ${
+    toolNames.installDependencies
+  } | Install missing packages | Before retry execution |
 `;
 
   const fileReadInstruction = options?.submissionFilePath
@@ -256,7 +287,7 @@ ${fileReadInstruction}
 3. [ ] For Solidity: Deploy -> Call functions -> Check events -> Grade
 4. [ ] For other code: Execute code -> Compare output -> Grade
 5. [ ] For theory/essay: Evaluate against rubric -> Grade
-6. [ ] **CALL ${toolNames.gradeQuestion} with index, score, and feedback**
+6. [ ] **CALL ${toolNames.gradeQuestion} with index, score, and feedback**. If the question has sub questions, use action append to add up the score of the sub questions.
 7. [ ] Repeat for next question
 
 **REMINDER: You have NOT graded a question until you call ${toolNames.gradeQuestion}!**

@@ -16,6 +16,7 @@ import {
   createHomeworkFeedback,
   createQuestionsForStudent,
   countGradedQuestions,
+  deleteStudentGradesForHomework,
   getStudentGrades,
   updateGrade,
 } from "../db/queries";
@@ -179,6 +180,12 @@ async function* runGradingWithClaudeCode(
     },
   });
 
+  // Track active tool calls by ID for looking up tool names later
+  const activeToolCalls = new Map<
+    string,
+    { name: string; inputChunks: string[]; index: number }
+  >();
+
   // Stream response and yield events
   for await (const message of response) {
     if (message.type === "system") {
@@ -194,11 +201,14 @@ async function* runGradingWithClaudeCode(
 
     if (message.type === "user") {
       if (message.tool_use_result) {
+        // Look up tool name from tracked calls
+        const toolInfo = activeToolCalls.get(message.parent_tool_use_id!);
         yield {
           type: "tool_use_result",
           toolUseResult: {
-            name: message.parent_tool_use_id!,
-            result: message.tool_use_result as any,
+            id: message.parent_tool_use_id!,
+            name: toolInfo?.name ?? "unknown",
+            result: message.tool_use_result,
           },
         };
       }
@@ -221,24 +231,79 @@ async function* runGradingWithClaudeCode(
       }
       yield { type: "complete", textDelta: message.result };
     }
-    // Drain queued events from tool callbacks
-    // Handle streaming text from partial messages
+    // Handle streaming events from partial messages
     if (message.type === "stream_event") {
       const event = message.event;
       if (event) {
+        // Handle text streaming
         if (
           event.type === "content_block_delta" &&
           event.delta.type === "text_delta"
         ) {
           yield { type: "text_delta", textDelta: event.delta.text };
         }
+
+        // Handle tool input JSON streaming
+        if (
+          event.type === "content_block_delta" &&
+          event.delta.type === "input_json_delta"
+        ) {
+          // Find the active tool call for this index
+          for (const [id, info] of activeToolCalls) {
+            if (info.index === event.index) {
+              info.inputChunks.push(event.delta.partial_json);
+              yield {
+                type: "tool_input_delta",
+                toolInputDelta: {
+                  id,
+                  partialJson: event.delta.partial_json,
+                },
+              };
+              break;
+            }
+          }
+        }
+
+        // Handle tool use start - emit tool call event
         if (event.type === "content_block_start") {
           const contentBlock = event.content_block;
           if (contentBlock.type === "tool_use") {
+            activeToolCalls.set(contentBlock.id, {
+              name: contentBlock.name,
+              inputChunks: [],
+              index: event.index,
+            });
             yield {
-              type: "text_delta",
-              textDelta: `\n<calling tool: ${contentBlock.name}>\n`,
+              type: "tool_use_call",
+              toolUseCall: {
+                id: contentBlock.id,
+                name: contentBlock.name,
+                args: {},
+              },
             };
+          }
+        }
+
+        // Handle content block stop - parse accumulated JSON and emit updated tool call
+        if (event.type === "content_block_stop") {
+          for (const [id, info] of activeToolCalls) {
+            if (info.index === event.index && info.inputChunks.length > 0) {
+              try {
+                const fullJson = info.inputChunks.join("");
+                const args = JSON.parse(fullJson) as Record<string, unknown>;
+                yield {
+                  type: "tool_use_call",
+                  toolUseCall: {
+                    id,
+                    name: info.name,
+                    args,
+                  },
+                };
+              } catch {
+                // JSON parsing failed, args remain empty
+              }
+              break;
+            }
           }
         }
       }
@@ -256,6 +321,9 @@ export async function* gradeSubmission(
   homeworkSpecPath: string,
   model?: LanguageModel
 ): AsyncGenerator<GradingEvent> {
+  // Delete existing grades for this student (for regrading)
+  deleteStudentGradesForHomework(db, submission.student.studentId, homework.id);
+
   // Initialize graded questions in DB with score=0
   createQuestionsForStudent(db, homework, submission.student);
 
@@ -355,6 +423,9 @@ export function createMockGrader(options?: MockGraderOptions): GraderFunction {
     _model?: LanguageModel
   ): AsyncGenerator<GradingEvent> {
     const delay = options?.delay ?? 10;
+
+    // Delete existing grades for this student (for regrading)
+    deleteStudentGradesForHomework(db, submission.student.studentId, homework.id);
 
     // Initialize graded questions in DB with score=0
     createQuestionsForStudent(db, homework, submission.student);

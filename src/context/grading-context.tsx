@@ -14,6 +14,7 @@ import { isAllQuestionsGraded, subscribeToGradedQuestion } from "../db/queries";
 import type {
   GradeQuestion,
   GradingEvent,
+  GradingMessage,
   Homework,
   Student,
   Submission,
@@ -46,8 +47,8 @@ export interface GradingContextValue {
   setCompletedStudent: Dispatch<SetStateAction<Student | null>>;
   error: string | null;
   setError: Dispatch<SetStateAction<string | null>>;
-  assistantMessage: string;
-  setAssistantMessage: Dispatch<SetStateAction<string>>;
+  messages: GradingMessage[];
+  setMessages: Dispatch<SetStateAction<GradingMessage[]>>;
   currentSubmission: Submission | undefined;
   totalStudents: number;
   maxScore: number;
@@ -102,7 +103,7 @@ export function GradingProvider({
     null
   );
   const [error, setError] = useState<string | null>(null);
-  const [assistantMessage, setAssistantMessage] = useState("");
+  const [messages, setMessages] = useState<GradingMessage[]>([]);
 
   const currentSubmission = submissions[currentIndex];
   const totalStudents = submissions.length;
@@ -113,7 +114,78 @@ export function GradingProvider({
     (event: GradingEvent) => {
       switch (event.type) {
         case "text_delta":
-          setAssistantMessage((prev) => prev + event.textDelta);
+          setMessages((prev) => {
+            const last = prev[prev.length - 1];
+            if (last?.type === "text") {
+              // Append to existing text message
+              return [
+                ...prev.slice(0, -1),
+                {
+                  ...last,
+                  content: (last.content ?? "") + (event.textDelta ?? ""),
+                },
+              ];
+            }
+            // Create new text message
+            return [
+              ...prev,
+              {
+                id: crypto.randomUUID(),
+                type: "text" as const,
+                content: event.textDelta ?? "",
+                timestamp: Date.now(),
+              },
+            ];
+          });
+          break;
+        case "tool_use_call":
+          if (event.toolUseCall) {
+            setMessages((prev) => {
+              // Check if we already have this tool call (update with args)
+              const existingIndex = prev.findIndex(
+                (m) =>
+                  m.type === "tool_call" &&
+                  m.toolCallId === event.toolUseCall!.id
+              );
+              if (existingIndex >= 0) {
+                // Update existing tool call with new args
+                const updated = [...prev];
+                updated[existingIndex] = {
+                  ...updated[existingIndex]!,
+                  toolInput: event.toolUseCall!.args,
+                };
+                return updated;
+              }
+              // Create new tool call message
+              return [
+                ...prev,
+                {
+                  id: event.toolUseCall!.id,
+                  type: "tool_call" as const,
+                  toolCallId: event.toolUseCall!.id,
+                  toolName: event.toolUseCall!.name,
+                  toolInput: event.toolUseCall!.args,
+                  timestamp: Date.now(),
+                },
+              ];
+            });
+          }
+          break;
+        case "tool_use_result":
+          if (event.toolUseResult) {
+            setMessages((prev) => [
+              ...prev,
+              {
+                id: crypto.randomUUID(),
+                type: "tool_result" as const,
+                toolCallId: event.toolUseResult!.id,
+                toolName: event.toolUseResult!.name,
+                toolResult: event.toolUseResult!.result,
+                isError: event.toolUseResult!.isError,
+                timestamp: Date.now(),
+              },
+            ]);
+          }
           break;
         case "complete":
           if (event.student && homework && dbRef.current) {
@@ -136,6 +208,7 @@ export function GradingProvider({
 
       setCurrentGrades([]);
       setCompletedStudent(null);
+      setMessages([]);
 
       try {
         // Use custom grader if provided, otherwise use default
@@ -210,6 +283,7 @@ export function GradingProvider({
                 index: event.questionIndex,
                 score: event.gradedQuestion.score,
                 feedback: event.gradedQuestion.feedback || "",
+                action: "replace",
               },
             ]);
           }
@@ -246,8 +320,8 @@ export function GradingProvider({
         setCompletedStudent,
         error,
         setError,
-        assistantMessage,
-        setAssistantMessage,
+        messages,
+        setMessages,
         currentSubmission,
         totalStudents,
         maxScore,

@@ -1,8 +1,8 @@
 import type { LanguageModel } from "ai";
 import { Box, Text } from "ink";
-import type { GradeQuestion, Submission } from "../../schema";
+import type { GradeQuestion, GradingMessage, Submission } from "../../schema";
 import { GradingHeader } from "./grading-header";
-import { ScrollableBox } from "../scrollable-box";
+import { MessageList } from "./message-list";
 
 interface GradingViewProps {
   currentIndex: number;
@@ -10,7 +10,7 @@ interface GradingViewProps {
   submission: Submission;
   currentGrades: GradeQuestion[];
   maxScore: number;
-  assistantMessage: string;
+  messages: GradingMessage[];
   scrollViewHeight: number;
   model?: LanguageModel;
   error: string | null;
@@ -22,7 +22,7 @@ export function GradingView({
   submission,
   currentGrades,
   maxScore,
-  assistantMessage,
+  messages,
   scrollViewHeight,
   model,
   error,
@@ -47,15 +47,14 @@ export function GradingView({
         </Box>
       )}
       <Box marginTop={1} flexDirection="column">
-        {assistantMessage.length > 0 && (
-          <ScrollableBox
-            content={assistantMessage}
+        {messages.length > 0 && (
+          <MessageList
+            messages={messages}
             height={scrollViewHeight}
-            title="Assistant Message"
             autoScroll
           />
         )}
-        {currentGrades.length > 0 && !assistantMessage && (
+        {currentGrades.length > 0 && messages.length === 0 && (
           <Box marginTop={1} flexDirection="column">
             <Text bold>Feedback</Text>
             <Text dimColor wrap="wrap">

@@ -16,7 +16,7 @@
   "scripts": {
     "test": "vitest",
     "generate": "pnpm run src/generate.ts",
-    "start": "CLAUDE_CODE_STREAM_CLOSE_TIMEOUT=300000 && pnpm run src/index.ts",
+    "start": "CLAUDE_CODE_STREAM_CLOSE_TIMEOUT=300000 pnpm run src/index.ts",
     "db:generate": "bunx drizzle-kit generate",
     "db:migrate": "bunx drizzle-kit migrate",
     "db:studio": "bunx drizzle-kit studio"

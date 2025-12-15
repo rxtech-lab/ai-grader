@@ -1,4 +1,4 @@
-import { eq, and, desc, sql } from "drizzle-orm";
+import { eq, and, desc, sql, inArray } from "drizzle-orm";
 import type { DB } from "./index";
 import {
   students,
@@ -246,7 +246,7 @@ export function upsertHomework(db: DB, homeworkSpec: Homework) {
   const existing = getHomework(db, homeworkSpec.id);
 
   if (existing) {
-    // Update homework
+    // Update homework metadata
     db.update(homeworks)
       .set({
         title: homeworkSpec.title,
@@ -257,19 +257,38 @@ export function upsertHomework(db: DB, homeworkSpec: Homework) {
       .where(eq(homeworks.id, homeworkSpec.id))
       .run();
 
-    // Delete existing questions and recreate
-    db.delete(questions).where(eq(questions.homeworkId, homeworkSpec.id)).run();
+    // Get existing questions to preserve graded_questions (cascade delete protection)
+    const existingQuestions = getQuestionsByHomework(db, homeworkSpec.id);
 
+    // Update or insert questions without deleting existing ones
     for (let i = 0; i < homeworkSpec.questions.length; i++) {
       const q = homeworkSpec.questions[i]!;
-      db.insert(questions)
-        .values({
-          homeworkId: homeworkSpec.id,
-          index: i,
-          title: q.title,
-          possibleScore: q.totalPoints,
-        })
-        .run();
+      const existingQ = existingQuestions.find((eq) => eq.index === i);
+
+      if (existingQ) {
+        // Update existing question
+        db.update(questions)
+          .set({ title: q.title, possibleScore: q.totalPoints })
+          .where(eq(questions.id, existingQ.id))
+          .run();
+      } else {
+        // Insert new question
+        db.insert(questions)
+          .values({
+            homeworkId: homeworkSpec.id,
+            index: i,
+            title: q.title,
+            possibleScore: q.totalPoints,
+          })
+          .run();
+      }
+    }
+
+    // Delete questions that no longer exist in the spec (index >= new count)
+    for (const existingQ of existingQuestions) {
+      if (existingQ.index >= homeworkSpec.questions.length) {
+        db.delete(questions).where(eq(questions.id, existingQ.id)).run();
+      }
     }
 
     return getHomework(db, homeworkSpec.id)!;
@@ -426,6 +445,32 @@ export function deleteGradedQuestion(db: DB, id: number) {
     .where(eq(gradedQuestions.id, id))
     .returning()
     .get();
+}
+
+/**
+ * Delete all graded questions for a student in a specific homework.
+ * Used when regrading a student to clear existing grades first.
+ */
+export function deleteStudentGradesForHomework(
+  db: DB,
+  studentId: string,
+  homeworkId: string
+) {
+  const homeworkQuestions = getQuestionsByHomework(db, homeworkId);
+  const questionIds = homeworkQuestions.map((q) => q.id);
+
+  if (questionIds.length === 0) return [];
+
+  return db
+    .delete(gradedQuestions)
+    .where(
+      and(
+        eq(gradedQuestions.studentId, studentId),
+        inArray(gradedQuestions.questionId, questionIds)
+      )
+    )
+    .returning()
+    .all();
 }
 
 // ============================================================================
@@ -629,6 +674,33 @@ export function countGradedQuestions(
     .get();
 
   return result?.count ?? 0;
+}
+
+/**
+ * Get grade for a student on a question
+ * @param db - The database connection
+ * @param studentId - The ID of the student
+ * @param questionIndex - The index of the question
+ * @param homeworkId - The ID of the homework
+ * @returns The grade for the student on the question
+ */
+export function getStudentQuestionByIndex(
+  db: DB,
+  studentId: string,
+  questionIndex: number,
+  homeworkId: string
+): GradedQuestion | null {
+  const question = getQuestionByHomeworkAndIndex(db, homeworkId, questionIndex);
+  if (!question) {
+    return null;
+  }
+
+  const gradedQuestion = getGradedQuestionByStudentAndQuestion(
+    db,
+    studentId,
+    question.id
+  );
+  return gradedQuestion ?? null;
 }
 
 /**
