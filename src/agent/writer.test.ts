@@ -6,7 +6,7 @@ import {
   ensureHomework,
   type DB,
 } from "./writer";
-import type { GradeQuestion, Homework, Student } from "./schema";
+import type { GradeQuestion, Homework, Student } from "../schema";
 
 const createStudent = (
   name: string,

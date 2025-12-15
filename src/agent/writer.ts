@@ -5,13 +5,13 @@
  * while using the new Drizzle-based implementation underneath.
  */
 
-import type { DB } from "./db";
-import * as queries from "./db/queries";
-import type { Homework, Student } from "./schema";
+import type { DB } from "../db";
+import * as queries from "../db/queries";
+import type { Homework, Student } from "../schema";
 
 // Re-export from db modules for direct access
-export { getDb, DB_PATH, createInMemoryDb, type DB } from "./db";
-export * from "./db/queries";
+export { getDb, DB_PATH, createInMemoryDb, type DB } from "../db";
+export * from "../db/queries";
 
 /**
  * Save or update a student's grade (upsert)
@@ -73,9 +73,7 @@ export const getGradedStudents = (db: DB, homeworkId: string): Student[] => {
     const sumScores = sw.grades.reduce((sum, g) => sum + g.score, 0);
     const sumPossible = sw.grades.reduce((sum, g) => sum + g.possibleScore, 0);
     const totalGrade =
-      sumPossible === 0
-        ? 0
-        : (sumScores / sumPossible) * homework.totalPoints;
+      sumPossible === 0 ? 0 : (sumScores / sumPossible) * homework.totalPoints;
 
     return {
       studentId: sw.student.studentId,
@@ -112,7 +110,14 @@ export const updateQuestionGrade = (
   score: number,
   feedback: string
 ): void => {
-  queries.updateGrade(db, studentId, questionIndex, homeworkId, score, feedback);
+  queries.updateGrade(
+    db,
+    studentId,
+    questionIndex,
+    homeworkId,
+    score,
+    feedback
+  );
 };
 
 /**
@@ -125,7 +130,10 @@ export const ensureHomework = (db: DB, homework: Homework): void => {
 /**
  * Get homework spec from database
  */
-export const getHomeworkSpec = (db: DB, homeworkId: string): Homework | null => {
+export const getHomeworkSpec = (
+  db: DB,
+  homeworkId: string
+): Homework | null => {
   const hw = queries.getHomework(db, homeworkId);
   return hw?.spec ?? null;
 };
@@ -144,7 +152,9 @@ export const calculateTotalScore = (
 /**
  * Get all students (regardless of grades)
  */
-export const getAllStudentsFromDb = (db: DB): Array<{
+export const getAllStudentsFromDb = (
+  db: DB
+): Array<{
   studentId: string;
   name: string;
 }> => {

@@ -23,8 +23,8 @@ import {
   CALL_CONTRACT_FUNCTION_DESCRIPTION,
   GET_CONTRACT_EVENTS_DESCRIPTION,
 } from "./tools";
-import { getDb } from "./db";
-import { gradeQuestionSchema, type Homework } from "./schema";
+import { getDb } from "../db";
+import { gradeQuestionSchema, type Homework } from "../schema";
 
 // Parse CLI arguments
 const args = process.argv.slice(2);
@@ -72,9 +72,9 @@ server.registerTool(
     description: GRADE_QUESTION_DESCRIPTION,
     inputSchema: gradeQuestionSchema.shape,
   },
-  async (args) => {
+  async (args: { index: number; score: number; feedback: string }) => {
     const result = await executeGradeQuestion(
-      args as { index: number; score: number; feedback: string },
+      args,
       gradingContext,
       homework
     );
@@ -89,15 +89,10 @@ server.registerTool(
     description: INSTALL_DEPENDENCIES_DESCRIPTION,
     inputSchema: installDependenciesSchema.shape,
   },
-  async (args) => {
-    const result = await executeInstallDependencies(
-      sandbox,
-      args as { packages: string[]; packageManager: "npm" | "pip" | "dnf" }
-    );
+  async (args: { packages: string[]; packageManager: "npm" | "pip" | "dnf" }) => {
+    const result = await executeInstallDependencies(sandbox, args);
     const text = result.success
-      ? `Successfully installed packages: ${(
-          args as { packages: string[] }
-        ).packages.join(", ")}\n${result.output}`
+      ? `Successfully installed packages: ${args.packages.join(", ")}\n${result.output}`
       : `Failed to install packages: ${result.error}`;
     return { content: [{ type: "text", text }] };
   }
@@ -110,16 +105,13 @@ server.registerTool(
     description: EXECUTE_CODE_DESCRIPTION,
     inputSchema: executeCodeSchema.shape,
   },
-  async (args) => {
-    const result = await executeCode(
-      sandbox,
-      args as {
-        code: string;
-        language: "javascript" | "typescript" | "python";
-        expectedOutput?: string;
-        isRetry?: boolean;
-      }
-    );
+  async (args: {
+    code: string;
+    language: "javascript" | "typescript" | "python";
+    expectedOutput?: string;
+    isRetry?: boolean;
+  }) => {
+    const result = await executeCode(sandbox, args);
     const statusText = result.passed ? "PASSED" : "FAILED";
     let text = `Execution ${statusText}\nOutput: ${result.output}`;
     if (result.error) {
@@ -140,14 +132,11 @@ server.registerTool(
     description: DEPLOY_SOLIDITY_DESCRIPTION,
     inputSchema: deploySoliditySchema.shape,
   },
-  async (args) => {
-    const result = await executeDeploySolidity(
-      args as {
-        code: string;
-        user: "user1" | "user2" | "user3" | "user4" | "user5" | "user6";
-      },
-      gradingContext
-    );
+  async (args: {
+    code: string;
+    user: "user1" | "user2" | "user3" | "user4" | "user5" | "user6";
+  }) => {
+    const result = await executeDeploySolidity(args, gradingContext);
     const text = result.success
       ? `Contract deployed successfully!\nAddress: ${result.contractAddress}, Saved contract id: ${result.id}`
       : `Deployment failed: ${result.error}`;
@@ -162,16 +151,13 @@ server.registerTool(
     description: CALL_CONTRACT_FUNCTION_DESCRIPTION,
     inputSchema: callContractFunctionSchema.shape,
   },
-  async (args) => {
-    const result = await executeCallContractFunction(
-      args as {
-        contractAddress: string;
-        functionName: string;
-        user: "user1" | "user2" | "user3" | "user4" | "user5" | "user6";
-        args?: unknown[];
-      },
-      gradingContext
-    );
+  async (args: {
+    contractAddress: string;
+    functionName: string;
+    user: "user1" | "user2" | "user3" | "user4" | "user5" | "user6";
+    args?: unknown[];
+  }) => {
+    const result = await executeCallContractFunction(args, gradingContext);
     const text = result.success
       ? `Function call successful!\nResult: ${JSON.stringify(
           result.result,
@@ -190,11 +176,8 @@ server.registerTool(
     description: GET_CONTRACT_EVENTS_DESCRIPTION,
     inputSchema: getContractEventsSchema.shape,
   },
-  async (args) => {
-    const result = await executeGetContractEvents(
-      args as { contractAddress: string; eventName?: string },
-      gradingContext
-    );
+  async (args: { contractAddress: string; eventName?: string }) => {
+    const result = await executeGetContractEvents(args, gradingContext);
     const text = result.success
       ? `Found ${result.count} events:\n${JSON.stringify(
           result.events,

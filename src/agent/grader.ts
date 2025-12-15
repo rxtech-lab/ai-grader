@@ -11,25 +11,25 @@ import {
   type LanguageModel,
 } from "ai";
 import z from "zod";
-import type { DB } from "./db";
+import type { DB } from "../db";
 import {
   createHomeworkFeedback,
   createQuestionsForStudent,
   countGradedQuestions,
   getStudentGrades,
-} from "./db/queries";
+} from "../db/queries";
 import {
   buildSystemPrompt,
   buildUserPrompt,
   type PromptConfig,
-} from "./prompts";
+} from "../prompts";
 import {
   questionSchema,
   type GradingEvent,
   type Homework,
   type Student,
   type Submission,
-} from "./schema";
+} from "../schema";
 import {
   callContractFunctionTool,
   deploySolidityTool,
@@ -39,7 +39,7 @@ import {
   installDependenciesTool,
   type GradingContext,
 } from "./tools";
-import { tryReturn } from "./try";
+import { tryReturn } from "../utils/try";
 
 const questionJsonSchema = z.toJSONSchema(questionSchema);
 
@@ -263,18 +263,19 @@ export async function* gradeSubmission(
         homeworkSpecPath
       );
     } else {
-      yield* runGradingWithSandbox(
-        submission,
-        homework,
-        sandbox,
-        model,
-        db
-      );
+      yield* runGradingWithSandbox(submission, homework, sandbox, model, db);
     }
 
     // Get grades from DB and calculate total
-    const grades = getStudentGrades(db, submission.student.studentId, homework.id);
-    const totalGrade = grades.reduce((sum, g) => sum + g.gradedQuestion.score, 0);
+    const grades = getStudentGrades(
+      db,
+      submission.student.studentId,
+      homework.id
+    );
+    const totalGrade = grades.reduce(
+      (sum, g) => sum + g.gradedQuestion.score,
+      0
+    );
     const totalPoints = grades.reduce(
       (sum, g) => sum + g.question.possibleScore,
       0

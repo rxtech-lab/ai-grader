@@ -2,7 +2,7 @@ import { Sandbox } from "@vercel/sandbox";
 import { tool } from "ai";
 import ms from "ms";
 import z from "zod";
-import { type Homework, gradeQuestionSchema } from "./schema";
+import { type Homework, gradeQuestionSchema } from "../schema";
 import {
   isAnvilRunning,
   compileAndDeploySolidity,
@@ -11,13 +11,13 @@ import {
   getEventsFromContract,
 } from "./solidity";
 
-import type { DB } from "./db";
+import type { DB } from "../db";
 import {
   saveContractByStudent,
   getContractAbiByStudent,
   updateGrade,
   countGradedQuestions,
-} from "./db/queries";
+} from "../db/queries";
 
 // Grading context for Solidity tools
 export interface GradingContext {

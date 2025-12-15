@@ -1,8 +1,8 @@
 import { describe, test, expect, beforeEach } from "bun:test";
-import { createInMemoryDb, type DB } from "./db";
+import { createInMemoryDb, type DB } from "../db";
 import { executeGradeQuestion, type GradingContext } from "./tools";
-import * as queries from "./db/queries";
-import type { Homework } from "./schema";
+import * as queries from "../db/queries";
+import type { Homework } from "../schema";
 
 // Test fixtures
 const createTestHomework = (): Homework => ({
