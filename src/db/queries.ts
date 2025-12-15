@@ -576,7 +576,36 @@ export function updateGrade(
     );
   }
 
-  return updateGradedQuestion(db, gradedQuestion.id, { score, feedback });
+  return updateGradedQuestion(db, gradedQuestion.id, {
+    score,
+    feedback,
+    gradedAt: new Date(),
+  });
+}
+
+/**
+ * Count how many questions have been graded for a student on a homework
+ * (questions where gradedAt is not null)
+ */
+export function countGradedQuestions(
+  db: DB,
+  studentId: string,
+  homeworkId: string
+): number {
+  const result = db
+    .select({ count: sql<number>`count(*)` })
+    .from(gradedQuestions)
+    .innerJoin(questions, eq(gradedQuestions.questionId, questions.id))
+    .where(
+      and(
+        eq(gradedQuestions.studentId, studentId),
+        eq(questions.homeworkId, homeworkId),
+        sql`${gradedQuestions.gradedAt} IS NOT NULL`
+      )
+    )
+    .get();
+
+  return result?.count ?? 0;
 }
 
 /**

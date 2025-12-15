@@ -1,15 +1,12 @@
-import { describe, it, expect, beforeEach, afterEach } from "bun:test";
+import { describe, it, expect, beforeEach } from "bun:test";
 import {
-  initializeGradesDb,
+  createInMemoryDb,
   saveGrade,
   getGradedStudents,
   ensureHomework,
   type DB,
 } from "./writer";
 import type { GradeQuestion, Homework, Student } from "./schema";
-import { unlink } from "node:fs/promises";
-
-const testDbPath = "/tmp/test-writer-grades.db";
 
 const createStudent = (
   name: string,
@@ -34,47 +31,14 @@ const createHomework = (): Homework => ({
   ],
 });
 
-describe("initializeGradesDb", () => {
-  afterEach(async () => {
-    try {
-      await unlink(testDbPath);
-    } catch {
-      // File may not exist, ignore
-    }
-  });
-
-  it("should create a new database with tables", () => {
-    initializeGradesDb(testDbPath);
-
-    const file = Bun.file(testDbPath);
-    expect(file.size).toBeGreaterThan(0);
-  });
-
-  it("should be idempotent (can be called multiple times)", () => {
-    initializeGradesDb(testDbPath);
-    initializeGradesDb(testDbPath);
-
-    const file = Bun.file(testDbPath);
-    expect(file.size).toBeGreaterThan(0);
-  });
-});
-
 describe("saveGrade", () => {
   let db: DB;
   let homework: Homework;
 
   beforeEach(() => {
-    db = initializeGradesDb(testDbPath);
+    db = createInMemoryDb();
     homework = createHomework();
     ensureHomework(db, homework);
-  });
-
-  afterEach(async () => {
-    try {
-      await unlink(testDbPath);
-    } catch {
-      // File may not exist, ignore
-    }
   });
 
   it("should save a new student grade", () => {
@@ -202,17 +166,9 @@ describe("getGradedStudents", () => {
   let homework: Homework;
 
   beforeEach(() => {
-    db = initializeGradesDb(testDbPath);
+    db = createInMemoryDb();
     homework = createHomework();
     ensureHomework(db, homework);
-  });
-
-  afterEach(async () => {
-    try {
-      await unlink(testDbPath);
-    } catch {
-      // File may not exist, ignore
-    }
   });
 
   it("should return empty array for empty database", () => {

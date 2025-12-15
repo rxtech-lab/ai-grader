@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach } from "vitest";
-import { createInMemoryDb, initializeDb, type DB } from "./index";
+import { createInMemoryDb, type DB } from "./index";
 import * as queries from "./queries";
 import type { Homework, Student } from "../schema";
 
@@ -40,7 +40,6 @@ describe("Database Queries", () => {
 
   beforeEach(() => {
     db = createInMemoryDb();
-    initializeDb(db);
   });
 
   // ============================================================================

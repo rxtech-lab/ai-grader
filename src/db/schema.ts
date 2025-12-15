@@ -79,6 +79,7 @@ export const gradedQuestions = sqliteTable(
       .references(() => questions.id, { onDelete: "cascade" }),
     score: real("score").notNull().default(0), // Initial score is 0
     feedback: text("feedback").default(""),
+    gradedAt: integer("graded_at", { mode: "timestamp" }), // Set when question is graded
   },
   (table) => [
     uniqueIndex("graded_questions_student_question").on(

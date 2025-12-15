@@ -23,12 +23,8 @@ import {
   CALL_CONTRACT_FUNCTION_DESCRIPTION,
   GET_CONTRACT_EVENTS_DESCRIPTION,
 } from "./tools";
-import { createDb, initializeDb } from "./db";
-import {
-  gradeQuestionSchema,
-  type GradeQuestion,
-  type Homework,
-} from "./schema";
+import { getDb } from "./db";
+import { gradeQuestionSchema, type Homework } from "./schema";
 
 // Parse CLI arguments
 const args = process.argv.slice(2);
@@ -54,10 +50,8 @@ if (!studentId || !homeworkId || !homeworkSpecPath || !dbPath) {
 const homework: Homework = yaml.load(
   await Bun.file(homeworkSpecPath).text()
 ) as Homework;
-const db = createDb(dbPath);
-initializeDb(db);
+const db = getDb(dbPath);
 const sandbox = await createGradingSandbox();
-const gradedQuestions: GradeQuestion[] = [];
 const gradingContext: GradingContext = {
   db,
   studentId,
@@ -81,7 +75,7 @@ server.registerTool(
   async (args) => {
     const result = await executeGradeQuestion(
       args as { index: number; score: number; feedback: string },
-      gradedQuestions,
+      gradingContext,
       homework
     );
     return { content: [{ type: "text", text: result }] };

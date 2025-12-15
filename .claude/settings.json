@@ -1,0 +1,19 @@
+{
+  "hooks": {
+    "Stop": [
+      {
+        "matcher": "",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "bun test"
+          },
+          {
+            "type": "command",
+            "command": "bun tsc --noEmit"
+          }
+        ]
+      }
+    ]
+  }
+}

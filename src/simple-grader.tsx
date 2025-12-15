@@ -6,7 +6,8 @@ import { useState, useRef, useEffect } from "react";
 import { gradeSubmission } from "./grader";
 import { readHomeworkSpec, readSubmissions } from "./reader";
 import {
-  initializeGradesDb,
+  getDb,
+  DB_PATH,
   saveGrade,
   ensureHomework,
   type DB,
@@ -57,7 +58,6 @@ export function SimpleGrader({ model }: SimpleGraderProps) {
   const dbRef = useRef<DB | null>(null);
   const isGradingRef = useRef(false);
   const abortControllerRef = useRef<AbortController | null>(null);
-  const dbPath = `grades_${new Date().toISOString().split("T")[0]}.db`;
 
   const currentSubmission = submissions[currentIndex];
   const totalStudents = submissions.length;
@@ -134,7 +134,7 @@ export function SimpleGrader({ model }: SimpleGraderProps) {
         homework,
         sandboxRef.current,
         dbRef.current!,
-        dbPath,
+        DB_PATH,
         specPath,
         model
       );
@@ -175,7 +175,7 @@ export function SimpleGrader({ model }: SimpleGraderProps) {
       }
       setSubmissions(subs);
       // Initialize database and store homework spec
-      const db = initializeGradesDb(dbPath);
+      const db = getDb();
       dbRef.current = db;
       if (homework) {
         ensureHomework(db, homework);
@@ -390,7 +390,7 @@ export function SimpleGrader({ model }: SimpleGraderProps) {
         <Text bold color="green">
           All {totalStudents} students graded!
         </Text>
-        <Text>Results saved to: {dbPath}</Text>
+        <Text>Results saved to: {DB_PATH}</Text>
       </Box>
     );
   }

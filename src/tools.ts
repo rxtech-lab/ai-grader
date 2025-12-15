@@ -2,11 +2,7 @@ import { Sandbox } from "@vercel/sandbox";
 import { tool } from "ai";
 import ms from "ms";
 import z from "zod";
-import {
-  type GradeQuestion,
-  type Homework,
-  gradeQuestionSchema,
-} from "./schema";
+import { type Homework, gradeQuestionSchema } from "./schema";
 import {
   isAnvilRunning,
   compileAndDeploySolidity,
@@ -16,7 +12,12 @@ import {
 } from "./solidity";
 
 import type { DB } from "./db";
-import { saveContractByStudent, getContractAbiByStudent } from "./db/queries";
+import {
+  saveContractByStudent,
+  getContractAbiByStudent,
+  updateGrade,
+  countGradedQuestions,
+} from "./db/queries";
 
 // Grading context for Solidity tools
 export interface GradingContext {
@@ -389,7 +390,7 @@ export const getContractEventsTool = (ctx: GradingContext) =>
 // Execute function for gradeQuestion tool
 export async function executeGradeQuestion(
   params: z.infer<typeof gradeQuestionSchema>,
-  gradedQuestions: GradeQuestion[],
+  ctx: GradingContext,
   spec: Homework
 ) {
   const { index, score, feedback } = params;
@@ -408,24 +409,26 @@ export async function executeGradeQuestion(
     );
   }
 
-  const grade: GradeQuestion = { index, score, feedback };
-  gradedQuestions.push(grade);
+  // Update grade in database
+  updateGrade(ctx.db, ctx.studentId, index, ctx.homeworkId, score, feedback);
+
+  // Count total graded questions
+  const totalGraded = countGradedQuestions(
+    ctx.db,
+    ctx.studentId,
+    ctx.homeworkId
+  );
 
   return `Question ${
     index + 1
-  } graded successfully with score ${score}/${maxPoints}. Total graded questions: ${
-    gradedQuestions.length
-  }`;
+  } graded successfully with score ${score}/${maxPoints}. Total graded questions: ${totalGraded}`;
 }
 
 // Grade question tool (Vercel AI SDK)
-export const gradeQuestionTool = (
-  gradedQuestions: GradeQuestion[],
-  spec: Homework
-) =>
+export const gradeQuestionTool = (ctx: GradingContext, spec: Homework) =>
   tool({
     name: "gradeQuestion",
     description: GRADE_QUESTION_DESCRIPTION,
     inputSchema: gradeQuestionSchema,
-    execute: (params) => executeGradeQuestion(params, gradedQuestions, spec),
+    execute: (params) => executeGradeQuestion(params, ctx, spec),
   });

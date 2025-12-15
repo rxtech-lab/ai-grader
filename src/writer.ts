@@ -5,27 +5,13 @@
  * while using the new Drizzle-based implementation underneath.
  */
 
-import { createDb, initializeDb, type DB } from "./db";
+import type { DB } from "./db";
 import * as queries from "./db/queries";
 import type { Homework, Student } from "./schema";
 
 // Re-export from db modules for direct access
-export { createDb, initializeDb, createInMemoryDb, type DB } from "./db";
+export { getDb, DB_PATH, createInMemoryDb, type DB } from "./db";
 export * from "./db/queries";
-
-// ============================================================================
-// BACKWARD-COMPATIBLE FUNCTIONS
-// ============================================================================
-
-/**
- * Initialize the grades database with tables
- * @deprecated Use createDb() and initializeDb() instead for more control
- */
-export const initializeGradesDb = (dbPath: string): DB => {
-  const db = createDb(dbPath);
-  initializeDb(db);
-  return db;
-};
 
 /**
  * Save or update a student's grade (upsert)

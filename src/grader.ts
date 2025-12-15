@@ -15,6 +15,8 @@ import type { DB } from "./db";
 import {
   createHomeworkFeedback,
   createQuestionsForStudent,
+  countGradedQuestions,
+  getStudentGrades,
 } from "./db/queries";
 import {
   buildSystemPrompt,
@@ -23,7 +25,6 @@ import {
 } from "./prompts";
 import {
   questionSchema,
-  type GradeQuestion,
   type GradingEvent,
   type Homework,
   type Student,
@@ -47,7 +48,6 @@ async function* runGradingWithSandbox(
   submission: Submission,
   homework: Homework,
   sandbox: Sandbox,
-  gradedQuestions: GradeQuestion[],
   model: LanguageModel,
   db: DB
 ): AsyncGenerator<GradingEvent> {
@@ -69,7 +69,7 @@ async function* runGradingWithSandbox(
   const agent = new Agent({
     model: model,
     tools: {
-      gradeQuestion: gradeQuestionTool(gradedQuestions, homework),
+      gradeQuestion: gradeQuestionTool(gradingContext, homework),
       installDependencies: installDependenciesTool(sandbox),
       executeCode: executeCodeTool(sandbox),
       // Solidity tools (run on host machine, not in sandbox)
@@ -78,8 +78,10 @@ async function* runGradingWithSandbox(
       getContractEvents: getContractEventsTool(gradingContext),
     },
     stopWhen: [
-      // Stop when all questions are graded
-      () => gradedQuestions.length >= homework.questions.length,
+      // Stop when all questions are graded (check DB for gradedAt timestamp)
+      () =>
+        countGradedQuestions(db, submission.student.studentId, homework.id) >=
+        homework.questions.length,
       stepCountIs(20), // Safety fallback to prevent infinite loops
     ],
   });
@@ -129,7 +131,6 @@ async function* runGradingWithClaudeCode(
   submission: Submission,
   homework: Homework,
   _sandbox: Sandbox, // Sandbox is now created in the MCP server subprocess
-  _gradedQuestions: GradeQuestion[],
   _db: DB,
   dbPath: string,
   homeworkSpecPath: string
@@ -242,8 +243,6 @@ export async function* gradeSubmission(
   homeworkSpecPath: string,
   model?: LanguageModel
 ): AsyncGenerator<GradingEvent> {
-  const gradedQuestions: GradeQuestion[] = [];
-
   // Initialize graded questions in DB with score=0
   createQuestionsForStudent(db, homework, submission.student);
 
@@ -259,7 +258,6 @@ export async function* gradeSubmission(
         submission,
         homework,
         sandbox,
-        gradedQuestions,
         db,
         dbPath,
         homeworkSpecPath
@@ -269,26 +267,30 @@ export async function* gradeSubmission(
         submission,
         homework,
         sandbox,
-        gradedQuestions,
         model,
         db
       );
     }
 
-    // Calculate total grade
-    const totalGrade = gradedQuestions.reduce((sum, q) => sum + q.score, 0);
-    const totalPoints = homework.questions.reduce(
-      (sum, q) => sum + q.totalPoints,
+    // Get grades from DB and calculate total
+    const grades = getStudentGrades(db, submission.student.studentId, homework.id);
+    const totalGrade = grades.reduce((sum, g) => sum + g.gradedQuestion.score, 0);
+    const totalPoints = grades.reduce(
+      (sum, g) => sum + g.question.possibleScore,
       0
     );
     const homeworkPoints = homework.totalPoints;
     const totalPointsBasedOnHomework =
-      (totalGrade / totalPoints) * homeworkPoints;
+      totalPoints > 0 ? (totalGrade / totalPoints) * homeworkPoints : 0;
 
-    // Update student with grades
+    // Update student with grades from DB
     const gradedStudent: Student = {
       ...submission.student,
-      gradePerQuestion: gradedQuestions,
+      gradePerQuestion: grades.map((g) => ({
+        index: g.question.index,
+        score: g.gradedQuestion.score,
+        feedback: g.gradedQuestion.feedback ?? "",
+      })),
       totalGrade: totalPointsBasedOnHomework,
     };
 
