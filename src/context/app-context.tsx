@@ -31,24 +31,49 @@ export const AppContext = createContext<AppContextValue | null>(null);
 
 interface AppProviderProps {
   children: ReactNode;
+  db?: DB;
+  /** Skip sandbox creation for testing */
+  skipSandbox?: boolean;
+  /** Initial mode for testing (skips mode selector) */
+  initialMode?: AppMode;
 }
 
-export function AppProvider({ children }: AppProviderProps) {
-  const sandboxRef = useRef<Sandbox | null>(null);
-  const dbRef = useRef<DB | null>(null);
+export function AppProvider({
+  children,
+  db,
+  skipSandbox,
+  initialMode,
+}: AppProviderProps) {
+  // Initialize refs synchronously so they're available on first render
+  const sandboxRef = useRef<Sandbox | null>(
+    skipSandbox ? ({} as Sandbox) : null
+  );
+  const dbRef = useRef<DB | null>(db ?? null);
   const isGradingRef = useRef(false);
   const abortControllerRef = useRef<AbortController | null>(null);
-  const [currentMode, setCurrentMode] = useState<AppMode | null>(null);
+  const [currentMode, setCurrentMode] = useState<AppMode | null>(
+    initialMode ?? null
+  );
 
-  const initializeApp = useCallback(async (homework: Homework) => {
-    const db = getDb();
-    dbRef.current = db;
-    ensureHomework(db, homework);
-    sandboxRef.current = await createGradingSandbox();
-  }, []);
+  const initializeApp = useCallback(
+    async (homework: Homework) => {
+      // If a db is provided, use it, otherwise create a new one
+      const currentDb = db ?? getDb();
+      dbRef.current = currentDb;
+      ensureHomework(currentDb, homework);
+
+      if (skipSandbox) {
+        // Create a mock sandbox for testing
+        sandboxRef.current = {} as Sandbox;
+      } else {
+        sandboxRef.current = await createGradingSandbox();
+      }
+    },
+    [db, skipSandbox]
+  );
 
   const cleanupApp = useCallback(() => {
-    if (sandboxRef.current) {
+    if (sandboxRef.current && typeof sandboxRef.current.stop === "function") {
       sandboxRef.current.stop();
     }
     if (abortControllerRef.current) {

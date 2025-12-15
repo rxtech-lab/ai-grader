@@ -536,6 +536,83 @@ describe("Database Queries", () => {
         expect(s2Total?.totalScore).toBe(100);
       });
     });
+
+    describe("isAllQuestionsGraded", () => {
+      it("should return false when no questions have been graded", () => {
+        const homework = createTestHomework();
+        const student = createTestStudent();
+
+        queries.upsertHomework(db, homework);
+        queries.createQuestionsForStudent(db, homework, student);
+
+        const result = queries.isAllQuestionsGraded(
+          db,
+          student.studentId,
+          homework.id
+        );
+        expect(result).toBe(false);
+      });
+
+      it("should return false when only some questions are graded", () => {
+        const homework = createTestHomework();
+        const student = createTestStudent();
+
+        queries.upsertHomework(db, homework);
+        queries.createQuestionsForStudent(db, homework, student);
+
+        // Grade only 2 out of 3 questions
+        queries.updateGrade(db, student.studentId, 0, homework.id, 25, "Good");
+        queries.updateGrade(db, student.studentId, 1, homework.id, 35, "Great");
+
+        const result = queries.isAllQuestionsGraded(
+          db,
+          student.studentId,
+          homework.id
+        );
+        expect(result).toBe(false);
+      });
+
+      it("should return true when all questions are graded", () => {
+        const homework = createTestHomework();
+        const student = createTestStudent();
+
+        queries.upsertHomework(db, homework);
+        queries.createQuestionsForStudent(db, homework, student);
+
+        // Grade all 3 questions
+        queries.updateGrade(db, student.studentId, 0, homework.id, 25, "Good");
+        queries.updateGrade(db, student.studentId, 1, homework.id, 35, "Great");
+        queries.updateGrade(db, student.studentId, 2, homework.id, 30, "Perfect");
+
+        const result = queries.isAllQuestionsGraded(
+          db,
+          student.studentId,
+          homework.id
+        );
+        expect(result).toBe(true);
+      });
+
+      it("should return false for non-existent homework", () => {
+        const result = queries.isAllQuestionsGraded(
+          db,
+          "some-student",
+          "non-existent-homework"
+        );
+        expect(result).toBe(false);
+      });
+
+      it("should return false for student with no graded questions record", () => {
+        const homework = createTestHomework();
+        queries.upsertHomework(db, homework);
+
+        const result = queries.isAllQuestionsGraded(
+          db,
+          "non-existent-student",
+          homework.id
+        );
+        expect(result).toBe(false);
+      });
+    });
   });
 
   // ============================================================================

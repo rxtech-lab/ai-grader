@@ -13,6 +13,7 @@ interface GradingViewProps {
   assistantMessage: string;
   scrollViewHeight: number;
   model?: LanguageModel;
+  error: string | null;
 }
 
 export function GradingView({
@@ -24,6 +25,7 @@ export function GradingView({
   assistantMessage,
   scrollViewHeight,
   model,
+  error,
 }: GradingViewProps) {
   const currentScore = currentGrades.reduce((sum, g) => sum + g.score, 0);
 
@@ -37,8 +39,13 @@ export function GradingView({
         currentScore={currentScore}
         maxScore={maxScore}
         model={model}
-        isGrading
+        isGrading={!error}
       />
+      {error && (
+        <Box marginTop={1} flexDirection="column">
+          <Text color="red">{error}</Text>
+        </Box>
+      )}
       <Box marginTop={1} flexDirection="column">
         {assistantMessage.length > 0 && (
           <ScrollableBox

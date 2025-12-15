@@ -1,18 +1,45 @@
 import type { LanguageModel } from "ai";
-import { AppProvider } from "./context/app-context";
+import type { GraderFunction } from "./agent/grader";
+import { AppProvider, type AppMode } from "./context/app-context";
 import { GradingProvider } from "./context/grading-context";
 import { GradingContent } from "./pages/GradingContent";
 import { useAppContext } from "./hooks/use-app-context";
 import { ModeSelector } from "./pages/ModeSelector";
+import type { DB } from "./db";
+import type { Homework, Submission } from "./schema";
 
 interface SimpleGraderProps {
   model?: LanguageModel;
+  db?: DB;
+  /** Custom grader function for testing */
+  grader?: GraderFunction;
+  /** Skip sandbox creation for testing */
+  skipSandbox?: boolean;
+  /** Initial mode for testing (skips mode selector) */
+  initialMode?: AppMode;
+  /** Initial homework for testing (skips input_spec state) */
+  initialHomework?: Homework;
+  /** Initial submissions for testing (skips input_folder state) */
+  initialSubmissions?: Submission[];
 }
 
-export function SimpleGrader({ model }: SimpleGraderProps) {
+export function SimpleGrader({
+  model,
+  db,
+  grader,
+  skipSandbox,
+  initialMode,
+  initialHomework,
+  initialSubmissions,
+}: SimpleGraderProps) {
   return (
-    <AppProvider>
-      <GradingProvider model={model}>
+    <AppProvider db={db} skipSandbox={skipSandbox} initialMode={initialMode}>
+      <GradingProvider
+        model={model}
+        grader={grader}
+        initialHomework={initialHomework}
+        initialSubmissions={initialSubmissions}
+      >
         <Content model={model} />
       </GradingProvider>
     </AppProvider>

@@ -1,12 +1,14 @@
 import type { LanguageModel } from "ai";
 import { useApp, useInput } from "ink";
 import { CompletedView } from "../components/grading/completed-view";
+import { ConfirmGradeView } from "../components/grading/confirm-grade-view";
 import { ConfirmToNextView } from "../components/grading/confirm-to-next-view";
 import { FolderInputView } from "../components/grading/folder-input-view";
 import { GradingView } from "../components/grading/grading-view";
 import { LoadingView } from "../components/grading/loading-view";
 import { SpecInputView } from "../components/grading/spec-input-view";
 import { DB_PATH } from "../db";
+import { countGradedQuestions } from "../db/queries";
 import { useAppContext } from "../hooks/use-app-context";
 import { useGradingContext } from "../hooks/use-grading-context";
 import { readHomeworkSpec, readSubmissions } from "../reader";
@@ -19,7 +21,7 @@ export interface GradingContentProps {
 
 export function GradingContent({ model }: GradingContentProps) {
   const { exit } = useApp();
-  const { initializeApp, cleanupApp } = useAppContext();
+  const { initializeApp, cleanupApp, dbRef } = useAppContext();
   const {
     state,
     setState,
@@ -34,10 +36,25 @@ export function GradingContent({ model }: GradingContentProps) {
     error,
     setError,
     assistantMessage,
+    setAssistantMessage,
     currentSubmission,
     totalStudents,
     maxScore,
+    gradeCurrentStudent,
   } = useGradingContext();
+
+  // Check if current student is already graded
+  const checkIsAlreadyGraded = () => {
+    if (!dbRef.current || !homework || !currentSubmission) return false;
+    const gradedCount = countGradedQuestions(
+      dbRef.current,
+      currentSubmission.student.studentId,
+      homework.id
+    );
+    return gradedCount >= homework.questions.length;
+  };
+
+  const isAlreadyGraded = state === "confirm_grade" ? checkIsAlreadyGraded() : false;
 
   // Handle spec path submission
   const handleSpecSubmit = async (value: string) => {
@@ -67,12 +84,37 @@ export function GradingContent({ model }: GradingContentProps) {
       if (homework) {
         await initializeApp(homework);
       }
-      setState("grading");
+      setState("confirm_grade");
     } catch (err) {
       setError(`Failed to load submissions: ${err}`);
       setState("input_folder");
     }
   };
+
+  // Handle Y/N input for confirming grading
+  useInput(
+    (input, key) => {
+      if (state !== "confirm_grade") return;
+
+      if (input.toLowerCase() === "y" || key.return) {
+        setAssistantMessage("");
+        gradeCurrentStudent();
+      } else if (input.toLowerCase() === "n") {
+        const nextIndex = currentIndex + 1;
+        if (nextIndex >= totalStudents) {
+          cleanupApp();
+          setState("done");
+        } else {
+          setCurrentIndex(nextIndex);
+          // Stay in confirm_grade for the next student
+        }
+      } else if (input.toLowerCase() === "q") {
+        cleanupApp();
+        exit();
+      }
+    },
+    { isActive: state === "confirm_grade" }
+  );
 
   // Handle Y/N input for moving to next student
   useInput(
@@ -86,7 +128,7 @@ export function GradingContent({ model }: GradingContentProps) {
           setState("done");
         } else {
           setCurrentIndex(nextIndex);
-          setState("grading");
+          setState("confirm_grade");
         }
       } else if (input.toLowerCase() === "q") {
         cleanupApp();
@@ -115,6 +157,19 @@ export function GradingContent({ model }: GradingContentProps) {
     return <LoadingView />;
   }
 
+  if (state === "confirm_grade" && currentSubmission && homework) {
+    return (
+      <ConfirmGradeView
+        currentIndex={currentIndex}
+        totalStudents={totalStudents}
+        submission={currentSubmission}
+        isAlreadyGraded={isAlreadyGraded}
+        maxScore={maxScore}
+        model={model}
+      />
+    );
+  }
+
   if (state === "grading" && currentSubmission && homework) {
     return (
       <GradingView
@@ -126,6 +181,7 @@ export function GradingContent({ model }: GradingContentProps) {
         assistantMessage={assistantMessage}
         scrollViewHeight={SCROLL_VIEW_HEIGHT}
         model={model}
+        error={error}
       />
     );
   }

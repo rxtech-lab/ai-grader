@@ -71,6 +71,8 @@ export type GradingEventType =
   | "question_start" // Started grading a question
   | "question_done" // Question graded with score
   | "text_delta" // Text streaming chunk
+  | "tool_use_call" // Tool use call
+  | "tool_use_result" // Tool use result
   | "complete" // All questions graded
   | "error"; // Error occurred
 
@@ -80,6 +82,16 @@ export interface GradingEvent {
   score?: number;
   maxPoints?: number;
   feedback?: string;
+  toolUseCall?: {
+    name: string;
+    args: any;
+  };
+  toolUseResult?: {
+    // The name of the tool that was called
+    name: string;
+    // The result of the tool use
+    result: any;
+  };
   textDelta?: string;
   student?: Student;
   error?: Error;

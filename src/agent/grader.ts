@@ -17,6 +17,7 @@ import {
   createQuestionsForStudent,
   countGradedQuestions,
   getStudentGrades,
+  updateGrade,
 } from "../db/queries";
 import {
   buildSystemPrompt,
@@ -156,7 +157,7 @@ async function* runGradingWithClaudeCode(
           type: "stdio",
           command: "bun",
           args: [
-            "src/mcp-server.ts",
+            "src/agent/mcp-server.ts",
             `--student-id=${submission.student.studentId}`,
             `--homework-id=${homework.id}`,
             `--homework-spec=${homeworkSpecPath}`,
@@ -190,10 +191,22 @@ async function* runGradingWithClaudeCode(
         throw new Error("MCP Server is not connected");
       }
     }
+
+    if (message.type === "user") {
+      if (message.tool_use_result) {
+        yield {
+          type: "tool_use_result",
+          toolUseResult: {
+            name: message.parent_tool_use_id!,
+            result: message.tool_use_result as any,
+          },
+        };
+      }
+    }
+
     if (message.type === "result" && message.subtype === "success") {
       const feedback = message as SDKResultMessage;
       if ("result" in feedback) {
-        console.log("Creating homework feedback");
         const [_, error] = tryReturn(() =>
           createHomeworkFeedback(
             _db,
@@ -306,4 +319,109 @@ export async function* gradeSubmission(
       error: error instanceof Error ? error : new Error(String(error)),
     };
   }
+}
+
+// Type for grader function (used for dependency injection in tests)
+export type GraderFunction = (
+  submission: Submission,
+  homework: Homework,
+  sandbox: Sandbox,
+  db: DB,
+  dbPath: string,
+  homeworkSpecPath: string,
+  model?: LanguageModel
+) => AsyncGenerator<GradingEvent>;
+
+// Mock grader options
+export interface MockGraderOptions {
+  /** Scores to assign for each question (defaults to 90% of totalPoints) */
+  scores?: number[];
+  /** Delay between events in ms (defaults to 10) */
+  delay?: number;
+}
+
+/**
+ * Creates a mock grader for testing purposes.
+ * The mock grader saves grades to the DB without calling real AI.
+ */
+export function createMockGrader(options?: MockGraderOptions): GraderFunction {
+  return async function* mockGradeSubmission(
+    submission: Submission,
+    homework: Homework,
+    _sandbox: Sandbox,
+    db: DB,
+    _dbPath: string,
+    _homeworkSpecPath: string,
+    _model?: LanguageModel
+  ): AsyncGenerator<GradingEvent> {
+    const delay = options?.delay ?? 10;
+
+    // Initialize graded questions in DB with score=0
+    createQuestionsForStudent(db, homework, submission.student);
+
+    // Emit start event
+    yield {
+      type: "start",
+      student: submission.student,
+    };
+
+    // Simulate grading each question
+    for (let i = 0; i < homework.questions.length; i++) {
+      const question = homework.questions[i]!;
+      const score =
+        options?.scores?.[i] ?? Math.floor(question.totalPoints * 0.9);
+
+      yield { type: "text_delta", textDelta: `Grading Q${i + 1}... ` };
+      await new Promise((resolve) => setTimeout(resolve, delay));
+
+      // Save grade to DB
+      updateGrade(
+        db,
+        submission.student.studentId,
+        i,
+        homework.id,
+        score,
+        `Mock feedback for Q${i + 1}`
+      );
+
+      yield {
+        type: "text_delta",
+        textDelta: `Score: ${score}/${question.totalPoints}\n`,
+      };
+    }
+
+    // Get final grades from DB and calculate total
+    const grades = getStudentGrades(
+      db,
+      submission.student.studentId,
+      homework.id
+    );
+    const totalGrade = grades.reduce(
+      (sum, g) => sum + g.gradedQuestion.score,
+      0
+    );
+    const totalPoints = grades.reduce(
+      (sum, g) => sum + g.question.possibleScore,
+      0
+    );
+    const homeworkPoints = homework.totalPoints;
+    const totalPointsBasedOnHomework =
+      totalPoints > 0 ? (totalGrade / totalPoints) * homeworkPoints : 0;
+
+    const gradedStudent: Student = {
+      ...submission.student,
+      gradePerQuestion: grades.map((g) => ({
+        index: g.question.index,
+        score: g.gradedQuestion.score,
+        feedback: g.gradedQuestion.feedback ?? "",
+      })),
+      totalGrade: totalPointsBasedOnHomework,
+    };
+
+    // Emit complete event
+    yield {
+      type: "complete",
+      student: gradedStudent,
+    };
+  };
 }

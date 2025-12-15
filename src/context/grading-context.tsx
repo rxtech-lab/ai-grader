@@ -8,9 +8,9 @@ import {
   type Dispatch,
   type SetStateAction,
 } from "react";
-import { gradeSubmission } from "../agent/grader";
+import { gradeSubmission, type GraderFunction } from "../agent/grader";
 import { DB_PATH, saveGrade } from "../agent/writer";
-import { subscribeToGradedQuestion } from "../db/queries";
+import { isAllQuestionsGraded, subscribeToGradedQuestion } from "../db/queries";
 import type {
   GradeQuestion,
   GradingEvent,
@@ -24,6 +24,7 @@ export type AppState =
   | "input_spec"
   | "input_folder"
   | "loading"
+  | "confirm_grade"
   | "grading"
   | "waiting_confirm"
   | "done";
@@ -50,6 +51,7 @@ export interface GradingContextValue {
   currentSubmission: Submission | undefined;
   totalStudents: number;
   maxScore: number;
+  gradeCurrentStudent: () => Promise<void>;
 }
 
 export const GradingContext = createContext<GradingContextValue | null>(null);
@@ -57,16 +59,43 @@ export const GradingContext = createContext<GradingContextValue | null>(null);
 interface GradingProviderProps {
   children: ReactNode;
   model?: LanguageModel;
+  /** Custom grader function for testing (defaults to gradeSubmission) */
+  grader?: GraderFunction;
+  /** Initial homework for testing (skips input_spec state) */
+  initialHomework?: Homework;
+  /** Initial submissions for testing (skips input_folder state) */
+  initialSubmissions?: Submission[];
 }
 
-export function GradingProvider({ children, model }: GradingProviderProps) {
+export function GradingProvider({
+  children,
+  model,
+  grader,
+  initialHomework,
+  initialSubmissions,
+}: GradingProviderProps) {
   const { sandboxRef, dbRef, isGradingRef, abortControllerRef } =
     useAppContext();
 
-  const [state, setState] = useState<AppState>("input_spec");
+  // Determine initial state based on provided test data
+  const getInitialState = (): AppState => {
+    if (initialHomework && initialSubmissions) {
+      // If no submissions, go directly to done
+      if (initialSubmissions.length === 0) return "done";
+      return "confirm_grade";
+    }
+    if (initialHomework) return "input_folder";
+    return "input_spec";
+  };
+
+  const [state, setState] = useState<AppState>(getInitialState);
   const [specPath, setSpecPath] = useState("");
-  const [homework, setHomework] = useState<Homework | null>(null);
-  const [submissions, setSubmissions] = useState<Submission[]>([]);
+  const [homework, setHomework] = useState<Homework | null>(
+    initialHomework ?? null
+  );
+  const [submissions, setSubmissions] = useState<Submission[]>(
+    initialSubmissions ?? []
+  );
   const [currentIndex, setCurrentIndex] = useState(0);
   const [currentGrades, setCurrentGrades] = useState<GradeQuestion[]>([]);
   const [completedStudent, setCompletedStudent] = useState<Student | null>(
@@ -109,7 +138,9 @@ export function GradingProvider({ children, model }: GradingProviderProps) {
       setCompletedStudent(null);
 
       try {
-        const generator = gradeSubmission(
+        // Use custom grader if provided, otherwise use default
+        const graderFn = grader ?? gradeSubmission;
+        const generator = graderFn(
           submission,
           homework,
           sandboxRef.current,
@@ -133,31 +164,22 @@ export function GradingProvider({ children, model }: GradingProviderProps) {
       dbRef,
       specPath,
       model,
+      grader,
       isGradingRef,
       handleGradingEvent,
     ]
   );
 
-  // Trigger grading when entering grading state
-  useEffect(() => {
-    if (
-      state === "grading" &&
-      currentSubmission &&
-      homework &&
-      sandboxRef.current &&
-      !isGradingRef.current
-    ) {
-      isGradingRef.current = true;
-      gradeStudent(currentSubmission);
-    }
-  }, [
-    state,
-    currentSubmission,
-    homework,
-    sandboxRef,
-    isGradingRef,
-    gradeStudent,
-  ]);
+  // Function to grade the current student (called from GradingContent on confirm)
+  // Note: When user confirms with 'y', we always grade (even if already graded = regrade)
+  // The skip logic for already-graded students is handled by 'n' input in GradingContent
+  const gradeCurrentStudent = useCallback(async () => {
+    if (!currentSubmission || isGradingRef.current) return;
+    if (!homework) return;
+    isGradingRef.current = true;
+    setState("grading");
+    await gradeStudent(currentSubmission);
+  }, [currentSubmission, isGradingRef, gradeStudent, homework]);
 
   // Subscribe to DB events for grade updates
   useEffect(() => {
@@ -176,11 +198,11 @@ export function GradingProvider({ children, model }: GradingProviderProps) {
     const runSubscription = async () => {
       try {
         for await (const event of subscribeToGradedQuestion(
+          dbRef.current!,
           currentSubmission.student.studentId,
           homework.id,
           abortController.signal
         )) {
-          console.log("getting db event", event);
           if (event.type === "updated" || event.type === "created") {
             setCurrentGrades((prev) => [
               ...prev.filter((g) => g.index !== event.questionIndex),
@@ -229,6 +251,7 @@ export function GradingProvider({ children, model }: GradingProviderProps) {
         currentSubmission,
         totalStudents,
         maxScore,
+        gradeCurrentStudent,
       }}
     >
       {children}

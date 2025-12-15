@@ -1,5 +1,4 @@
 import { eq, and, desc, sql } from "drizzle-orm";
-import { EventEmitter } from "events";
 import type { DB } from "./index";
 import {
   students,
@@ -18,7 +17,7 @@ import {
 import type { Homework, Student as StudentType } from "../schema";
 
 // ============================================================================
-// EVENT EMITTER FOR GRADED QUESTION CHANGES
+// POLLING-BASED SUBSCRIPTION FOR GRADED QUESTION CHANGES
 // ============================================================================
 
 export interface GradedQuestionChangeEvent {
@@ -29,65 +28,99 @@ export interface GradedQuestionChangeEvent {
   questionIndex: number;
 }
 
-const gradedQuestionEmitter = new EventEmitter();
+interface GradeSnapshot {
+  score: number;
+  feedback: string | null;
+  gradedAt: Date | null;
+}
 
-export { gradedQuestionEmitter };
-
-function emitGradedQuestionChange(
-  db: DB,
-  type: GradedQuestionChangeEvent["type"],
-  gradedQuestion: GradedQuestion
-) {
-  const question = db
-    .select()
-    .from(questions)
-    .where(eq(questions.id, gradedQuestion.questionId))
-    .get();
-
-  if (question) {
-    const event: GradedQuestionChangeEvent = {
-      type,
-      gradedQuestion,
-      studentId: gradedQuestion.studentId,
-      homeworkId: question.homeworkId,
-      questionIndex: question.index,
-    };
-    gradedQuestionEmitter.emit("change", event);
-  }
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
 export async function* subscribeToGradedQuestion(
+  db: DB,
   studentId: string,
   homeworkId: string,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  pollIntervalMs: number = 500
 ): AsyncGenerator<GradedQuestionChangeEvent> {
-  const queue: GradedQuestionChangeEvent[] = [];
-  let resolve: (() => void) | null = null;
+  // Track previous state for comparison
+  let previousGrades = new Map<number, GradeSnapshot>();
 
-  const handler = (event: GradedQuestionChangeEvent) => {
-    if (event.studentId === studentId && event.homeworkId === homeworkId) {
-      queue.push(event);
-      resolve?.();
-      resolve = null;
+  // Initial fetch to establish baseline
+  const initialGrades = getStudentGrades(db, studentId, homeworkId);
+  for (const { gradedQuestion, question } of initialGrades) {
+    previousGrades.set(question.index, {
+      score: gradedQuestion.score,
+      feedback: gradedQuestion.feedback,
+      gradedAt: gradedQuestion.gradedAt,
+    });
+  }
+
+  // Polling loop
+  while (!signal?.aborted) {
+    await sleep(pollIntervalMs);
+    if (signal?.aborted) break;
+
+    const currentGrades = getStudentGrades(db, studentId, homeworkId);
+    const currentMap = new Map<number, GradeSnapshot>();
+
+    // Detect created and updated
+    for (const { gradedQuestion, question } of currentGrades) {
+      const prev = previousGrades.get(question.index);
+      const current: GradeSnapshot = {
+        score: gradedQuestion.score,
+        feedback: gradedQuestion.feedback,
+        gradedAt: gradedQuestion.gradedAt,
+      };
+
+      if (!prev) {
+        // New grade created
+        yield {
+          type: "created",
+          gradedQuestion,
+          studentId,
+          homeworkId,
+          questionIndex: question.index,
+        };
+      } else if (
+        prev.score !== current.score ||
+        prev.feedback !== current.feedback ||
+        prev.gradedAt?.getTime() !== current.gradedAt?.getTime()
+      ) {
+        // Grade updated
+        yield {
+          type: "updated",
+          gradedQuestion,
+          studentId,
+          homeworkId,
+          questionIndex: question.index,
+        };
+      }
+
+      currentMap.set(question.index, current);
     }
-  };
 
-  gradedQuestionEmitter.on("change", handler);
-  signal?.addEventListener("abort", () => {
-    resolve?.();
-    resolve = null;
-  });
-
-  try {
-    while (!signal?.aborted) {
-      if (queue.length > 0) {
-        yield queue.shift()!;
-      } else {
-        await new Promise<void>((r) => (resolve = r));
+    // Detect deleted (grades that existed before but not now)
+    for (const [index] of previousGrades) {
+      if (!currentMap.has(index)) {
+        // Find the old grade for the deleted event
+        const oldGrades = getStudentGrades(db, studentId, homeworkId);
+        const deletedGrade = oldGrades.find((g) => g.question.index === index);
+        if (deletedGrade) {
+          yield {
+            type: "deleted",
+            gradedQuestion: deletedGrade.gradedQuestion,
+            studentId,
+            homeworkId,
+            questionIndex: index,
+          };
+        }
       }
     }
-  } finally {
-    gradedQuestionEmitter.off("change", handler);
+
+    previousGrades = currentMap;
   }
 }
 
@@ -322,13 +355,11 @@ export function createGradedQuestion(
   score: number = 0,
   feedback: string = ""
 ) {
-  const result = db
+  return db
     .insert(gradedQuestions)
     .values({ studentId, questionId, score, feedback })
     .returning()
     .get();
-  emitGradedQuestionChange(db, "created", result);
-  return result;
 }
 
 export function getGradedQuestion(db: DB, id: number) {
@@ -381,28 +412,20 @@ export function updateGradedQuestion(
   id: number,
   data: Partial<Omit<NewGradedQuestion, "id">>
 ) {
-  const result = db
+  return db
     .update(gradedQuestions)
     .set(data)
     .where(eq(gradedQuestions.id, id))
     .returning()
     .get();
-  if (result) {
-    emitGradedQuestionChange(db, "updated", result);
-  }
-  return result;
 }
 
 export function deleteGradedQuestion(db: DB, id: number) {
-  const result = db
+  return db
     .delete(gradedQuestions)
     .where(eq(gradedQuestions.id, id))
     .returning()
     .get();
-  if (result) {
-    emitGradedQuestionChange(db, "deleted", result);
-  }
-  return result;
 }
 
 // ============================================================================
@@ -849,4 +872,24 @@ export function getHomeworkFeedback(
       )
     )
     .get();
+}
+
+/**
+ * Check if all questions have been graded for a student on a homework
+ * (all questions have gradedAt not null)
+ */
+export function isAllQuestionsGraded(
+  db: DB,
+  studentId: string,
+  homeworkId: string
+): boolean {
+  const totalQuestions = getQuestionsByHomework(db, homeworkId).length;
+  if (totalQuestions === 0) {
+    return false;
+  }
+
+  const gradedCount = countGradedQuestions(db, studentId, homeworkId);
+
+  console.log("gradedCount", gradedCount, "totalQuestions", totalQuestions);
+  return gradedCount === totalQuestions;
 }
