@@ -241,7 +241,7 @@ describe("solidity", () => {
       `;
 
       const { contractAddress, abi } = await compileAndDeploySolidity(code, "user1");
-      const result = await callSolidityFunction(contractAddress, "add", abi, "user1", 10, 20);
+      const result = await callSolidityFunction(contractAddress, "add", abi, "user1", [10, 20]);
 
       expect(result).toBe("30");
     });
@@ -307,7 +307,7 @@ describe("solidity", () => {
       const { contractAddress, abi } = await compileAndDeploySolidity(code, "user1");
 
       // Call setValue to emit an event
-      await callSolidityFunction(contractAddress, "setValue", abi, "user1", 100);
+      await callSolidityFunction(contractAddress, "setValue", abi, "user1", [100]);
 
       // Get events
       const events = await getEventsFromContract(contractAddress, abi);
@@ -339,8 +339,8 @@ describe("solidity", () => {
 
       const { contractAddress, abi } = await compileAndDeploySolidity(code, "user1");
 
-      await callSolidityFunction(contractAddress, "emitA", abi, "user1", 42);
-      await callSolidityFunction(contractAddress, "emitB", abi, "user1", "hello");
+      await callSolidityFunction(contractAddress, "emitA", abi, "user1", [42]);
+      await callSolidityFunction(contractAddress, "emitB", abi, "user1", ["hello"]);
 
       // Filter for only EventA
       const eventsA = await getEventsFromContract(contractAddress, abi, "EventA");
@@ -364,7 +364,7 @@ describe("solidity", () => {
       `;
 
       const { contractAddress, abi } = await compileAndDeploySolidity(code, "user1");
-      await callSolidityFunction(contractAddress, "setValue", abi, "user1", 100);
+      await callSolidityFunction(contractAddress, "setValue", abi, "user1", [100]);
 
       const events = await getEventsFromContract(contractAddress, abi);
 
@@ -433,10 +433,10 @@ describe("solidity", () => {
 
       // Transfer tokens from user1 to user2
       const transferAmount = "100000000000000000000"; // 100 tokens
-      await callSolidityFunction(contractAddress, "transfer", abi, "user1", user2Address, transferAmount);
+      await callSolidityFunction(contractAddress, "transfer", abi, "user1", [user2Address, transferAmount]);
 
       // Check user2's balance
-      const user2Balance = await callSolidityFunction(contractAddress, "balanceOf", abi, "user1", user2Address);
+      const user2Balance = await callSolidityFunction(contractAddress, "balanceOf", abi, "user1", [user2Address]);
       expect(user2Balance).toBe(transferAmount);
 
       // Check Transfer event

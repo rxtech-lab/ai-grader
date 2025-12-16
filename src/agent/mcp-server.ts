@@ -158,6 +158,7 @@ server.registerTool(
     functionName: string;
     user: "user1" | "user2" | "user3" | "user4" | "user5" | "user6";
     args?: unknown[];
+    value?: string;
   }) => {
     const result = await executeCallContractFunction(args, gradingContext);
     const text = result.success

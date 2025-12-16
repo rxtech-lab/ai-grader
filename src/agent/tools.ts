@@ -59,7 +59,8 @@ export const CALL_CONTRACT_FUNCTION_DESCRIPTION = `REQUIRED SECOND STEP for Soli
 You MUST test the functions mentioned in requirements before grading - do not grade based on code review alone.
 For view/pure functions, returns the result. For state-changing functions, returns the transaction receipt.
 Use different users (user1-user6) to test multi-party scenarios (e.g., sender vs receiver in transfers).
-If requirements say "implement function X", you MUST call that function to verify it works.`;
+If requirements say "implement function X", you MUST call that function to verify it works.
+For payable functions, use the 'value' parameter to send ETH (in ether, e.g., "1.5" for 1.5 ETH).`;
 
 export const GET_CONTRACT_EVENTS_DESCRIPTION = `VERIFICATION STEP for Solidity grading: Check events emitted by the contract.
 Call this after executing state-changing functions to verify events were emitted correctly.
@@ -285,6 +286,12 @@ export const callContractFunctionSchema = z.object({
     .array(z.any())
     .optional()
     .describe("Optional array of function arguments"),
+  value: z
+    .string()
+    .optional()
+    .describe(
+      "Optional ETH value to send with the transaction (in ether, e.g., '1.5' for 1.5 ETH)"
+    ),
 });
 
 // Execute function for callContractFunction tool
@@ -292,7 +299,7 @@ export async function executeCallContractFunction(
   params: z.infer<typeof callContractFunctionSchema>,
   ctx: GradingContext
 ) {
-  const { contractAddress, functionName, user, args = [] } = params;
+  const { contractAddress, functionName, user, args = [], value } = params;
   const { db, studentId, questionIndex, homeworkId } = ctx;
 
   try {
@@ -312,7 +319,8 @@ export async function executeCallContractFunction(
       functionName,
       abi,
       user as User,
-      ...args
+      args,
+      value
     );
 
     return {

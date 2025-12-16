@@ -160,6 +160,7 @@ export async function compileAndDeploySolidity(
  * @param abi - The ABI of the contract (JSON string)
  * @param user - The user account to call from
  * @param args - The arguments to pass to the function
+ * @param value - Optional ETH value to send with the transaction (in ether, e.g., "1.5" for 1.5 ETH)
  * @returns The result of the function call
  */
 export async function callSolidityFunction(
@@ -167,7 +168,8 @@ export async function callSolidityFunction(
   functionName: string,
   abi: string,
   user: User,
-  ...args: any[]
+  args: any[] = [],
+  value?: string
 ): Promise<any> {
   // Parse the ABI
   const parsedAbi = JSON.parse(abi);
@@ -204,7 +206,8 @@ export async function callSolidityFunction(
     return serializeResult(result);
   } else {
     // Send a transaction (state-changing)
-    const tx = await contractFunction(...args);
+    const txOptions = value ? { value: ethers.parseEther(value) } : {};
+    const tx = await contractFunction(...args, txOptions);
     const receipt = await tx.wait();
 
     return {
