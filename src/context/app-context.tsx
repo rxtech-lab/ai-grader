@@ -3,6 +3,7 @@ import {
   createContext,
   useRef,
   useCallback,
+  useEffect,
   type ReactNode,
   type RefObject,
   useState,
@@ -25,6 +26,7 @@ export interface AppContextValue {
   setCurrentMode: Dispatch<SetStateAction<AppMode | null>>;
   initializeApp: (homework: Homework) => Promise<void>;
   cleanupApp: () => void;
+  isDbReady: boolean;
 }
 
 export const AppContext = createContext<AppContextValue | null>(null);
@@ -54,6 +56,15 @@ export function AppProvider({
   const [currentMode, setCurrentMode] = useState<AppMode | null>(
     initialMode ?? null
   );
+  const [isDbReady, setIsDbReady] = useState(!!db);
+
+  // Initialize database when any mode is selected
+  useEffect(() => {
+    if (currentMode && !dbRef.current) {
+      dbRef.current = db ?? getDb();
+      setIsDbReady(true);
+    }
+  }, [currentMode, db]);
 
   const initializeApp = useCallback(
     async (homework: Homework) => {
@@ -93,6 +104,7 @@ export function AppProvider({
         setCurrentMode,
         initializeApp,
         cleanupApp,
+        isDbReady,
       }}
     >
       {children}

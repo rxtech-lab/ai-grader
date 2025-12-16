@@ -7,6 +7,8 @@ interface ScrollableBoxProps {
   title?: string;
   borderColor?: string;
   autoScroll?: boolean;
+  /** Whether scroll input is active (default: true) */
+  isScrollActive?: boolean;
 }
 
 export function ScrollableBox({
@@ -15,6 +17,7 @@ export function ScrollableBox({
   title,
   borderColor = "yellow",
   autoScroll = true,
+  isScrollActive = true,
 }: ScrollableBoxProps) {
   const boxHeight = height;
 
@@ -30,19 +33,22 @@ export function ScrollableBox({
   }, [lines.length, boxHeight, autoScroll]);
 
   // Handle scroll input
-  useInput((input, key) => {
-    if (key.upArrow) {
-      setScrollOffset((prev) => Math.max(0, prev - 1));
-    } else if (key.downArrow) {
-      const maxOffset = Math.max(0, lines.length - boxHeight + 2);
-      setScrollOffset((prev) => Math.min(maxOffset, prev + 1));
-    } else if (key.pageUp) {
-      setScrollOffset((prev) => Math.max(0, prev - boxHeight));
-    } else if (key.pageDown) {
-      const maxOffset = Math.max(0, lines.length - boxHeight + 2);
-      setScrollOffset((prev) => Math.min(maxOffset, prev + boxHeight));
-    }
-  });
+  useInput(
+    (_input, key) => {
+      if (key.upArrow) {
+        setScrollOffset((prev) => Math.max(0, prev - 1));
+      } else if (key.downArrow) {
+        const maxOffset = Math.max(0, lines.length - boxHeight + 2);
+        setScrollOffset((prev) => Math.min(maxOffset, prev + 1));
+      } else if (key.pageUp) {
+        setScrollOffset((prev) => Math.max(0, prev - boxHeight));
+      } else if (key.pageDown) {
+        const maxOffset = Math.max(0, lines.length - boxHeight + 2);
+        setScrollOffset((prev) => Math.min(maxOffset, prev + boxHeight));
+      }
+    },
+    { isActive: isScrollActive }
+  );
 
   const visibleLines = lines.slice(scrollOffset, scrollOffset + boxHeight - 2);
   const showScrollIndicator = lines.length > boxHeight - 2;

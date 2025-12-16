@@ -1,4 +1,4 @@
-import { eq, and, desc, sql, inArray } from "drizzle-orm";
+import { eq, and, desc, sql, inArray, like, or } from "drizzle-orm";
 import type { DB } from "./index";
 import {
   students,
@@ -964,4 +964,90 @@ export function isAllQuestionsGraded(
 
   console.log("gradedCount", gradedCount, "totalQuestions", totalQuestions);
   return gradedCount === totalQuestions;
+}
+
+/**
+ * Search students with grades for a homework, optionally filtering by name or studentId
+ * Uses SQL LIKE for partial matching
+ */
+export function searchStudentsWithGrades(
+  db: DB,
+  homeworkId: string,
+  searchQuery?: string
+) {
+  const baseQuery = db
+    .select({
+      student: students,
+      gradedQuestion: gradedQuestions,
+      question: questions,
+    })
+    .from(students)
+    .innerJoin(
+      gradedQuestions,
+      eq(students.studentId, gradedQuestions.studentId)
+    )
+    .innerJoin(questions, eq(gradedQuestions.questionId, questions.id))
+    .where(eq(questions.homeworkId, homeworkId));
+
+  let result;
+  if (searchQuery && searchQuery.trim()) {
+    const pattern = `%${searchQuery.trim()}%`;
+    result = db
+      .select({
+        student: students,
+        gradedQuestion: gradedQuestions,
+        question: questions,
+      })
+      .from(students)
+      .innerJoin(
+        gradedQuestions,
+        eq(students.studentId, gradedQuestions.studentId)
+      )
+      .innerJoin(questions, eq(gradedQuestions.questionId, questions.id))
+      .where(
+        and(
+          eq(questions.homeworkId, homeworkId),
+          or(
+            like(students.name, pattern),
+            like(students.studentId, pattern)
+          )
+        )
+      )
+      .all();
+  } else {
+    result = baseQuery.all();
+  }
+
+  // Group by student (same as getStudentsWithGrades)
+  const studentMap = new Map<
+    string,
+    {
+      student: typeof students.$inferSelect;
+      grades: Array<{
+        questionIndex: number;
+        score: number;
+        feedback: string | null;
+        possibleScore: number;
+        gradedAt: Date | null;
+      }>;
+    }
+  >();
+
+  for (const row of result) {
+    if (!studentMap.has(row.student.studentId)) {
+      studentMap.set(row.student.studentId, {
+        student: row.student,
+        grades: [],
+      });
+    }
+    studentMap.get(row.student.studentId)!.grades.push({
+      questionIndex: row.question.index,
+      score: row.gradedQuestion.score,
+      feedback: row.gradedQuestion.feedback,
+      possibleScore: row.question.possibleScore,
+      gradedAt: row.gradedQuestion.gradedAt,
+    });
+  }
+
+  return Array.from(studentMap.values());
 }
