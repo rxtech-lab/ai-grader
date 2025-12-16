@@ -1,4 +1,4 @@
-import { Box, Text } from "ink";
+import { Box, Text, useInput } from "ink";
 import SelectInput from "ink-select-input";
 import { useAppContext } from "../../hooks/use-app-context";
 import { useViewContext } from "../../hooks/use-view-context";
@@ -11,8 +11,15 @@ interface HomeworkItem {
 }
 
 export function HomeworkSelectView() {
-  const { dbRef } = useAppContext();
+  const { dbRef, setCurrentMode } = useAppContext();
   const { setSelectedHomework, setState } = useViewContext();
+
+  // ESC to return to mode selection
+  useInput((_input, key) => {
+    if (key.escape) {
+      setCurrentMode(null);
+    }
+  });
 
   if (!dbRef.current) {
     return <Text color="red">Database not initialized</Text>;
@@ -51,6 +58,9 @@ export function HomeworkSelectView() {
       <Text>Select a homework to view:</Text>
       <Box marginTop={1}>
         <SelectInput items={items} onSelect={handleSelect} />
+      </Box>
+      <Box marginTop={1}>
+        <Text dimColor>ESC to exit</Text>
       </Box>
     </Box>
   );

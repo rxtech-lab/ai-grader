@@ -962,7 +962,6 @@ export function isAllQuestionsGraded(
 
   const gradedCount = countGradedQuestions(db, studentId, homeworkId);
 
-  console.log("gradedCount", gradedCount, "totalQuestions", totalQuestions);
   return gradedCount === totalQuestions;
 }
 

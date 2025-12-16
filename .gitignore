@@ -40,3 +40,4 @@ submissions
 *.log
 !*.test.ts
 *.db
+*.xlsx

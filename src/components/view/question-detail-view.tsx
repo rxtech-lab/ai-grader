@@ -84,6 +84,7 @@ export function QuestionDetailView() {
   // Handle confirm edit
   const handleConfirm = () => {
     if (
+      !dbRef.current ||
       !selectedStudentId ||
       !selectedHomework ||
       selectedQuestionIndex === null
@@ -94,22 +95,17 @@ export function QuestionDetailView() {
     const newScore = parseFloat(editScore);
     const feedback = currentGrade?.gradedQuestion.feedback ?? "";
 
-    updateGradeMutation.mutate(
-      {
-        studentId: selectedStudentId,
-        questionIndex: selectedQuestionIndex,
-        homeworkId: selectedHomework.id,
-        score: newScore,
-        feedback,
-      },
-      {
-        onSuccess: () => {
-          // Go back to question detail with updated score
-          setState("question_detail");
-          setEditScore("");
-        },
-      }
-    );
+    updateGradeMutation.mutate({
+      studentId: selectedStudentId,
+      questionIndex: selectedQuestionIndex,
+      homeworkId: selectedHomework.id,
+      score: newScore,
+      feedback,
+    });
+
+    // Go back to question detail with updated score
+    setState("question_detail");
+    setEditScore("");
   };
 
   // Handle keyboard input for question_detail state

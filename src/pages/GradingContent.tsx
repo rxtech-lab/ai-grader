@@ -1,5 +1,5 @@
 import type { LanguageModel } from "ai";
-import { useApp, useInput } from "ink";
+import { useInput } from "ink";
 import { CompletedView } from "../components/grading/completed-view";
 import { ConfirmGradeView } from "../components/grading/confirm-grade-view";
 import { ConfirmToNextView } from "../components/grading/confirm-to-next-view";
@@ -20,8 +20,7 @@ export interface GradingContentProps {
 }
 
 export function GradingContent({ model }: GradingContentProps) {
-  const { exit } = useApp();
-  const { initializeApp, cleanupApp, dbRef } = useAppContext();
+  const { initializeApp, cleanupApp, dbRef, setCurrentMode } = useAppContext();
   const {
     state,
     setState,
@@ -108,9 +107,9 @@ export function GradingContent({ model }: GradingContentProps) {
           setCurrentIndex(nextIndex);
           // Stay in confirm_grade for the next student
         }
-      } else if (input.toLowerCase() === "q") {
+      } else if (input.toLowerCase() === "q" || key.escape) {
         cleanupApp();
-        exit();
+        setCurrentMode(null);
       }
     },
     { isActive: state === "confirm_grade" }
@@ -130,17 +129,23 @@ export function GradingContent({ model }: GradingContentProps) {
           setCurrentIndex(nextIndex);
           setState("confirm_grade");
         }
-      } else if (input.toLowerCase() === "q") {
+      } else if (input.toLowerCase() === "q" || key.escape) {
         cleanupApp();
-        exit();
+        setCurrentMode(null);
       }
     },
     { isActive: state === "waiting_confirm" }
   );
 
+  // Handle exit to mode selection
+  const handleExit = () => {
+    cleanupApp();
+    setCurrentMode(null);
+  };
+
   // Render based on state
   if (state === "input_spec") {
-    return <SpecInputView error={error} onSubmit={handleSpecSubmit} />;
+    return <SpecInputView error={error} onSubmit={handleSpecSubmit} onExit={handleExit} />;
   }
 
   if (state === "input_folder" && homework) {
@@ -149,6 +154,7 @@ export function GradingContent({ model }: GradingContentProps) {
         homeworkTitle={homework.title}
         error={error}
         onSubmit={handleFolderSubmit}
+        onExit={handleExit}
       />
     );
   }

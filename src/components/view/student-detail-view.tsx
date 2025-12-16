@@ -65,9 +65,12 @@ export function StudentDetailView() {
     return grades.map((g) => {
       const question = questions.find((q) => q.index === g.question.index);
       const title = question?.title ?? `Question ${g.question.index + 1}`;
-      const truncatedTitle = title.length > 30 ? `${title.slice(0, 27)}...` : title;
+      const truncatedTitle =
+        title.length > 30 ? `${title.slice(0, 27)}...` : title;
       return {
-        label: `Q${g.question.index + 1}: ${truncatedTitle} (${g.gradedQuestion.score}/${g.question.possibleScore})`,
+        label: `Q${g.question.index + 1}: ${truncatedTitle} (${
+          g.gradedQuestion.score
+        }/${g.question.possibleScore})`,
         value: g.question.index,
       };
     });
@@ -88,7 +91,10 @@ export function StudentDetailView() {
   }
 
   const totalScore = grades.reduce((sum, g) => sum + g.gradedQuestion.score, 0);
-  const totalPossible = grades.reduce((sum, g) => sum + g.question.possibleScore, 0);
+  const totalPossible = grades.reduce(
+    (sum, g) => sum + g.question.possibleScore,
+    0
+  );
 
   return (
     <Box flexDirection="column" padding={1}>
@@ -101,13 +107,14 @@ export function StudentDetailView() {
 
       {/* Homework Feedback Section */}
       {feedback && feedback.feedback && (
-        <Box marginTop={1} flexDirection="column">
+        <Box
+          marginTop={1}
+          flexDirection="column"
+          borderStyle="single"
+          borderColor="gray"
+        >
           <Text bold>Homework Feedback:</Text>
-          <ScrollableBox
-            content={feedback.feedback}
-            height={5}
-            borderColor="gray"
-          />
+          <Text>{feedback.feedback}</Text>
         </Box>
       )}
 

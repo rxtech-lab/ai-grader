@@ -292,5 +292,7 @@ ${fileReadInstruction}
 
 **REMINDER: You have NOT graded a question until you call ${toolNames.gradeQuestion}!**
 **The grade will NOT be recorded in the system unless you call the tool!**
+
+In your final response, don't include the score for each questions, and total score for the homework since they are calculated by the system.
 `.trim();
 }

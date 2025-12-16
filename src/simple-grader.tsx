@@ -4,8 +4,10 @@ import type { GraderFunction } from "./agent/grader";
 import { AppProvider, type AppMode } from "./context/app-context";
 import { GradingProvider } from "./context/grading-context";
 import { ViewProvider } from "./context/view-context";
+import { ExportProvider } from "./context/export-context";
 import { GradingContent } from "./pages/GradingContent";
 import { ViewContent } from "./pages/ViewContent";
+import { ExportContent } from "./pages/ExportContent";
 import { useAppContext } from "./hooks/use-app-context";
 import { ModeSelector } from "./pages/ModeSelector";
 import type { DB } from "./db";
@@ -47,7 +49,9 @@ export function SimpleGrader({
           initialSubmissions={initialSubmissions}
         >
           <ViewProvider>
-            <Content model={model} />
+            <ExportProvider>
+              <Content model={model} />
+            </ExportProvider>
           </ViewProvider>
         </GradingProvider>
       </AppProvider>
@@ -67,8 +71,8 @@ function Content({ model }: SimpleGraderProps) {
       return <GradingContent model={model} />;
     case "view":
       return <ViewContent />;
-    // case "export":
-    //   return <ExportContent model={model} />;
+    case "export":
+      return <ExportContent />;
     default:
       return null;
   }
