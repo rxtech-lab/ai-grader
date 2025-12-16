@@ -104,6 +104,82 @@ describe("solidity", () => {
       // Different deployments should have different addresses
       expect(result1.contractAddress).not.toBe(result2.contractAddress);
     });
+
+    test("should deploy with constructor arguments", async () => {
+      const code = `
+        // SPDX-License-Identifier: MIT
+        pragma solidity ^0.8.0;
+
+        contract WithConstructor {
+          uint256 public initialValue;
+          string public name;
+          address public owner;
+
+          constructor(uint256 _value, string memory _name, address _owner) {
+            initialValue = _value;
+            name = _name;
+            owner = _owner;
+          }
+        }
+      `;
+
+      const testAddress = "0x70997970C51812dc3A010C7d01b50e0d17dc79C8";
+      const { contractAddress, abi } = await compileAndDeploySolidity(
+        code,
+        "user1",
+        [42, "TestContract", testAddress]
+      );
+
+      expect(contractAddress).toBeDefined();
+      expect(contractAddress).toMatch(/^0x[a-fA-F0-9]{40}$/);
+
+      // Verify constructor arguments were set correctly
+      const value = await callSolidityFunction(contractAddress, "initialValue", abi, "user1");
+      expect(value).toBe("42");
+
+      const name = await callSolidityFunction(contractAddress, "name", abi, "user1");
+      expect(name).toBe("TestContract");
+
+      const owner = await callSolidityFunction(contractAddress, "owner", abi, "user1");
+      expect(owner.toLowerCase()).toBe(testAddress.toLowerCase());
+    });
+
+    test("should deploy with constructor arguments including arrays", async () => {
+      const code = `
+        // SPDX-License-Identifier: MIT
+        pragma solidity ^0.8.0;
+
+        contract WithArrayConstructor {
+          uint256[] public values;
+          uint256 public length;
+
+          constructor(uint256[] memory _values) {
+            values = _values;
+            length = _values.length;
+          }
+
+          function getValues() public view returns (uint256[] memory) {
+            return values;
+          }
+        }
+      `;
+
+      const { contractAddress, abi } = await compileAndDeploySolidity(
+        code,
+        "user1",
+        [[10, 20, 30, 40]]
+      );
+
+      expect(contractAddress).toBeDefined();
+
+      // Verify array length
+      const length = await callSolidityFunction(contractAddress, "length", abi, "user1");
+      expect(length).toBe("4");
+
+      // Verify array values
+      const values = await callSolidityFunction(contractAddress, "getValues", abi, "user1");
+      expect(values).toEqual(["10", "20", "30", "40"]);
+    });
   });
 
   describe("callSolidityFunction", () => {

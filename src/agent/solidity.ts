@@ -123,11 +123,13 @@ export async function isAnvilRunning(): Promise<boolean> {
  * Compile and deploy a Solidity contract to the local blockchain (Anvil).
  * @param code - The Solidity code to compile and deploy
  * @param user - The user account to deploy from
+ * @param constructorArgs - Optional constructor arguments to pass to the contract
  * @returns The contract address and the ABI
  */
 export async function compileAndDeploySolidity(
   code: string,
-  user: User
+  user: User,
+  constructorArgs: any[] = []
 ): Promise<{ contractAddress: string; abi: string }> {
   // Compile the contract
   const { abi, bytecode } = await compileSolidity(code);
@@ -135,9 +137,9 @@ export async function compileAndDeploySolidity(
   // Get wallet for the user
   const wallet = getWallet(user);
 
-  // Create contract factory and deploy
+  // Create contract factory and deploy with constructor arguments
   const factory = new ContractFactory(abi, bytecode, wallet);
-  const contract = await factory.deploy();
+  const contract = await factory.deploy(...constructorArgs);
 
   // Wait for deployment to complete
   await contract.waitForDeployment();

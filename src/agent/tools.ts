@@ -213,6 +213,12 @@ export const deploySoliditySchema = z.object({
     .string()
     .describe("The complete Solidity source code to compile and deploy"),
   user: userSchema.describe("The user account to deploy from (user1-user6)"),
+  constructorArgs: z
+    .array(z.any())
+    .optional()
+    .describe(
+      "Optional array of constructor arguments to pass to the contract"
+    ),
 });
 
 // Execute function for deploySolidity tool
@@ -220,7 +226,7 @@ export async function executeDeploySolidity(
   params: z.infer<typeof deploySoliditySchema>,
   ctx: GradingContext
 ) {
-  const { code, user } = params;
+  const { code, user, constructorArgs } = params;
   const { db, studentId, questionIndex, homeworkId } = ctx;
 
   // Check if Anvil is running
@@ -236,7 +242,7 @@ export async function executeDeploySolidity(
 
   try {
     const { contractAddress, abi: compiledAbi } =
-      await compileAndDeploySolidity(code, user as User);
+      await compileAndDeploySolidity(code, user as User, constructorArgs);
     // Save contract to database
     const savedContract = saveContractByStudent(
       db,

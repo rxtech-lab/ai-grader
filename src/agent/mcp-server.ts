@@ -73,11 +73,7 @@ server.registerTool(
     inputSchema: gradeQuestionSchema.shape,
   },
   async (args: { index: number; score: number; feedback: string }) => {
-    const result = await executeGradeQuestion(
-      args,
-      gradingContext,
-      homework
-    );
+    const result = await executeGradeQuestion(args, gradingContext, homework);
     return { content: [{ type: "text", text: result }] };
   }
 );
@@ -89,10 +85,15 @@ server.registerTool(
     description: INSTALL_DEPENDENCIES_DESCRIPTION,
     inputSchema: installDependenciesSchema.shape,
   },
-  async (args: { packages: string[]; packageManager: "npm" | "pip" | "dnf" }) => {
+  async (args: {
+    packages: string[];
+    packageManager: "npm" | "pip" | "dnf";
+  }) => {
     const result = await executeInstallDependencies(sandbox, args);
     const text = result.success
-      ? `Successfully installed packages: ${args.packages.join(", ")}\n${result.output}`
+      ? `Successfully installed packages: ${args.packages.join(", ")}\n${
+          result.output
+        }`
       : `Failed to install packages: ${result.error}`;
     return { content: [{ type: "text", text }] };
   }
@@ -135,10 +136,11 @@ server.registerTool(
   async (args: {
     code: string;
     user: "user1" | "user2" | "user3" | "user4" | "user5" | "user6";
+    constructorArgs?: unknown[];
   }) => {
     const result = await executeDeploySolidity(args, gradingContext);
     const text = result.success
-      ? `Contract deployed successfully!\nAddress: ${result.contractAddress}, Saved contract id: ${result.id}`
+      ? `Contract deployed successfully!\nAddress: ${result.contractAddress}, Saved contract id: ${result.id}\n${result.message}`
       : `Deployment failed: ${result.error}`;
     return { content: [{ type: "text", text }] };
   }

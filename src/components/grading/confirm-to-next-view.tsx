@@ -54,13 +54,10 @@ export function ConfirmToNextView({
         <Text bold color="green">
           Completed: {student.name}
         </Text>
-        <ScrollableBox
-          content={feedbackContent}
-          height={scrollViewHeight}
-          title="Feedback"
-          borderColor="green"
-          autoScroll={false}
-        />
+        <Box marginTop={1} borderStyle="single" borderColor="green">
+          <Text bold>Feedback:</Text>
+          <Text>{feedbackContent}</Text>
+        </Box>
         <Box marginTop={1}>
           <Text bold>
             Total: {student.totalGrade.toFixed(1)}/{homework.totalPoints}
