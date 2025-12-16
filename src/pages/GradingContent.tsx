@@ -32,6 +32,7 @@ export function GradingContent({ model }: GradingContentProps) {
     setCurrentIndex,
     currentGrades,
     completedStudent,
+    currentUsage,
     error,
     setError,
     messages,
@@ -202,6 +203,7 @@ export function GradingContent({ model }: GradingContentProps) {
         maxScore={maxScore}
         scrollViewHeight={SCROLL_VIEW_HEIGHT}
         model={model}
+        usage={currentUsage}
       />
     );
   }

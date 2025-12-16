@@ -18,6 +18,7 @@ import type {
   Homework,
   Student,
   Submission,
+  Usage,
 } from "../schema";
 import { useAppContext } from "../hooks/use-app-context";
 
@@ -45,6 +46,8 @@ export interface GradingContextValue {
   setCurrentGrades: Dispatch<SetStateAction<GradeQuestion[]>>;
   completedStudent: Student | null;
   setCompletedStudent: Dispatch<SetStateAction<Student | null>>;
+  currentUsage: Usage | null;
+  setCurrentUsage: Dispatch<SetStateAction<Usage | null>>;
   error: string | null;
   setError: Dispatch<SetStateAction<string | null>>;
   messages: GradingMessage[];
@@ -102,6 +105,7 @@ export function GradingProvider({
   const [completedStudent, setCompletedStudent] = useState<Student | null>(
     null
   );
+  const [currentUsage, setCurrentUsage] = useState<Usage | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [messages, setMessages] = useState<GradingMessage[]>([]);
 
@@ -187,6 +191,11 @@ export function GradingProvider({
             ]);
           }
           break;
+        case "usage":
+          if (event.usage) {
+            setCurrentUsage(event.usage);
+          }
+          break;
         case "complete":
           if (event.student && homework && dbRef.current) {
             setCompletedStudent(event.student);
@@ -208,6 +217,7 @@ export function GradingProvider({
 
       setCurrentGrades([]);
       setCompletedStudent(null);
+      setCurrentUsage(null);
       setMessages([]);
 
       try {
@@ -318,6 +328,8 @@ export function GradingProvider({
         setCurrentGrades,
         completedStudent,
         setCompletedStudent,
+        currentUsage,
+        setCurrentUsage,
         error,
         setError,
         messages,

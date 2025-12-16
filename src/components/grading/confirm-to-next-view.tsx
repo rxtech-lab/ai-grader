@@ -1,6 +1,6 @@
 import type { LanguageModel } from "ai";
-import { Box, Text } from "ink";
-import type { Homework, Student } from "../../schema";
+import { Box, Newline, Text } from "ink";
+import type { Homework, Student, Usage } from "../../schema";
 import { GradingHeader } from "./grading-header";
 import { ScrollableBox } from "../scrollable-box";
 
@@ -12,6 +12,7 @@ interface ConfirmToNextViewProps {
   maxScore: number;
   scrollViewHeight: number;
   model?: LanguageModel;
+  usage?: Usage | null;
 }
 
 export function ConfirmToNextView({
@@ -22,6 +23,7 @@ export function ConfirmToNextView({
   maxScore,
   scrollViewHeight,
   model,
+  usage,
 }: ConfirmToNextViewProps) {
   const finalScore = student.gradePerQuestion.reduce(
     (sum, g) => sum + g.score,
@@ -56,6 +58,7 @@ export function ConfirmToNextView({
         </Text>
         <Box marginTop={1} borderStyle="single" borderColor="green">
           <Text bold>Feedback:</Text>
+          <Newline />
           <Text>{feedbackContent}</Text>
         </Box>
         <Box marginTop={1}>
@@ -63,6 +66,15 @@ export function ConfirmToNextView({
             Total: {student.totalGrade.toFixed(1)}/{homework.totalPoints}
           </Text>
         </Box>
+        {usage && (
+          <Box marginTop={1} flexDirection="column">
+            <Text dimColor>
+              Usage: {usage.inputTokens.toLocaleString()} input /{" "}
+              {usage.outputTokens.toLocaleString()} output tokens
+            </Text>
+            <Text dimColor>Cost: ${usage.totalCostUsd.toFixed(4)} USD</Text>
+          </Box>
+        )}
         <Box marginTop={1}>
           <Text color="cyan">[Y]</Text>
           <Text> Next student </Text>

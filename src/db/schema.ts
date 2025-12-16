@@ -102,6 +102,32 @@ export const contracts = sqliteTable("contracts", {
     .default(sql`(unixepoch())`),
 });
 
+// Usage table - tracks API usage per student per homework
+export const usage = sqliteTable(
+  "usage",
+  {
+    id: integer("id").primaryKey({ autoIncrement: true }),
+    homeworkId: text("homework_id")
+      .notNull()
+      .references(() => homeworks.id, { onDelete: "cascade" }),
+    studentId: text("student_id")
+      .notNull()
+      .references(() => students.studentId, { onDelete: "cascade" }),
+    inputTokens: integer("input_tokens").notNull().default(0),
+    outputTokens: integer("output_tokens").notNull().default(0),
+    cacheReadTokens: integer("cache_read_tokens").notNull().default(0),
+    cacheCreationTokens: integer("cache_creation_tokens").notNull().default(0),
+    totalCostUsd: real("total_cost_usd").notNull().default(0),
+    model: text("model").notNull().default(""),
+    createdAt: integer("created_at", { mode: "timestamp" })
+      .notNull()
+      .default(sql`(unixepoch())`),
+  },
+  (table) => [
+    uniqueIndex("usage_student_homework").on(table.studentId, table.homeworkId),
+  ]
+);
+
 // Type exports for TypeScript inference
 export type Student = typeof students.$inferSelect;
 export type NewStudent = typeof students.$inferInsert;
@@ -117,3 +143,6 @@ export type NewGradedQuestion = typeof gradedQuestions.$inferInsert;
 
 export type Contract = typeof contracts.$inferSelect;
 export type NewContract = typeof contracts.$inferInsert;
+
+export type Usage = typeof usage.$inferSelect;
+export type NewUsage = typeof usage.$inferInsert;

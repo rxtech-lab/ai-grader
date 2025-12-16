@@ -6,6 +6,7 @@ import {
   questions,
   gradedQuestions,
   contracts,
+  usage,
   type NewStudent,
   type NewHomework,
   type NewQuestion,
@@ -1049,4 +1050,118 @@ export function searchStudentsWithGrades(
   }
 
   return Array.from(studentMap.values());
+}
+
+// ============================================================================
+// USAGE CRUD
+// ============================================================================
+
+export interface UsageData {
+  inputTokens: number;
+  outputTokens: number;
+  cacheReadTokens: number;
+  cacheCreationTokens: number;
+  totalCostUsd: number;
+  model: string;
+}
+
+/**
+ * Create or update usage record for a student on a homework
+ */
+export function upsertUsage(
+  db: DB,
+  studentId: string,
+  homeworkId: string,
+  data: UsageData
+) {
+  const existing = getUsage(db, studentId, homeworkId);
+  if (existing) {
+    return db
+      .update(usage)
+      .set({
+        inputTokens: data.inputTokens,
+        outputTokens: data.outputTokens,
+        cacheReadTokens: data.cacheReadTokens,
+        cacheCreationTokens: data.cacheCreationTokens,
+        totalCostUsd: data.totalCostUsd,
+        model: data.model,
+      })
+      .where(eq(usage.id, existing.id))
+      .returning()
+      .get();
+  }
+  return db
+    .insert(usage)
+    .values({
+      studentId,
+      homeworkId,
+      inputTokens: data.inputTokens,
+      outputTokens: data.outputTokens,
+      cacheReadTokens: data.cacheReadTokens,
+      cacheCreationTokens: data.cacheCreationTokens,
+      totalCostUsd: data.totalCostUsd,
+      model: data.model,
+    })
+    .returning()
+    .get();
+}
+
+/**
+ * Get usage for a student on a homework
+ */
+export function getUsage(db: DB, studentId: string, homeworkId: string) {
+  return db
+    .select()
+    .from(usage)
+    .where(and(eq(usage.studentId, studentId), eq(usage.homeworkId, homeworkId)))
+    .get();
+}
+
+/**
+ * Get all usage records for a homework
+ */
+export function getUsageByHomework(db: DB, homeworkId: string) {
+  return db
+    .select()
+    .from(usage)
+    .where(eq(usage.homeworkId, homeworkId))
+    .all();
+}
+
+/**
+ * Get total usage aggregated for a homework
+ */
+export function getTotalUsageByHomework(db: DB, homeworkId: string) {
+  const result = db
+    .select({
+      totalInputTokens: sql<number>`sum(${usage.inputTokens})`,
+      totalOutputTokens: sql<number>`sum(${usage.outputTokens})`,
+      totalCacheReadTokens: sql<number>`sum(${usage.cacheReadTokens})`,
+      totalCacheCreationTokens: sql<number>`sum(${usage.cacheCreationTokens})`,
+      totalCostUsd: sql<number>`sum(${usage.totalCostUsd})`,
+      count: sql<number>`count(*)`,
+    })
+    .from(usage)
+    .where(eq(usage.homeworkId, homeworkId))
+    .get();
+
+  return {
+    totalInputTokens: result?.totalInputTokens ?? 0,
+    totalOutputTokens: result?.totalOutputTokens ?? 0,
+    totalCacheReadTokens: result?.totalCacheReadTokens ?? 0,
+    totalCacheCreationTokens: result?.totalCacheCreationTokens ?? 0,
+    totalCostUsd: result?.totalCostUsd ?? 0,
+    count: result?.count ?? 0,
+  };
+}
+
+/**
+ * Delete usage record
+ */
+export function deleteUsage(db: DB, studentId: string, homeworkId: string) {
+  return db
+    .delete(usage)
+    .where(and(eq(usage.studentId, studentId), eq(usage.homeworkId, homeworkId)))
+    .returning()
+    .get();
 }

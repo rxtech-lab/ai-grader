@@ -71,6 +71,16 @@ export const submissionSchema = z.object({
 
 export type Submission = z.infer<typeof submissionSchema>;
 
+// Usage data for API consumption tracking
+export interface Usage {
+  inputTokens: number;
+  outputTokens: number;
+  cacheReadTokens: number;
+  cacheCreationTokens: number;
+  totalCostUsd: number;
+  model: string;
+}
+
 // Grading Event Types for streaming grading progress
 export type GradingEventType =
   | "start" // Grading started for a student
@@ -80,6 +90,7 @@ export type GradingEventType =
   | "tool_use_call" // Tool use call
   | "tool_use_result" // Tool use result
   | "tool_input_delta" // Tool input JSON delta (streaming)
+  | "usage" // API usage data
   | "complete" // All questions graded
   | "error"; // Error occurred
 
@@ -106,6 +117,7 @@ export interface GradingEvent {
   };
   textDelta?: string;
   student?: Student;
+  usage?: Usage;
   error?: Error;
 }
 

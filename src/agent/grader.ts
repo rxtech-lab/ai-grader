@@ -19,6 +19,7 @@ import {
   deleteStudentGradesForHomework,
   getStudentGrades,
   updateGrade,
+  upsertUsage,
 } from "../db/queries";
 import {
   buildSystemPrompt,
@@ -31,6 +32,7 @@ import {
   type Homework,
   type Student,
   type Submission,
+  type Usage,
 } from "../schema";
 import {
   callContractFunctionTool,
@@ -177,6 +179,7 @@ async function* runGradingWithClaudeCode(
         "mcp__grading-sandbox__getContractEvents",
       ],
       includePartialMessages: true,
+      model: "claude-opus-4-5",
     },
   });
 
@@ -229,6 +232,28 @@ async function* runGradingWithClaudeCode(
           console.error("Error creating homework feedback", error);
         }
       }
+
+      // Extract and yield usage data
+      const usageData: Usage = {
+        inputTokens: feedback.usage?.input_tokens ?? 0,
+        outputTokens: feedback.usage?.output_tokens ?? 0,
+        cacheReadTokens: feedback.usage?.cache_read_input_tokens ?? 0,
+        cacheCreationTokens: feedback.usage?.cache_creation_input_tokens ?? 0,
+        totalCostUsd: feedback.total_cost_usd ?? 0,
+        model: Object.keys(feedback.modelUsage ?? {})[0] ?? "unknown",
+      };
+
+      // Store usage to database
+      const [__, usageError] = tryReturn(() =>
+        upsertUsage(_db, submission.student.studentId, homework.id, usageData)
+      );
+      if (usageError) {
+        console.error("Error saving usage data", usageError);
+      }
+
+      // Yield usage event
+      yield { type: "usage", usage: usageData };
+
       yield { type: "complete", textDelta: message.result };
     }
     // Handle streaming events from partial messages
@@ -425,7 +450,11 @@ export function createMockGrader(options?: MockGraderOptions): GraderFunction {
     const delay = options?.delay ?? 10;
 
     // Delete existing grades for this student (for regrading)
-    deleteStudentGradesForHomework(db, submission.student.studentId, homework.id);
+    deleteStudentGradesForHomework(
+      db,
+      submission.student.studentId,
+      homework.id
+    );
 
     // Initialize graded questions in DB with score=0
     createQuestionsForStudent(db, homework, submission.student);
