@@ -56,10 +56,16 @@ export function ConfirmToNextView({
         <Text bold color="green">
           Completed: {student.name}
         </Text>
-        <Box marginTop={1} borderStyle="single" borderColor="green">
-          <Text bold>Feedback:</Text>
-          <Newline />
-          <Text>{feedbackContent}</Text>
+        <Box
+          marginTop={1}
+          borderStyle="single"
+          borderColor="green"
+          flexDirection="column"
+        >
+          <Box flexDirection="column">
+            <Text bold>Feedback:</Text>
+            <Text>{feedbackContent}</Text>
+          </Box>
         </Box>
         <Box marginTop={1}>
           <Text bold>
