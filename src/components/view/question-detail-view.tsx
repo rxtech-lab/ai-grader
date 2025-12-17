@@ -1,6 +1,6 @@
 import { Box, Text, useInput } from "ink";
 import TextInput from "ink-text-input";
-import { useMemo, useState } from "react";
+import { useMemo, useState, useEffect } from "react";
 import { getQuestionsByHomework } from "../../db/queries";
 import { useAppContext } from "../../hooks/use-app-context";
 import {
@@ -9,6 +9,8 @@ import {
 } from "../../hooks/use-student-grades";
 import { useViewContext } from "../../hooks/use-view-context";
 import { ViewFooter } from "./view-footer";
+
+type Questions = Awaited<ReturnType<typeof getQuestionsByHomework>>;
 
 export function QuestionDetailView() {
   const { dbRef } = useAppContext();
@@ -25,6 +27,7 @@ export function QuestionDetailView() {
   } = useViewContext();
 
   const [validationError, setValidationError] = useState<string | null>(null);
+  const [questions, setQuestions] = useState<Questions>([]);
 
   // Get student grades using TanStack Query
   const { data: grades = [] } = useStudentGrades(
@@ -35,10 +38,17 @@ export function QuestionDetailView() {
   // Mutation for updating grade
   const updateGradeMutation = useUpdateGrade();
 
-  // Get question details
-  const questions = useMemo(() => {
-    if (!dbRef.current || !selectedHomework) return [];
-    return getQuestionsByHomework(dbRef.current, selectedHomework.id);
+  // Load question details (async)
+  useEffect(() => {
+    const load = async () => {
+      if (!dbRef.current || !selectedHomework) {
+        setQuestions([]);
+        return;
+      }
+      const result = await getQuestionsByHomework(dbRef.current, selectedHomework.id);
+      setQuestions(result);
+    };
+    load();
   }, [dbRef, selectedHomework]);
 
   // Get current question and grade

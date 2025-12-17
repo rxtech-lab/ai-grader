@@ -16,7 +16,7 @@
   "scripts": {
     "test": "vitest run",
     "generate": "pnpm run src/generate.ts",
-    "start": "CLAUDE_CODE_STREAM_CLOSE_TIMEOUT=300000 pnpm run src/index.ts",
+    "start": "CLAUDE_CODE_STREAM_CLOSE_TIMEOUT=30000000 pnpm run src/index.ts",
     "db:generate": "bunx drizzle-kit generate",
     "db:migrate": "bunx drizzle-kit migrate",
     "db:studio": "bunx drizzle-kit studio"
@@ -26,6 +26,7 @@
     "@anthropic-ai/claude-agent-sdk": "^0.1.69",
     "@anthropic-ai/sdk": "^0.71.2",
     "@inkjs/ui": "^2.0.0",
+    "@libsql/client": "^0.15.15",
     "@modelcontextprotocol/sdk": "^1.24.3",
     "@openrouter/ai-sdk-provider": "^1.5.3",
     "@tanstack/react-query": "^5.90.12",
@@ -35,6 +36,7 @@
     "ai": "^5.0.113",
     "ai-sdk-provider-claude-code": "^2.2.4",
     "better-sqlite3": "^12.5.0",
+    "dotenv": "^17.2.3",
     "drizzle-orm": "^0.45.1",
     "ethers": "^6.16.0",
     "ink": "^6.5.1",

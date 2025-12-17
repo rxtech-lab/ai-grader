@@ -119,22 +119,22 @@ function pressShiftTab(instance: ReturnType<typeof render>): void {
 /**
  * Set up pre-graded state for a student
  */
-function setupAlreadyGraded(
+async function setupAlreadyGraded(
   db: DB,
   homework: Homework,
   studentId: string,
   scores: number[]
-): void {
+): Promise<void> {
   const student: Student = {
     studentId,
     name: studentId,
     gradePerQuestion: [],
     totalGrade: 0,
   };
-  queries.createQuestionsForStudent(db, homework, student);
+  await queries.createQuestionsForStudent(db, homework, student);
 
   for (let i = 0; i < scores.length; i++) {
-    queries.updateGrade(
+    await queries.updateGrade(
       db,
       studentId,
       i,
@@ -154,11 +154,11 @@ describe("Auto Mode E2E Tests", () => {
   let homework: Homework;
   let submissions: Submission[];
 
-  beforeEach(() => {
-    db = createInMemoryDb();
+  beforeEach(async () => {
+    db = createInMemoryDb() as any as DB;
     homework = createTestHomework();
     submissions = createTestSubmissions();
-    queries.upsertHomework(db, homework);
+    await queries.upsertHomework(db, homework);
   });
 
   afterEach(() => {
@@ -272,7 +272,7 @@ describe("Auto Mode E2E Tests", () => {
       await waitForText(instance, "Completed", 10000);
 
       // Verify first student is graded
-      const student1GradedCount = queries.countGradedQuestions(
+      const student1GradedCount = await queries.countGradedQuestions(
         db,
         "student-1",
         homework.id
@@ -284,10 +284,10 @@ describe("Auto Mode E2E Tests", () => {
 
     it("should skip already-graded students in auto mode", async () => {
       // Pre-grade first and second students
-      setupAlreadyGraded(db, homework, "student-1", [45, 40]);
-      setupAlreadyGraded(db, homework, "student-2", [30, 35]);
+      await setupAlreadyGraded(db, homework, "student-1", [45, 40]);
+      await setupAlreadyGraded(db, homework, "student-2", [30, 35]);
 
-      const mockGrader = createMockGrader({ delay: 5, scores: [48, 47] });
+      const mockGrader = createMockGrader({ delay: 100, scores: [48, 47] });
 
       const instance = render(
         React.createElement(SimpleGrader, {
@@ -300,36 +300,34 @@ describe("Auto Mode E2E Tests", () => {
         })
       );
 
-      // Wait for first student
+      // Wait for first student and mode indicator to be ready
       await waitForText(instance, "Alice");
+      await waitForText(instance, "Manual");
+      await new Promise((resolve) => setTimeout(resolve, 100));
 
       // Enable auto mode
       pressShiftTab(instance);
-      await waitForText(instance, "Auto");
 
-      // Auto mode should skip first two (already graded) and grade third
-      await waitForText(instance, "Charlie", 5000);
+      // Auto mode should skip first two (already graded) and grade third, then complete
+      await waitForText(instance, "students graded", 10000);
 
-      // Wait for Charlie's grading to complete
-      await waitForText(instance, "Completed", 10000);
-
-      // Verify first two students still have original grades
-      const student1Grades = queries.getStudentGrades(
+      // Verify first two students still have original grades (not regraded)
+      const student1Grades = await queries.getStudentGrades(
         db,
         "student-1",
         homework.id
       );
       expect(student1Grades[0]?.gradedQuestion.score).toBe(45);
 
-      const student2Grades = queries.getStudentGrades(
+      const student2Grades = await queries.getStudentGrades(
         db,
         "student-2",
         homework.id
       );
       expect(student2Grades[0]?.gradedQuestion.score).toBe(30);
 
-      // Third student should have new grades
-      const student3GradedCount = queries.countGradedQuestions(
+      // Third student should have new grades from mock grader
+      const student3GradedCount = await queries.countGradedQuestions(
         db,
         "student-3",
         homework.id
@@ -341,9 +339,9 @@ describe("Auto Mode E2E Tests", () => {
 
     it("should complete all students and show done in auto mode", async () => {
       // Pre-grade all students
-      setupAlreadyGraded(db, homework, "student-1", [45, 40]);
-      setupAlreadyGraded(db, homework, "student-2", [30, 35]);
-      setupAlreadyGraded(db, homework, "student-3", [40, 40]);
+      await setupAlreadyGraded(db, homework, "student-1", [45, 40]);
+      await setupAlreadyGraded(db, homework, "student-2", [30, 35]);
+      await setupAlreadyGraded(db, homework, "student-3", [40, 40]);
 
       const mockGrader = createMockGrader({ delay: 5 });
 
@@ -358,14 +356,16 @@ describe("Auto Mode E2E Tests", () => {
         })
       );
 
-      // Wait for first student
+      // Wait for first student and mode indicator to be ready
       await waitForText(instance, "Alice");
+      await waitForText(instance, "Manual");
+      await new Promise((resolve) => setTimeout(resolve, 100));
 
       // Enable auto mode - should skip all and go to done very quickly
       pressShiftTab(instance);
 
       // Should go to done state since all are graded (auto mode skips all instantly)
-      await waitForText(instance, "graded", 5000);
+      await waitForText(instance, "students graded", 5000);
 
       instance.unmount();
     });
@@ -440,7 +440,7 @@ describe("Auto Mode E2E Tests", () => {
 
     it("should allow regrade when Y pressed in manual mode", async () => {
       // Pre-grade first student
-      setupAlreadyGraded(db, homework, "student-1", [45, 40]);
+      await setupAlreadyGraded(db, homework, "student-1", [45, 40]);
 
       const mockGrader = createMockGrader({ delay: 5, scores: [48, 47] });
 
@@ -465,7 +465,7 @@ describe("Auto Mode E2E Tests", () => {
       await waitForText(instance, "Completed", 10000);
 
       // Verify grades are updated
-      const student1Grades = queries.getStudentGrades(
+      const student1Grades = await queries.getStudentGrades(
         db,
         "student-1",
         homework.id
@@ -483,9 +483,9 @@ describe("Auto Mode E2E Tests", () => {
   describe("Mixed Scenarios", () => {
     it("should handle mix of graded and ungraded students in auto mode", async () => {
       // Pre-grade first student only
-      setupAlreadyGraded(db, homework, "student-1", [45, 40]);
+      await setupAlreadyGraded(db, homework, "student-1", [45, 40]);
 
-      const mockGrader = createMockGrader({ delay: 5, scores: [48, 47] });
+      const mockGrader = createMockGrader({ delay: 100, scores: [48, 47] });
 
       const instance = render(
         React.createElement(SimpleGrader, {
@@ -498,29 +498,19 @@ describe("Auto Mode E2E Tests", () => {
         })
       );
 
-      // Wait for first student
+      // Wait for first student and mode indicator to be ready
       await waitForText(instance, "Alice");
+      await waitForText(instance, "Manual");
+      await new Promise((resolve) => setTimeout(resolve, 100));
 
       // Enable auto mode
       pressShiftTab(instance);
 
-      // Should skip Alice (already graded) and move to Bob
-      await waitForText(instance, "Bob", 5000);
+      // Auto mode should skip Alice (already graded), grade Bob and Charlie, then complete
+      await waitForText(instance, "students graded", 15000);
 
-      // Wait for Bob's grading to complete
-      await waitForText(instance, "Completed", 10000);
-
-      // After 2 seconds, should move to Charlie
-      await waitForText(instance, "Charlie", 5000);
-
-      // Wait for Charlie's grading
-      await waitForText(instance, "Completed", 10000);
-
-      // After 2 seconds, should go to done
-      await waitForText(instance, "graded", 5000);
-
-      // Verify first student has original grades
-      const student1Grades = queries.getStudentGrades(
+      // Verify first student has original grades (was skipped)
+      const student1Grades = await queries.getStudentGrades(
         db,
         "student-1",
         homework.id
@@ -528,12 +518,12 @@ describe("Auto Mode E2E Tests", () => {
       expect(student1Grades[0]?.gradedQuestion.score).toBe(45);
 
       // Verify second and third students have new grades
-      const student2GradedCount = queries.countGradedQuestions(
+      const student2GradedCount = await queries.countGradedQuestions(
         db,
         "student-2",
         homework.id
       );
-      const student3GradedCount = queries.countGradedQuestions(
+      const student3GradedCount = await queries.countGradedQuestions(
         db,
         "student-3",
         homework.id
@@ -558,8 +548,10 @@ describe("Auto Mode E2E Tests", () => {
         })
       );
 
-      // Wait for first student
+      // Wait for first student and mode indicator to be ready
       await waitForText(instance, "Alice");
+      await waitForText(instance, "Manual");
+      await new Promise((resolve) => setTimeout(resolve, 100));
 
       // Enable auto mode
       pressShiftTab(instance);

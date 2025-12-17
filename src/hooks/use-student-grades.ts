@@ -10,11 +10,11 @@ export function useStudentGrades(
 
   return useQuery({
     queryKey: ["studentGrades", studentId, homeworkId],
-    queryFn: () => {
+    queryFn: async () => {
       if (!dbRef.current || !studentId || !homeworkId) {
         return [];
       }
-      return getStudentGrades(dbRef.current, studentId, homeworkId);
+      return await getStudentGrades(dbRef.current, studentId, homeworkId);
     },
     enabled: !!dbRef.current && !!studentId && !!homeworkId,
   });

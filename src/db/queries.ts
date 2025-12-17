@@ -50,7 +50,7 @@ export async function* subscribeToGradedQuestion(
   let previousGrades = new Map<number, GradeSnapshot>();
 
   // Initial fetch to establish baseline
-  const initialGrades = getStudentGrades(db, studentId, homeworkId);
+  const initialGrades = await getStudentGrades(db, studentId, homeworkId);
   for (const { gradedQuestion, question } of initialGrades) {
     previousGrades.set(question.index, {
       score: gradedQuestion.score,
@@ -64,7 +64,7 @@ export async function* subscribeToGradedQuestion(
     await sleep(pollIntervalMs);
     if (signal?.aborted) break;
 
-    const currentGrades = getStudentGrades(db, studentId, homeworkId);
+    const currentGrades = await getStudentGrades(db, studentId, homeworkId);
     const currentMap = new Map<number, GradeSnapshot>();
 
     // Detect created and updated
@@ -107,7 +107,7 @@ export async function* subscribeToGradedQuestion(
     for (const [index] of previousGrades) {
       if (!currentMap.has(index)) {
         // Find the old grade for the deleted event
-        const oldGrades = getStudentGrades(db, studentId, homeworkId);
+        const oldGrades = await getStudentGrades(db, studentId, homeworkId);
         const deletedGrade = oldGrades.find((g) => g.question.index === index);
         if (deletedGrade) {
           yield {
@@ -129,11 +129,11 @@ export async function* subscribeToGradedQuestion(
 // STUDENTS CRUD
 // ============================================================================
 
-export function createStudent(db: DB, studentId: string, name: string) {
+export async function createStudent(db: DB, studentId: string, name: string) {
   return db.insert(students).values({ studentId, name }).returning().get();
 }
 
-export function getStudent(db: DB, studentId: string) {
+export async function getStudent(db: DB, studentId: string) {
   return db
     .select()
     .from(students)
@@ -141,11 +141,11 @@ export function getStudent(db: DB, studentId: string) {
     .get();
 }
 
-export function getAllStudents(db: DB) {
+export async function getAllStudents(db: DB) {
   return db.select().from(students).all();
 }
 
-export function updateStudent(
+export async function updateStudent(
   db: DB,
   studentId: string,
   data: Partial<Omit<NewStudent, "studentId">>
@@ -158,7 +158,7 @@ export function updateStudent(
     .get();
 }
 
-export function deleteStudent(db: DB, studentId: string) {
+export async function deleteStudent(db: DB, studentId: string) {
   return db
     .delete(students)
     .where(eq(students.studentId, studentId))
@@ -166,7 +166,7 @@ export function deleteStudent(db: DB, studentId: string) {
     .get();
 }
 
-export function upsertStudent(db: DB, studentId: string, name: string) {
+export async function upsertStudent(db: DB, studentId: string, name: string) {
   return db
     .insert(students)
     .values({ studentId, name })
@@ -182,9 +182,9 @@ export function upsertStudent(db: DB, studentId: string, name: string) {
 // HOMEWORKS CRUD
 // ============================================================================
 
-export function createHomework(db: DB, homeworkSpec: Homework) {
+export async function createHomework(db: DB, homeworkSpec: Homework) {
   // Insert homework
-  const homework = db
+  const homework = await db
     .insert(homeworks)
     .values({
       id: homeworkSpec.id,
@@ -199,7 +199,7 @@ export function createHomework(db: DB, homeworkSpec: Homework) {
   // Create questions from spec (top-level only)
   for (let i = 0; i < homeworkSpec.questions.length; i++) {
     const q = homeworkSpec.questions[i]!;
-    db.insert(questions)
+    await db.insert(questions)
       .values({
         homeworkId: homeworkSpec.id,
         index: i,
@@ -212,15 +212,15 @@ export function createHomework(db: DB, homeworkSpec: Homework) {
   return homework;
 }
 
-export function getHomework(db: DB, homeworkId: string) {
+export async function getHomework(db: DB, homeworkId: string) {
   return db.select().from(homeworks).where(eq(homeworks.id, homeworkId)).get();
 }
 
-export function getAllHomeworks(db: DB) {
+export async function getAllHomeworks(db: DB) {
   return db.select().from(homeworks).all();
 }
 
-export function updateHomework(
+export async function updateHomework(
   db: DB,
   homeworkId: string,
   data: Partial<Omit<NewHomework, "id">>
@@ -233,7 +233,7 @@ export function updateHomework(
     .get();
 }
 
-export function deleteHomework(db: DB, homeworkId: string) {
+export async function deleteHomework(db: DB, homeworkId: string) {
   // Questions and graded_questions will cascade delete
   return db
     .delete(homeworks)
@@ -242,13 +242,13 @@ export function deleteHomework(db: DB, homeworkId: string) {
     .get();
 }
 
-export function upsertHomework(db: DB, homeworkSpec: Homework) {
+export async function upsertHomework(db: DB, homeworkSpec: Homework) {
   // Check if homework exists
-  const existing = getHomework(db, homeworkSpec.id);
+  const existing = await getHomework(db, homeworkSpec.id);
 
   if (existing) {
     // Update homework metadata
-    db.update(homeworks)
+    await db.update(homeworks)
       .set({
         title: homeworkSpec.title,
         description: homeworkSpec.description,
@@ -259,7 +259,7 @@ export function upsertHomework(db: DB, homeworkSpec: Homework) {
       .run();
 
     // Get existing questions to preserve graded_questions (cascade delete protection)
-    const existingQuestions = getQuestionsByHomework(db, homeworkSpec.id);
+    const existingQuestions = await getQuestionsByHomework(db, homeworkSpec.id);
 
     // Update or insert questions without deleting existing ones
     for (let i = 0; i < homeworkSpec.questions.length; i++) {
@@ -268,13 +268,13 @@ export function upsertHomework(db: DB, homeworkSpec: Homework) {
 
       if (existingQ) {
         // Update existing question
-        db.update(questions)
+        await db.update(questions)
           .set({ title: q.title, possibleScore: q.totalPoints })
           .where(eq(questions.id, existingQ.id))
           .run();
       } else {
         // Insert new question
-        db.insert(questions)
+        await db.insert(questions)
           .values({
             homeworkId: homeworkSpec.id,
             index: i,
@@ -288,11 +288,11 @@ export function upsertHomework(db: DB, homeworkSpec: Homework) {
     // Delete questions that no longer exist in the spec (index >= new count)
     for (const existingQ of existingQuestions) {
       if (existingQ.index >= homeworkSpec.questions.length) {
-        db.delete(questions).where(eq(questions.id, existingQ.id)).run();
+        await db.delete(questions).where(eq(questions.id, existingQ.id)).run();
       }
     }
 
-    return getHomework(db, homeworkSpec.id)!;
+    return (await getHomework(db, homeworkSpec.id))!;
   }
 
   return createHomework(db, homeworkSpec);
@@ -302,7 +302,7 @@ export function upsertHomework(db: DB, homeworkSpec: Homework) {
 // QUESTIONS CRUD
 // ============================================================================
 
-export function createQuestion(
+export async function createQuestion(
   db: DB,
   homeworkId: string,
   index: number,
@@ -316,11 +316,11 @@ export function createQuestion(
     .get();
 }
 
-export function getQuestion(db: DB, questionId: number) {
+export async function getQuestion(db: DB, questionId: number) {
   return db.select().from(questions).where(eq(questions.id, questionId)).get();
 }
 
-export function getQuestionsByHomework(db: DB, homeworkId: string) {
+export async function getQuestionsByHomework(db: DB, homeworkId: string) {
   return db
     .select()
     .from(questions)
@@ -329,7 +329,7 @@ export function getQuestionsByHomework(db: DB, homeworkId: string) {
     .all();
 }
 
-export function getQuestionByHomeworkAndIndex(
+export async function getQuestionByHomeworkAndIndex(
   db: DB,
   homeworkId: string,
   index: number
@@ -343,7 +343,7 @@ export function getQuestionByHomeworkAndIndex(
     .get();
 }
 
-export function updateQuestion(
+export async function updateQuestion(
   db: DB,
   questionId: number,
   data: Partial<Omit<NewQuestion, "id">>
@@ -356,7 +356,7 @@ export function updateQuestion(
     .get();
 }
 
-export function deleteQuestion(db: DB, questionId: number) {
+export async function deleteQuestion(db: DB, questionId: number) {
   return db
     .delete(questions)
     .where(eq(questions.id, questionId))
@@ -368,7 +368,7 @@ export function deleteQuestion(db: DB, questionId: number) {
 // GRADED QUESTIONS CRUD
 // ============================================================================
 
-export function createGradedQuestion(
+export async function createGradedQuestion(
   db: DB,
   studentId: string,
   questionId: number,
@@ -382,7 +382,7 @@ export function createGradedQuestion(
     .get();
 }
 
-export function getGradedQuestion(db: DB, id: number) {
+export async function getGradedQuestion(db: DB, id: number) {
   return db
     .select()
     .from(gradedQuestions)
@@ -390,7 +390,7 @@ export function getGradedQuestion(db: DB, id: number) {
     .get();
 }
 
-export function getGradedQuestionsByStudent(db: DB, studentId: string) {
+export async function getGradedQuestionsByStudent(db: DB, studentId: string) {
   return db
     .select()
     .from(gradedQuestions)
@@ -398,7 +398,7 @@ export function getGradedQuestionsByStudent(db: DB, studentId: string) {
     .all();
 }
 
-export function getGradedQuestionsByHomework(db: DB, homeworkId: string) {
+export async function getGradedQuestionsByHomework(db: DB, homeworkId: string) {
   return db
     .select({
       gradedQuestion: gradedQuestions,
@@ -410,7 +410,7 @@ export function getGradedQuestionsByHomework(db: DB, homeworkId: string) {
     .all();
 }
 
-export function getGradedQuestionByStudentAndQuestion(
+export async function getGradedQuestionByStudentAndQuestion(
   db: DB,
   studentId: string,
   questionId: number
@@ -427,7 +427,7 @@ export function getGradedQuestionByStudentAndQuestion(
     .get();
 }
 
-export function updateGradedQuestion(
+export async function updateGradedQuestion(
   db: DB,
   id: number,
   data: Partial<Omit<NewGradedQuestion, "id">>
@@ -440,7 +440,7 @@ export function updateGradedQuestion(
     .get();
 }
 
-export function deleteGradedQuestion(db: DB, id: number) {
+export async function deleteGradedQuestion(db: DB, id: number) {
   return db
     .delete(gradedQuestions)
     .where(eq(gradedQuestions.id, id))
@@ -452,12 +452,12 @@ export function deleteGradedQuestion(db: DB, id: number) {
  * Delete all graded questions for a student in a specific homework.
  * Used when regrading a student to clear existing grades first.
  */
-export function deleteStudentGradesForHomework(
+export async function deleteStudentGradesForHomework(
   db: DB,
   studentId: string,
   homeworkId: string
 ) {
-  const homeworkQuestions = getQuestionsByHomework(db, homeworkId);
+  const homeworkQuestions = await getQuestionsByHomework(db, homeworkId);
   const questionIds = homeworkQuestions.map((q) => q.id);
 
   if (questionIds.length === 0) return [];
@@ -478,7 +478,7 @@ export function deleteStudentGradesForHomework(
 // CONTRACTS CRUD
 // ============================================================================
 
-export function createContract(
+export async function createContract(
   db: DB,
   gradedQuestionId: number,
   address: string,
@@ -491,11 +491,11 @@ export function createContract(
     .get();
 }
 
-export function getContract(db: DB, contractId: number) {
+export async function getContract(db: DB, contractId: number) {
   return db.select().from(contracts).where(eq(contracts.id, contractId)).get();
 }
 
-export function getContractsByGradedQuestion(db: DB, gradedQuestionId: number) {
+export async function getContractsByGradedQuestion(db: DB, gradedQuestionId: number) {
   return db
     .select()
     .from(contracts)
@@ -504,7 +504,7 @@ export function getContractsByGradedQuestion(db: DB, gradedQuestionId: number) {
     .all();
 }
 
-export function updateContract(
+export async function updateContract(
   db: DB,
   contractId: number,
   data: Partial<Omit<NewContract, "id">>
@@ -517,7 +517,7 @@ export function updateContract(
     .get();
 }
 
-export function deleteContract(db: DB, contractId: number) {
+export async function deleteContract(db: DB, contractId: number) {
   return db
     .delete(contracts)
     .where(eq(contracts.id, contractId))
@@ -532,28 +532,28 @@ export function deleteContract(db: DB, contractId: number) {
 /**
  * Create all graded_questions for a student based on homework spec with initial score=0
  */
-export function createQuestionsForStudent(
+export async function createQuestionsForStudent(
   db: DB,
   homework: Homework,
   student: StudentType
 ) {
   // Ensure student exists
-  upsertStudent(db, student.studentId, student.name);
+  await upsertStudent(db, student.studentId, student.name);
 
   // Get all questions for this homework
-  const homeworkQuestions = getQuestionsByHomework(db, homework.id);
+  const homeworkQuestions = await getQuestionsByHomework(db, homework.id);
 
   // Create graded questions for each question with score=0
   const created: Array<typeof gradedQuestions.$inferSelect> = [];
   for (const q of homeworkQuestions) {
     // Check if already exists
-    const existing = getGradedQuestionByStudentAndQuestion(
+    const existing = await getGradedQuestionByStudentAndQuestion(
       db,
       student.studentId,
       q.id
     );
     if (!existing) {
-      const gq = createGradedQuestion(db, student.studentId, q.id, 0, "");
+      const gq = await createGradedQuestion(db, student.studentId, q.id, 0, "");
       created.push(gq);
     } else {
       created.push(existing);
@@ -566,8 +566,8 @@ export function createQuestionsForStudent(
 /**
  * Get students who have grades for a specific homework (with their grades)
  */
-export function getStudentsWithGrades(db: DB, homeworkId: string) {
-  const result = db
+export async function getStudentsWithGrades(db: DB, homeworkId: string) {
+  const result = await db
     .select({
       student: students,
       gradedQuestion: gradedQuestions,
@@ -617,7 +617,7 @@ export function getStudentsWithGrades(db: DB, homeworkId: string) {
 /**
  * Update a specific grade by student/question index
  */
-export function updateGrade(
+export async function updateGrade(
   db: DB,
   studentId: string,
   questionIndex: number,
@@ -626,7 +626,7 @@ export function updateGrade(
   feedback: string
 ) {
   // Find the question
-  const question = getQuestionByHomeworkAndIndex(db, homeworkId, questionIndex);
+  const question = await getQuestionByHomeworkAndIndex(db, homeworkId, questionIndex);
   if (!question) {
     throw new Error(
       `Question not found: homework=${homeworkId}, index=${questionIndex}`
@@ -634,7 +634,7 @@ export function updateGrade(
   }
 
   // Find the graded question
-  const gradedQuestion = getGradedQuestionByStudentAndQuestion(
+  const gradedQuestion = await getGradedQuestionByStudentAndQuestion(
     db,
     studentId,
     question.id
@@ -656,12 +656,12 @@ export function updateGrade(
  * Count how many questions have been graded for a student on a homework
  * (questions where gradedAt is not null)
  */
-export function countGradedQuestions(
+export async function countGradedQuestions(
   db: DB,
   studentId: string,
   homeworkId: string
-): number {
-  const result = db
+): Promise<number> {
+  const result = await db
     .select({ count: sql<number>`count(*)` })
     .from(gradedQuestions)
     .innerJoin(questions, eq(gradedQuestions.questionId, questions.id))
@@ -685,18 +685,18 @@ export function countGradedQuestions(
  * @param homeworkId - The ID of the homework
  * @returns The grade for the student on the question
  */
-export function getStudentQuestionByIndex(
+export async function getStudentQuestionByIndex(
   db: DB,
   studentId: string,
   questionIndex: number,
   homeworkId: string
-): GradedQuestion | null {
-  const question = getQuestionByHomeworkAndIndex(db, homeworkId, questionIndex);
+): Promise<GradedQuestion | null> {
+  const question = await getQuestionByHomeworkAndIndex(db, homeworkId, questionIndex);
   if (!question) {
     return null;
   }
 
-  const gradedQuestion = getGradedQuestionByStudentAndQuestion(
+  const gradedQuestion = await getGradedQuestionByStudentAndQuestion(
     db,
     studentId,
     question.id
@@ -707,7 +707,7 @@ export function getStudentQuestionByIndex(
 /**
  * Get all grades for a student on a homework
  */
-export function getStudentGrades(
+export async function getStudentGrades(
   db: DB,
   studentId: string,
   homeworkId: string
@@ -732,17 +732,17 @@ export function getStudentGrades(
 /**
  * Calculate: (sum of scores / sum of possible scores) * homework.totalPoints
  */
-export function calculateStudentTotalScore(
+export async function calculateStudentTotalScore(
   db: DB,
   studentId: string,
   homeworkId: string
-): number {
-  const homework = getHomework(db, homeworkId);
+): Promise<number> {
+  const homework = await getHomework(db, homeworkId);
   if (!homework) {
     throw new Error(`Homework not found: ${homeworkId}`);
   }
 
-  const grades = getStudentGrades(db, studentId, homeworkId);
+  const grades = await getStudentGrades(db, studentId, homeworkId);
   if (grades.length === 0) {
     return 0;
   }
@@ -763,9 +763,9 @@ export function calculateStudentTotalScore(
 /**
  * Calculate totals for all students with grades for a homework
  */
-export function calculateAllStudentsTotalScores(db: DB, homeworkId: string) {
-  const studentsWithGrades = getStudentsWithGrades(db, homeworkId);
-  const homework = getHomework(db, homeworkId);
+export async function calculateAllStudentsTotalScores(db: DB, homeworkId: string) {
+  const studentsWithGrades = await getStudentsWithGrades(db, homeworkId);
+  const homework = await getHomework(db, homeworkId);
 
   if (!homework) {
     throw new Error(`Homework not found: ${homeworkId}`);
@@ -792,7 +792,7 @@ export function calculateAllStudentsTotalScores(db: DB, homeworkId: string) {
 /**
  * Save deployed contract
  */
-export function saveContract(
+export async function saveContract(
   db: DB,
   gradedQuestionId: number,
   address: string,
@@ -804,7 +804,7 @@ export function saveContract(
 /**
  * Get most recent contract for a question
  */
-export function getLatestContract(db: DB, gradedQuestionId: number) {
+export async function getLatestContract(db: DB, gradedQuestionId: number) {
   return db
     .select()
     .from(contracts)
@@ -817,27 +817,27 @@ export function getLatestContract(db: DB, gradedQuestionId: number) {
 /**
  * Get ABI for contract interactions (from most recent contract)
  */
-export function getContractAbi(
+export async function getContractAbi(
   db: DB,
   gradedQuestionId: number
-): string | null {
-  const contract = getLatestContract(db, gradedQuestionId);
+): Promise<string | null> {
+  const contract = await getLatestContract(db, gradedQuestionId);
   return contract?.abi ?? null;
 }
 
 /**
  * Get gradedQuestionId by studentId, questionIndex, and homeworkId
  */
-export function getGradedQuestionId(
+export async function getGradedQuestionId(
   db: DB,
   studentId: string,
   questionIndex: number,
   homeworkId: string
-): number | null {
-  const question = getQuestionByHomeworkAndIndex(db, homeworkId, questionIndex);
+): Promise<number | null> {
+  const question = await getQuestionByHomeworkAndIndex(db, homeworkId, questionIndex);
   if (!question) return null;
 
-  const gradedQuestion = getGradedQuestionByStudentAndQuestion(
+  const gradedQuestion = await getGradedQuestionByStudentAndQuestion(
     db,
     studentId,
     question.id
@@ -848,13 +848,13 @@ export function getGradedQuestionId(
 /**
  * Get ABI by studentId, questionIndex, and homeworkId
  */
-export function getContractAbiByStudent(
+export async function getContractAbiByStudent(
   db: DB,
   studentId: string,
   questionIndex: number,
   homeworkId: string
-): string | null {
-  const gradedQuestionId = getGradedQuestionId(
+): Promise<string | null> {
+  const gradedQuestionId = await getGradedQuestionId(
     db,
     studentId,
     questionIndex,
@@ -867,7 +867,7 @@ export function getContractAbiByStudent(
 /**
  * Save contract by studentId, questionIndex, and homeworkId
  */
-export function saveContractByStudent(
+export async function saveContractByStudent(
   db: DB,
   studentId: string,
   questionIndex: number,
@@ -875,7 +875,7 @@ export function saveContractByStudent(
   address: string,
   abi: string
 ) {
-  const gradedQuestionId = getGradedQuestionId(
+  const gradedQuestionId = await getGradedQuestionId(
     db,
     studentId,
     questionIndex,
@@ -892,11 +892,11 @@ export function saveContractByStudent(
 /**
  * Get contract address for contract interactions (from most recent contract)
  */
-export function getLatestContractAddress(
+export async function getLatestContractAddress(
   db: DB,
   gradedQuestionId: number
-): string | null {
-  const contract = getLatestContract(db, gradedQuestionId);
+): Promise<string | null> {
+  const contract = await getLatestContract(db, gradedQuestionId);
   return contract?.address ?? null;
 }
 
@@ -904,7 +904,7 @@ export function getLatestContractAddress(
 // HOMEWORK FEEDBACK CRUD
 // ============================================================================
 
-export function updateHomeworkFeedback(db: DB, id: number, feedback: string) {
+export async function updateHomeworkFeedback(db: DB, id: number, feedback: string) {
   return db
     .update(homeworkFeedback)
     .set({ feedback })
@@ -913,13 +913,13 @@ export function updateHomeworkFeedback(db: DB, id: number, feedback: string) {
     .get();
 }
 
-export function createHomeworkFeedback(
+export async function createHomeworkFeedback(
   db: DB,
   studentId: string,
   homeworkId: string,
   feedback: string
 ) {
-  const existing = getHomeworkFeedback(db, studentId, homeworkId);
+  const existing = await getHomeworkFeedback(db, studentId, homeworkId);
   if (existing) {
     return updateHomeworkFeedback(db, existing.id, feedback);
   }
@@ -930,7 +930,7 @@ export function createHomeworkFeedback(
     .get();
 }
 
-export function getHomeworkFeedback(
+export async function getHomeworkFeedback(
   db: DB,
   studentId: string,
   homeworkId: string
@@ -951,17 +951,17 @@ export function getHomeworkFeedback(
  * Check if all questions have been graded for a student on a homework
  * (all questions have gradedAt not null)
  */
-export function isAllQuestionsGraded(
+export async function isAllQuestionsGraded(
   db: DB,
   studentId: string,
   homeworkId: string
-): boolean {
-  const totalQuestions = getQuestionsByHomework(db, homeworkId).length;
+): Promise<boolean> {
+  const totalQuestions = (await getQuestionsByHomework(db, homeworkId)).length;
   if (totalQuestions === 0) {
     return false;
   }
 
-  const gradedCount = countGradedQuestions(db, studentId, homeworkId);
+  const gradedCount = await countGradedQuestions(db, studentId, homeworkId);
 
   return gradedCount === totalQuestions;
 }
@@ -970,7 +970,7 @@ export function isAllQuestionsGraded(
  * Search students with grades for a homework, optionally filtering by name or studentId
  * Uses SQL LIKE for partial matching
  */
-export function searchStudentsWithGrades(
+export async function searchStudentsWithGrades(
   db: DB,
   homeworkId: string,
   searchQuery?: string
@@ -992,7 +992,7 @@ export function searchStudentsWithGrades(
   let result;
   if (searchQuery && searchQuery.trim()) {
     const pattern = `%${searchQuery.trim()}%`;
-    result = db
+    result = await db
       .select({
         student: students,
         gradedQuestion: gradedQuestions,
@@ -1015,7 +1015,7 @@ export function searchStudentsWithGrades(
       )
       .all();
   } else {
-    result = baseQuery.all();
+    result = await baseQuery.all();
   }
 
   // Group by student (same as getStudentsWithGrades)
@@ -1068,13 +1068,13 @@ export interface UsageData {
 /**
  * Create or update usage record for a student on a homework
  */
-export function upsertUsage(
+export async function upsertUsage(
   db: DB,
   studentId: string,
   homeworkId: string,
   data: UsageData
 ) {
-  const existing = getUsage(db, studentId, homeworkId);
+  const existing = await getUsage(db, studentId, homeworkId);
   if (existing) {
     return db
       .update(usage)
@@ -1109,7 +1109,7 @@ export function upsertUsage(
 /**
  * Get usage for a student on a homework
  */
-export function getUsage(db: DB, studentId: string, homeworkId: string) {
+export async function getUsage(db: DB, studentId: string, homeworkId: string) {
   return db
     .select()
     .from(usage)
@@ -1120,7 +1120,7 @@ export function getUsage(db: DB, studentId: string, homeworkId: string) {
 /**
  * Get all usage records for a homework
  */
-export function getUsageByHomework(db: DB, homeworkId: string) {
+export async function getUsageByHomework(db: DB, homeworkId: string) {
   return db
     .select()
     .from(usage)
@@ -1131,8 +1131,8 @@ export function getUsageByHomework(db: DB, homeworkId: string) {
 /**
  * Get total usage aggregated for a homework
  */
-export function getTotalUsageByHomework(db: DB, homeworkId: string) {
-  const result = db
+export async function getTotalUsageByHomework(db: DB, homeworkId: string) {
+  const result = await db
     .select({
       totalInputTokens: sql<number>`sum(${usage.inputTokens})`,
       totalOutputTokens: sql<number>`sum(${usage.outputTokens})`,
@@ -1158,7 +1158,7 @@ export function getTotalUsageByHomework(db: DB, homeworkId: string) {
 /**
  * Delete usage record
  */
-export function deleteUsage(db: DB, studentId: string, homeworkId: string) {
+export async function deleteUsage(db: DB, studentId: string, homeworkId: string) {
   return db
     .delete(usage)
     .where(and(eq(usage.studentId, studentId), eq(usage.homeworkId, homeworkId)))

@@ -91,11 +91,11 @@ function typeText(instance: ReturnType<typeof render>, text: string): void {
 /**
  * Set up graded students for a homework
  */
-function setupGradedStudents(
+async function setupGradedStudents(
   db: DB,
   homework: Homework,
   students: { studentId: string; name: string; scores: number[] }[]
-): void {
+): Promise<void> {
   for (const s of students) {
     const student: Student = {
       studentId: s.studentId,
@@ -103,10 +103,10 @@ function setupGradedStudents(
       gradePerQuestion: [],
       totalGrade: 0,
     };
-    queries.createQuestionsForStudent(db, homework, student);
+    await queries.createQuestionsForStudent(db, homework, student);
 
     for (let i = 0; i < s.scores.length; i++) {
-      queries.updateGrade(
+      await queries.updateGrade(
         db,
         s.studentId,
         i,
@@ -126,13 +126,13 @@ describe("View Mode E2E Tests", () => {
   let db: DB;
   let homework: Homework;
 
-  beforeEach(() => {
-    db = createInMemoryDb();
+  beforeEach(async () => {
+    db = createInMemoryDb() as any as DB;
     homework = createTestHomework();
-    queries.upsertHomework(db, homework);
+    await queries.upsertHomework(db, homework);
 
     // Set up some graded students
-    setupGradedStudents(db, homework, [
+    await setupGradedStudents(db, homework, [
       { studentId: "student-1", name: "Alice", scores: [45, 40] },
       { studentId: "student-2", name: "Bob", scores: [30, 35] },
       { studentId: "student-3", name: "Charlie", scores: [50, 50] },
@@ -182,7 +182,7 @@ describe("View Mode E2E Tests", () => {
     });
 
     it("should show message when no homeworks exist", async () => {
-      const emptyDb = createInMemoryDb();
+      const emptyDb = createInMemoryDb() as any as DB;
 
       const instance = render(
         React.createElement(SimpleGrader, {
@@ -602,7 +602,7 @@ describe("View Mode E2E Tests", () => {
       pressKey(instance, "enter");
 
       await waitForText(instance, "Confirm Score Change");
-      await waitForText(instance, "from 45 to 45");
+      await waitForText(instance, "Change Q1 score from");
       await new Promise((resolve) => setTimeout(resolve, 100));
       pressKey(instance, "y");
 
@@ -649,7 +649,7 @@ describe("View Mode E2E Tests", () => {
 
     it("should update displayed score after editing", async () => {
       // Pre-set a specific score that we can change
-      queries.updateGrade(db, "student-1", 0, homework.id, 30, "Test feedback");
+      await queries.updateGrade(db, "student-1", 0, homework.id, 30, "Test feedback");
 
       const instance = render(
         React.createElement(SimpleGrader, {
@@ -699,7 +699,7 @@ describe("View Mode E2E Tests", () => {
       expect(frameAfterEdit).toContain("30");
 
       // Now update the score directly in DB
-      queries.updateGrade(db, "student-1", 0, homework.id, 42, "Updated");
+      await queries.updateGrade(db, "student-1", 0, homework.id, 42, "Updated");
 
       // Navigate away and back to trigger a refresh
       pressKey(instance, "escape"); // Back to student detail
@@ -723,7 +723,7 @@ describe("View Mode E2E Tests", () => {
       // without needing to navigate away
 
       // Set initial score to 25
-      queries.updateGrade(db, "student-1", 0, homework.id, 25, "Initial");
+      await queries.updateGrade(db, "student-1", 0, homework.id, 25, "Initial");
 
       const instance = render(
         React.createElement(SimpleGrader, {

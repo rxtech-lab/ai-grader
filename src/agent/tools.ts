@@ -245,7 +245,7 @@ export async function executeDeploySolidity(
     const { contractAddress, abi: compiledAbi } =
       await compileAndDeploySolidity(code, user as User, constructorArgs);
     // Save contract to database
-    const savedContract = saveContractByStudent(
+    const savedContract = await saveContractByStudent(
       db,
       studentId,
       questionIndex,
@@ -303,7 +303,7 @@ export async function executeCallContractFunction(
   const { db, studentId, questionIndex, homeworkId } = ctx;
 
   try {
-    const abi = getContractAbiByStudent(
+    const abi = await getContractAbiByStudent(
       db,
       studentId,
       questionIndex,
@@ -365,7 +365,7 @@ export async function executeGetContractEvents(
   const { db, studentId, questionIndex, homeworkId } = ctx;
 
   try {
-    const abi = getContractAbiByStudent(
+    const abi = await getContractAbiByStudent(
       db,
       studentId,
       questionIndex,
@@ -416,7 +416,7 @@ export async function executeGradeQuestion(
   }
 
   const maxPoints = spec.questions[index]!.totalPoints;
-  const currentGradedQuestion = getStudentQuestionByIndex(
+  const currentGradedQuestion = await getStudentQuestionByIndex(
     ctx.db,
     ctx.studentId,
     index,
@@ -447,7 +447,7 @@ export async function executeGradeQuestion(
   }
 
   // Update grade in database
-  updateGrade(
+  await updateGrade(
     ctx.db,
     ctx.studentId,
     index,
@@ -457,7 +457,7 @@ export async function executeGradeQuestion(
   );
 
   // Count total graded questions
-  const totalGraded = countGradedQuestions(
+  const totalGraded = await countGradedQuestions(
     ctx.db,
     ctx.studentId,
     ctx.homeworkId

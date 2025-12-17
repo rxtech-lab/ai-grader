@@ -83,8 +83,8 @@ async function* runGradingWithSandbox(
     },
     stopWhen: [
       // Stop when all questions are graded (check DB for gradedAt timestamp)
-      () =>
-        countGradedQuestions(db, submission.student.studentId, homework.id) >=
+      async () =>
+        (await countGradedQuestions(db, submission.student.studentId, homework.id)) >=
         homework.questions.length,
       stepCountIs(20), // Safety fallback to prevent infinite loops
     ],
@@ -347,10 +347,10 @@ export async function* gradeSubmission(
   model?: LanguageModel
 ): AsyncGenerator<GradingEvent> {
   // Delete existing grades for this student (for regrading)
-  deleteStudentGradesForHomework(db, submission.student.studentId, homework.id);
+  await deleteStudentGradesForHomework(db, submission.student.studentId, homework.id);
 
   // Initialize graded questions in DB with score=0
-  createQuestionsForStudent(db, homework, submission.student);
+  await createQuestionsForStudent(db, homework, submission.student);
 
   // Emit start event
   yield {
@@ -373,7 +373,7 @@ export async function* gradeSubmission(
     }
 
     // Get grades from DB and calculate total
-    const grades = getStudentGrades(
+    const grades = await getStudentGrades(
       db,
       submission.student.studentId,
       homework.id
@@ -450,14 +450,14 @@ export function createMockGrader(options?: MockGraderOptions): GraderFunction {
     const delay = options?.delay ?? 10;
 
     // Delete existing grades for this student (for regrading)
-    deleteStudentGradesForHomework(
+    await deleteStudentGradesForHomework(
       db,
       submission.student.studentId,
       homework.id
     );
 
     // Initialize graded questions in DB with score=0
-    createQuestionsForStudent(db, homework, submission.student);
+    await createQuestionsForStudent(db, homework, submission.student);
 
     // Emit start event
     yield {
@@ -475,7 +475,7 @@ export function createMockGrader(options?: MockGraderOptions): GraderFunction {
       await new Promise((resolve) => setTimeout(resolve, delay));
 
       // Save grade to DB
-      updateGrade(
+      await updateGrade(
         db,
         submission.student.studentId,
         i,
@@ -491,7 +491,7 @@ export function createMockGrader(options?: MockGraderOptions): GraderFunction {
     }
 
     // Get final grades from DB and calculate total
-    const grades = getStudentGrades(
+    const grades = await getStudentGrades(
       db,
       submission.student.studentId,
       homework.id

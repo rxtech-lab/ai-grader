@@ -41,3 +41,4 @@ submissions
 !*.test.ts
 *.db
 *.xlsx
+grader.*

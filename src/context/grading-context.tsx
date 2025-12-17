@@ -118,7 +118,7 @@ export function GradingProvider({
     homework?.questions.reduce((sum, q) => sum + q.totalPoints, 0) || 0;
 
   const handleGradingEvent = useCallback(
-    (event: GradingEvent) => {
+    async (event: GradingEvent) => {
       switch (event.type) {
         case "text_delta":
           setMessages((prev) => {
@@ -202,7 +202,7 @@ export function GradingProvider({
         case "complete":
           if (event.student && homework && dbRef.current) {
             setCompletedStudent(event.student);
-            saveGrade(dbRef.current, event.student, homework);
+            await saveGrade(dbRef.current, event.student, homework);
             setState("waiting_confirm");
           }
           break;
@@ -236,7 +236,7 @@ export function GradingProvider({
           model
         );
         for await (const event of generator) {
-          handleGradingEvent(event);
+          await handleGradingEvent(event);
         }
       } catch (err) {
         setError(`Grading failed: ${err}`);

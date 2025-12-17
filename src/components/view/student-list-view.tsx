@@ -8,6 +8,11 @@ import { ViewFooter } from "./view-footer";
 
 const DEBOUNCE_MS = 300;
 
+interface StudentWithGrades {
+  student: { studentId: string; name: string };
+  grades: { score: number; possibleScore: number; gradedAt: Date | null }[];
+}
+
 export function StudentListView() {
   const { dbRef } = useAppContext();
   const {
@@ -22,6 +27,7 @@ export function StudentListView() {
 
   const [selectedIndex, setSelectedIndex] = useState(0);
   const [debouncedQuery, setDebouncedQuery] = useState(searchQuery);
+  const [studentsWithGrades, setStudentsWithGrades] = useState<StudentWithGrades[]>([]);
 
   // Debounce the search query
   useEffect(() => {
@@ -37,14 +43,21 @@ export function StudentListView() {
     }
   }, [searchQuery, debouncedQuery, setIsSearching]);
 
-  // Fetch students with grades
-  const studentsWithGrades = useMemo(() => {
-    if (!dbRef.current || !selectedHomework) return [];
-    return searchStudentsWithGrades(
-      dbRef.current,
-      selectedHomework.id,
-      debouncedQuery
-    );
+  // Fetch students with grades (async)
+  useEffect(() => {
+    const loadStudents = async () => {
+      if (!dbRef.current || !selectedHomework) {
+        setStudentsWithGrades([]);
+        return;
+      }
+      const result = await searchStudentsWithGrades(
+        dbRef.current,
+        selectedHomework.id,
+        debouncedQuery
+      );
+      setStudentsWithGrades(result);
+    };
+    loadStudents();
   }, [dbRef, selectedHomework, debouncedQuery]);
 
   // Calculate total scores and graded status

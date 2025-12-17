@@ -41,15 +41,15 @@ describe("executeGradeQuestion", () => {
   let homework: Homework;
   let gradingContext: GradingContext;
 
-  beforeEach(() => {
-    db = createInMemoryDb();
+  beforeEach(async () => {
+    db = createInMemoryDb() as any as DB;
 
     homework = createTestHomework();
     const student = createTestStudent();
 
     // Setup homework and student in DB
-    queries.upsertHomework(db, homework);
-    queries.createQuestionsForStudent(db, homework, student);
+    await queries.upsertHomework(db, homework);
+    await queries.createQuestionsForStudent(db, homework, student);
 
     gradingContext = {
       db,
@@ -67,7 +67,7 @@ describe("executeGradeQuestion", () => {
     );
 
     // Verify DB was updated
-    const grades = queries.getStudentGrades(db, "student-1", homework.id);
+    const grades = await queries.getStudentGrades(db, "student-1", homework.id);
     const q1Grade = grades.find((g) => g.question.index === 0);
 
     expect(q1Grade?.gradedQuestion.score).toBe(25);
@@ -86,7 +86,7 @@ describe("executeGradeQuestion", () => {
       homework
     );
 
-    const grades = queries.getStudentGrades(db, "student-1", homework.id);
+    const grades = await queries.getStudentGrades(db, "student-1", homework.id);
     const q1Grade = grades.find((g) => g.question.index === 0);
 
     expect(q1Grade?.gradedQuestion.gradedAt).toBeDefined();
@@ -172,7 +172,7 @@ describe("executeGradeQuestion", () => {
       homework
     );
 
-    const grades = queries.getStudentGrades(db, "student-1", homework.id);
+    const grades = await queries.getStudentGrades(db, "student-1", homework.id);
     const q1Grade = grades.find((g) => g.question.index === 0);
 
     expect(q1Grade?.gradedQuestion.score).toBe(0);
@@ -186,7 +186,7 @@ describe("executeGradeQuestion", () => {
       homework
     );
 
-    const grades = queries.getStudentGrades(db, "student-1", homework.id);
+    const grades = await queries.getStudentGrades(db, "student-1", homework.id);
     const q1Grade = grades.find((g) => g.question.index === 0);
 
     expect(q1Grade?.gradedQuestion.score).toBe(30);
@@ -208,7 +208,7 @@ describe("executeGradeQuestion", () => {
       homework
     );
 
-    const grades = queries.getStudentGrades(db, "student-1", homework.id);
+    const grades = await queries.getStudentGrades(db, "student-1", homework.id);
     const q1Grade = grades.find((g) => g.question.index === 0);
 
     expect(q1Grade?.gradedQuestion.score).toBe(25);
@@ -228,7 +228,7 @@ describe("executeGradeQuestion", () => {
         homework
       );
 
-      let grades = queries.getStudentGrades(db, "student-1", homework.id);
+      let grades = await queries.getStudentGrades(db, "student-1", homework.id);
       let q1Grade = grades.find((g) => g.question.index === 0);
       expect(q1Grade?.gradedQuestion.score).toBe(10);
 
@@ -239,7 +239,7 @@ describe("executeGradeQuestion", () => {
         homework
       );
 
-      grades = queries.getStudentGrades(db, "student-1", homework.id);
+      grades = await queries.getStudentGrades(db, "student-1", homework.id);
       q1Grade = grades.find((g) => g.question.index === 0);
       expect(q1Grade?.gradedQuestion.score).toBe(25);
     });
@@ -257,7 +257,7 @@ describe("executeGradeQuestion", () => {
         homework
       );
 
-      const grades = queries.getStudentGrades(db, "student-1", homework.id);
+      const grades = await queries.getStudentGrades(db, "student-1", homework.id);
       const q1Grade = grades.find((g) => g.question.index === 0);
       expect(q1Grade?.gradedQuestion.score).toBe(0);
     });
@@ -279,7 +279,7 @@ describe("executeGradeQuestion", () => {
         homework
       );
 
-      const grades = queries.getStudentGrades(db, "student-1", homework.id);
+      const grades = await queries.getStudentGrades(db, "student-1", homework.id);
       const q1Grade = grades.find((g) => g.question.index === 0);
       expect(q1Grade?.gradedQuestion.score).toBe(15); // 10 + 5
     });
@@ -304,7 +304,7 @@ describe("executeGradeQuestion", () => {
         homework
       );
 
-      const grades = queries.getStudentGrades(db, "student-1", homework.id);
+      const grades = await queries.getStudentGrades(db, "student-1", homework.id);
       const q1Grade = grades.find((g) => g.question.index === 0);
       expect(q1Grade?.gradedQuestion.score).toBe(23); // 10 + 8 + 5
     });
@@ -339,7 +339,7 @@ describe("executeGradeQuestion", () => {
         homework
       );
 
-      const grades = queries.getStudentGrades(db, "student-1", homework.id);
+      const grades = await queries.getStudentGrades(db, "student-1", homework.id);
       const q1Grade = grades.find((g) => g.question.index === 0);
       expect(q1Grade?.gradedQuestion.score).toBe(15);
     });
@@ -361,7 +361,7 @@ describe("executeGradeQuestion", () => {
         homework
       );
 
-      const grades = queries.getStudentGrades(db, "student-1", homework.id);
+      const grades = await queries.getStudentGrades(db, "student-1", homework.id);
       const q1Grade = grades.find((g) => g.question.index === 0);
       expect(q1Grade?.gradedQuestion.score).toBe(20); // 25 - 5
     });
@@ -385,7 +385,7 @@ describe("executeGradeQuestion", () => {
         homework
       );
 
-      const grades = queries.getStudentGrades(db, "student-1", homework.id);
+      const grades = await queries.getStudentGrades(db, "student-1", homework.id);
       const q1Grade = grades.find((g) => g.question.index === 0);
       expect(q1Grade?.gradedQuestion.score).toBe(22); // 30 - 5 - 3
     });
@@ -403,7 +403,7 @@ describe("executeGradeQuestion", () => {
         homework
       );
 
-      const grades = queries.getStudentGrades(db, "student-1", homework.id);
+      const grades = await queries.getStudentGrades(db, "student-1", homework.id);
       const q1Grade = grades.find((g) => g.question.index === 0);
       expect(q1Grade?.gradedQuestion.score).toBe(0);
     });
@@ -422,7 +422,7 @@ describe("executeGradeQuestion", () => {
         homework
       );
 
-      const grades = queries.getStudentGrades(db, "student-1", homework.id);
+      const grades = await queries.getStudentGrades(db, "student-1", homework.id);
       const q1Grade = grades.find((g) => g.question.index === 0);
       expect(q1Grade?.gradedQuestion.score).toBe(-5); // 5 - 10
     });
@@ -440,7 +440,7 @@ describe("executeGradeQuestion", () => {
         homework
       );
 
-      const grades = queries.getStudentGrades(db, "student-1", homework.id);
+      const grades = await queries.getStudentGrades(db, "student-1", homework.id);
       const q1Grade = grades.find((g) => g.question.index === 0);
       expect(q1Grade?.gradedQuestion.score).toBe(20);
     });
@@ -483,7 +483,7 @@ describe("executeGradeQuestion", () => {
         homework
       );
 
-      const grades = queries.getStudentGrades(db, "student-1", homework.id);
+      const grades = await queries.getStudentGrades(db, "student-1", homework.id);
       const q1Grade = grades.find((g) => g.question.index === 0);
       expect(q1Grade?.gradedQuestion.score).toBe(25); // 20 + 5
     });
@@ -520,7 +520,7 @@ describe("executeGradeQuestion", () => {
         homework
       );
 
-      const grades = queries.getStudentGrades(db, "student-1", homework.id);
+      const grades = await queries.getStudentGrades(db, "student-1", homework.id);
 
       const q1Grade = grades.find((g) => g.question.index === 0);
       const q2Grade = grades.find((g) => g.question.index === 1);
@@ -538,14 +538,14 @@ describe("countGradedQuestions", () => {
   let homework: Homework;
   let gradingContext: GradingContext;
 
-  beforeEach(() => {
-    db = createInMemoryDb();
+  beforeEach(async () => {
+    db = createInMemoryDb() as any as DB;
 
     homework = createTestHomework();
     const student = createTestStudent();
 
-    queries.upsertHomework(db, homework);
-    queries.createQuestionsForStudent(db, homework, student);
+    await queries.upsertHomework(db, homework);
+    await queries.createQuestionsForStudent(db, homework, student);
 
     gradingContext = {
       db,
@@ -555,8 +555,8 @@ describe("countGradedQuestions", () => {
     };
   });
 
-  test("should return 0 when no questions are graded", () => {
-    const count = queries.countGradedQuestions(db, "student-1", homework.id);
+  test("should return 0 when no questions are graded", async () => {
+    const count = await queries.countGradedQuestions(db, "student-1", homework.id);
     expect(count).toBe(0);
   });
 
@@ -568,7 +568,7 @@ describe("countGradedQuestions", () => {
       homework
     );
 
-    const count = queries.countGradedQuestions(db, "student-1", homework.id);
+    const count = await queries.countGradedQuestions(db, "student-1", homework.id);
     expect(count).toBe(1);
   });
 
@@ -589,7 +589,7 @@ describe("countGradedQuestions", () => {
       homework
     );
 
-    const count = queries.countGradedQuestions(db, "student-1", homework.id);
+    const count = await queries.countGradedQuestions(db, "student-1", homework.id);
     expect(count).toBe(3);
   });
 });

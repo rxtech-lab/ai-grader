@@ -18,25 +18,25 @@ export interface PreparedExportData {
  * @param homeworkId - ID of the homework to export
  * @param scope - "graded_only" to include only fully graded students, "all_students" to include all
  */
-export function prepareExportData(
+export async function prepareExportData(
   db: DB,
   homeworkId: string,
   scope: ExportScope
-): PreparedExportData {
-  const homework = getHomework(db, homeworkId);
+): Promise<PreparedExportData> {
+  const homework = await getHomework(db, homeworkId);
   if (!homework) {
     throw new Error(`Homework not found: ${homeworkId}`);
   }
 
-  const questions = getQuestionsByHomework(db, homeworkId);
-  const studentsWithGrades = getStudentsWithGrades(db, homeworkId);
+  const questions = await getQuestionsByHomework(db, homeworkId);
+  const studentsWithGrades = await getStudentsWithGrades(db, homeworkId);
 
   const rows: ExportRow[] = [];
 
   for (const sw of studentsWithGrades) {
     // Filter based on scope
     if (scope === "graded_only") {
-      const isFullyGraded = isAllQuestionsGraded(
+      const isFullyGraded = await isAllQuestionsGraded(
         db,
         sw.student.studentId,
         homeworkId
@@ -93,15 +93,15 @@ export function prepareExportData(
 /**
  * Get counts for display in scope selection
  */
-export function getExportCounts(
+export async function getExportCounts(
   db: DB,
   homeworkId: string
-): { gradedCount: number; totalCount: number } {
-  const studentsWithGrades = getStudentsWithGrades(db, homeworkId);
+): Promise<{ gradedCount: number; totalCount: number }> {
+  const studentsWithGrades = await getStudentsWithGrades(db, homeworkId);
 
   let gradedCount = 0;
   for (const sw of studentsWithGrades) {
-    if (isAllQuestionsGraded(db, sw.student.studentId, homeworkId)) {
+    if (await isAllQuestionsGraded(db, sw.student.studentId, homeworkId)) {
       gradedCount++;
     }
   }

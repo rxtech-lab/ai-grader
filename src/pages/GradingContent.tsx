@@ -49,6 +49,7 @@ export function GradingContent({ model }: GradingContentProps) {
   // Countdown timer for auto mode transition
   const [countdown, setCountdown] = useState(0);
   const autoModeTriggeredRef = useRef(false);
+  const [isAlreadyGraded, setIsAlreadyGraded] = useState(false);
 
   // Reset auto mode trigger when student changes
   useEffect(() => {
@@ -56,17 +57,21 @@ export function GradingContent({ model }: GradingContentProps) {
   }, [currentIndex]);
 
   // Check if current student is already graded
-  const checkIsAlreadyGraded = () => {
-    if (!dbRef.current || !homework || !currentSubmission) return false;
-    const gradedCount = countGradedQuestions(
-      dbRef.current,
-      currentSubmission.student.studentId,
-      homework.id
-    );
-    return gradedCount >= homework.questions.length;
-  };
-
-  const isAlreadyGraded = state === "confirm_grade" ? checkIsAlreadyGraded() : false;
+  useEffect(() => {
+    const checkGraded = async () => {
+      if (!dbRef.current || !homework || !currentSubmission || state !== "confirm_grade") {
+        setIsAlreadyGraded(false);
+        return;
+      }
+      const gradedCount = await countGradedQuestions(
+        dbRef.current,
+        currentSubmission.student.studentId,
+        homework.id
+      );
+      setIsAlreadyGraded(gradedCount >= homework.questions.length);
+    };
+    checkGraded();
+  }, [dbRef, homework, currentSubmission, state]);
 
   // Handle spec path submission
   const handleSpecSubmit = async (value: string) => {
@@ -176,24 +181,40 @@ export function GradingContent({ model }: GradingContentProps) {
     if (autoModeTriggeredRef.current) return;
     autoModeTriggeredRef.current = true;
 
-    if (isAlreadyGraded) {
-      // Skip to next student
-      const nextIndex = currentIndex + 1;
-      if (nextIndex >= totalStudents) {
-        cleanupApp();
-        setState("done");
+    // Check graded status directly in the effect to avoid stale state issues
+    const checkAndProceed = async () => {
+      if (!dbRef.current || !homework || !currentSubmission) return;
+
+      const gradedCount = await countGradedQuestions(
+        dbRef.current,
+        currentSubmission.student.studentId,
+        homework.id
+      );
+      const isGraded = gradedCount >= homework.questions.length;
+
+      if (isGraded) {
+        // Skip to next student
+        const nextIndex = currentIndex + 1;
+        if (nextIndex >= totalStudents) {
+          cleanupApp();
+          setState("done");
+        } else {
+          setCurrentIndex(nextIndex);
+        }
       } else {
-        setCurrentIndex(nextIndex);
+        // Start grading
+        setMessages([]);
+        gradeCurrentStudent();
       }
-    } else {
-      // Start grading
-      setMessages([]);
-      gradeCurrentStudent();
-    }
+    };
+
+    checkAndProceed();
   }, [
     state,
     isAutoMode,
-    isAlreadyGraded,
+    currentSubmission,
+    homework,
+    dbRef,
     currentIndex,
     totalStudents,
     cleanupApp,

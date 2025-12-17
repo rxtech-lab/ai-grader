@@ -17,30 +17,30 @@ export * from "../db/queries";
  * Save or update a student's grade (upsert)
  * This maintains the old API signature for backward compatibility
  */
-export const saveGrade = (
+export const saveGrade = async (
   db: DB,
   student: Student,
   homework: Homework
-): void => {
+): Promise<void> => {
   // Upsert student
-  queries.upsertStudent(db, student.studentId, student.name);
+  await queries.upsertStudent(db, student.studentId, student.name);
 
   // Ensure homework exists and get questions
-  const homeworkQuestions = queries.getQuestionsByHomework(db, homework.id);
+  const homeworkQuestions = await queries.getQuestionsByHomework(db, homework.id);
 
   // Update grades for each graded question
   for (const grade of student.gradePerQuestion) {
     const question = homeworkQuestions.find((q) => q.index === grade.index);
     if (question) {
       // Find or create the graded question
-      let gradedQuestion = queries.getGradedQuestionByStudentAndQuestion(
+      let gradedQuestion = await queries.getGradedQuestionByStudentAndQuestion(
         db,
         student.studentId,
         question.id
       );
 
       if (!gradedQuestion) {
-        gradedQuestion = queries.createGradedQuestion(
+        gradedQuestion = await queries.createGradedQuestion(
           db,
           student.studentId,
           question.id,
@@ -48,7 +48,7 @@ export const saveGrade = (
           grade.feedback
         );
       } else {
-        queries.updateGradedQuestion(db, gradedQuestion.id, {
+        await queries.updateGradedQuestion(db, gradedQuestion.id, {
           score: grade.score,
           feedback: grade.feedback,
         });
@@ -61,9 +61,9 @@ export const saveGrade = (
  * Get all graded students from the database
  * Returns students with their grades for a specific homework
  */
-export const getGradedStudents = (db: DB, homeworkId: string): Student[] => {
-  const studentsWithGrades = queries.getStudentsWithGrades(db, homeworkId);
-  const homework = queries.getHomework(db, homeworkId);
+export const getGradedStudents = async (db: DB, homeworkId: string): Promise<Student[]> => {
+  const studentsWithGrades = await queries.getStudentsWithGrades(db, homeworkId);
+  const homework = await queries.getHomework(db, homeworkId);
 
   if (!homework) {
     return [];
@@ -91,26 +91,26 @@ export const getGradedStudents = (db: DB, homeworkId: string): Student[] => {
 /**
  * Initialize grading for a student - creates all graded questions with score=0
  */
-export const initializeStudentGrading = (
+export const initializeStudentGrading = async (
   db: DB,
   homework: Homework,
   student: Student
-): void => {
-  queries.createQuestionsForStudent(db, homework, student);
+): Promise<void> => {
+  await queries.createQuestionsForStudent(db, homework, student);
 };
 
 /**
  * Update a single question grade
  */
-export const updateQuestionGrade = (
+export const updateQuestionGrade = async (
   db: DB,
   studentId: string,
   homeworkId: string,
   questionIndex: number,
   score: number,
   feedback: string
-): void => {
-  queries.updateGrade(
+): Promise<void> => {
+  await queries.updateGrade(
     db,
     studentId,
     questionIndex,
@@ -123,40 +123,40 @@ export const updateQuestionGrade = (
 /**
  * Get or create homework from spec
  */
-export const ensureHomework = (db: DB, homework: Homework): void => {
-  queries.upsertHomework(db, homework);
+export const ensureHomework = async (db: DB, homework: Homework): Promise<void> => {
+  await queries.upsertHomework(db, homework);
 };
 
 /**
  * Get homework spec from database
  */
-export const getHomeworkSpec = (
+export const getHomeworkSpec = async (
   db: DB,
   homeworkId: string
-): Homework | null => {
-  const hw = queries.getHomework(db, homeworkId);
+): Promise<Homework | null> => {
+  const hw = await queries.getHomework(db, homeworkId);
   return hw?.spec ?? null;
 };
 
 /**
  * Calculate total score for a student
  */
-export const calculateTotalScore = (
+export const calculateTotalScore = async (
   db: DB,
   studentId: string,
   homeworkId: string
-): number => {
+): Promise<number> => {
   return queries.calculateStudentTotalScore(db, studentId, homeworkId);
 };
 
 /**
  * Get all students (regardless of grades)
  */
-export const getAllStudentsFromDb = (
+export const getAllStudentsFromDb = async (
   db: DB
-): Array<{
+): Promise<Array<{
   studentId: string;
   name: string;
-}> => {
+}>> => {
   return queries.getAllStudents(db);
 };

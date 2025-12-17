@@ -1,6 +1,6 @@
 import { Box, Text } from "ink";
 import SelectInput from "ink-select-input";
-import { useMemo } from "react";
+import { useState, useEffect, useMemo } from "react";
 import { useAppContext } from "../../hooks/use-app-context";
 import { useViewContext } from "../../hooks/use-view-context";
 import {
@@ -17,6 +17,11 @@ interface QuestionItem {
   value: number;
 }
 
+type Student = Awaited<ReturnType<typeof getStudent>>;
+type Feedback = Awaited<ReturnType<typeof getHomeworkFeedback>>;
+type Grades = Awaited<ReturnType<typeof getStudentGrades>>;
+type Questions = Awaited<ReturnType<typeof getQuestionsByHomework>>;
+
 export function StudentDetailView() {
   const { dbRef } = useAppContext();
   const {
@@ -28,36 +33,69 @@ export function StudentDetailView() {
     setState,
   } = useViewContext();
 
-  // Get student info
-  const student = useMemo(() => {
-    if (!dbRef.current || !selectedStudentId) return null;
-    return getStudent(dbRef.current, selectedStudentId);
+  const [student, setStudent] = useState<Student>(undefined);
+  const [feedback, setFeedback] = useState<Feedback>(undefined);
+  const [grades, setGrades] = useState<Grades>([]);
+  const [questions, setQuestions] = useState<Questions>([]);
+
+  // Load student info
+  useEffect(() => {
+    const load = async () => {
+      if (!dbRef.current || !selectedStudentId) {
+        setStudent(undefined);
+        return;
+      }
+      const result = await getStudent(dbRef.current, selectedStudentId);
+      setStudent(result);
+    };
+    load();
   }, [dbRef, selectedStudentId]);
 
-  // Get homework feedback
-  const feedback = useMemo(() => {
-    if (!dbRef.current || !selectedStudentId || !selectedHomework) return null;
-    return getHomeworkFeedback(
-      dbRef.current,
-      selectedStudentId,
-      selectedHomework.id
-    );
+  // Load homework feedback
+  useEffect(() => {
+    const load = async () => {
+      if (!dbRef.current || !selectedStudentId || !selectedHomework) {
+        setFeedback(undefined);
+        return;
+      }
+      const result = await getHomeworkFeedback(
+        dbRef.current,
+        selectedStudentId,
+        selectedHomework.id
+      );
+      setFeedback(result);
+    };
+    load();
   }, [dbRef, selectedStudentId, selectedHomework]);
 
-  // Get student grades
-  const grades = useMemo(() => {
-    if (!dbRef.current || !selectedStudentId || !selectedHomework) return [];
-    return getStudentGrades(
-      dbRef.current,
-      selectedStudentId,
-      selectedHomework.id
-    );
+  // Load student grades
+  useEffect(() => {
+    const load = async () => {
+      if (!dbRef.current || !selectedStudentId || !selectedHomework) {
+        setGrades([]);
+        return;
+      }
+      const result = await getStudentGrades(
+        dbRef.current,
+        selectedStudentId,
+        selectedHomework.id
+      );
+      setGrades(result);
+    };
+    load();
   }, [dbRef, selectedStudentId, selectedHomework]);
 
-  // Get question details from homework
-  const questions = useMemo(() => {
-    if (!dbRef.current || !selectedHomework) return [];
-    return getQuestionsByHomework(dbRef.current, selectedHomework.id);
+  // Load question details from homework
+  useEffect(() => {
+    const load = async () => {
+      if (!dbRef.current || !selectedHomework) {
+        setQuestions([]);
+        return;
+      }
+      const result = await getQuestionsByHomework(dbRef.current, selectedHomework.id);
+      setQuestions(result);
+    };
+    load();
   }, [dbRef, selectedHomework]);
 
   // Create items for select input

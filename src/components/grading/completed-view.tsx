@@ -11,7 +11,7 @@ export function CompletedView({ totalStudents, dbPath }: CompletedViewProps) {
       <Text bold color="green">
         All {totalStudents} students graded!
       </Text>
-      <Text>Results saved to: {dbPath}</Text>
+      <Text>Results saved to database</Text>
     </Box>
   );
 }

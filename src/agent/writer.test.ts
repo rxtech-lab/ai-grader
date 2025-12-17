@@ -35,13 +35,13 @@ describe("saveGrade", () => {
   let db: DB;
   let homework: Homework;
 
-  beforeEach(() => {
-    db = createInMemoryDb();
+  beforeEach(async () => {
+    db = createInMemoryDb() as any as DB;
     homework = createHomework();
-    ensureHomework(db, homework);
+    await ensureHomework(db, homework);
   });
 
-  it("should save a new student grade", () => {
+  it("should save a new student grade", async () => {
     const student = createStudent(
       "John Doe",
       "12345",
@@ -52,9 +52,9 @@ describe("saveGrade", () => {
       87.5 // (90+85)/100 * 100
     );
 
-    saveGrade(db, student, homework);
+    await saveGrade(db, student, homework);
 
-    const students = getGradedStudents(db, homework.id);
+    const students = await getGradedStudents(db, homework.id);
     expect(students).toHaveLength(1);
     const saved = students[0]!;
     expect(saved.name).toBe("John Doe");
@@ -64,7 +64,7 @@ describe("saveGrade", () => {
     expect(saved.gradePerQuestion[1]!.score).toBe(85);
   });
 
-  it("should update existing student grade", () => {
+  it("should update existing student grade", async () => {
     const student = createStudent(
       "John Doe",
       "12345",
@@ -75,7 +75,7 @@ describe("saveGrade", () => {
       77.5
     );
 
-    saveGrade(db, student, homework);
+    await saveGrade(db, student, homework);
 
     const updatedStudent = createStudent(
       "John Doe",
@@ -87,16 +87,16 @@ describe("saveGrade", () => {
       92.5
     );
 
-    saveGrade(db, updatedStudent, homework);
+    await saveGrade(db, updatedStudent, homework);
 
-    const students = getGradedStudents(db, homework.id);
+    const students = await getGradedStudents(db, homework.id);
     expect(students).toHaveLength(1);
     const saved = students[0]!;
     expect(saved.gradePerQuestion[0]!.score).toBe(95);
     expect(saved.gradePerQuestion[0]!.feedback).toBe("Excellent");
   });
 
-  it("should save multiple students", () => {
+  it("should save multiple students", async () => {
     const student1 = createStudent(
       "John Doe",
       "12345",
@@ -117,14 +117,14 @@ describe("saveGrade", () => {
       87.5
     );
 
-    saveGrade(db, student1, homework);
-    saveGrade(db, student2, homework);
+    await saveGrade(db, student1, homework);
+    await saveGrade(db, student2, homework);
 
-    const students = getGradedStudents(db, homework.id);
+    const students = await getGradedStudents(db, homework.id);
     expect(students).toHaveLength(2);
   });
 
-  it("should handle student with name containing special characters", () => {
+  it("should handle student with name containing special characters", async () => {
     const student = createStudent(
       "Doe, John",
       "12345",
@@ -135,14 +135,14 @@ describe("saveGrade", () => {
       87.5
     );
 
-    saveGrade(db, student, homework);
+    await saveGrade(db, student, homework);
 
-    const students = getGradedStudents(db, homework.id);
+    const students = await getGradedStudents(db, homework.id);
     expect(students).toHaveLength(1);
     expect(students[0]!.name).toBe("Doe, John");
   });
 
-  it("should handle student with name containing quotes", () => {
+  it("should handle student with name containing quotes", async () => {
     const student = createStudent(
       'John "JD" Doe',
       "12345",
@@ -153,9 +153,9 @@ describe("saveGrade", () => {
       87.5
     );
 
-    saveGrade(db, student, homework);
+    await saveGrade(db, student, homework);
 
-    const students = getGradedStudents(db, homework.id);
+    const students = await getGradedStudents(db, homework.id);
     expect(students).toHaveLength(1);
     expect(students[0]!.name).toBe('John "JD" Doe');
   });
@@ -165,18 +165,18 @@ describe("getGradedStudents", () => {
   let db: DB;
   let homework: Homework;
 
-  beforeEach(() => {
-    db = createInMemoryDb();
+  beforeEach(async () => {
+    db = createInMemoryDb() as any as DB;
     homework = createHomework();
-    ensureHomework(db, homework);
+    await ensureHomework(db, homework);
   });
 
-  it("should return empty array for empty database", () => {
-    const students = getGradedStudents(db, homework.id);
+  it("should return empty array for empty database", async () => {
+    const students = await getGradedStudents(db, homework.id);
     expect(students).toHaveLength(0);
   });
 
-  it("should return students with grades", () => {
+  it("should return students with grades", async () => {
     const student1 = createStudent(
       "Alice Brown",
       "22222",
@@ -197,10 +197,10 @@ describe("getGradedStudents", () => {
       85
     );
 
-    saveGrade(db, student1, homework);
-    saveGrade(db, student2, homework);
+    await saveGrade(db, student1, homework);
+    await saveGrade(db, student2, homework);
 
-    const students = getGradedStudents(db, homework.id);
+    const students = await getGradedStudents(db, homework.id);
     expect(students).toHaveLength(2);
     // Check that both students are returned
     const names = students.map((s) => s.name).sort();

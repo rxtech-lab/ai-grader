@@ -39,62 +39,62 @@ describe("Database Queries", () => {
   let db: DB;
 
   beforeEach(() => {
-    db = createInMemoryDb();
+    db = createInMemoryDb() as any as DB;
   });
 
   // ============================================================================
   // STUDENTS CRUD
   // ============================================================================
   describe("Students CRUD", () => {
-    it("should create a student", () => {
-      const student = queries.createStudent(db, "s1", "John Doe");
+    it("should create a student", async () => {
+      const student = await queries.createStudent(db, "s1", "John Doe");
       expect(student.studentId).toBe("s1");
       expect(student.name).toBe("John Doe");
     });
 
-    it("should get a student by ID", () => {
-      queries.createStudent(db, "s1", "John Doe");
-      const student = queries.getStudent(db, "s1");
+    it("should get a student by ID", async () => {
+      await queries.createStudent(db, "s1", "John Doe");
+      const student = await queries.getStudent(db, "s1");
       expect(student).toBeDefined();
       expect(student?.name).toBe("John Doe");
     });
 
-    it("should return undefined for non-existent student", () => {
-      const student = queries.getStudent(db, "non-existent");
+    it("should return undefined for non-existent student", async () => {
+      const student = await queries.getStudent(db, "non-existent");
       expect(student).toBeUndefined();
     });
 
-    it("should get all students", () => {
-      queries.createStudent(db, "s1", "John Doe");
-      queries.createStudent(db, "s2", "Jane Doe");
-      const students = queries.getAllStudents(db);
+    it("should get all students", async () => {
+      await queries.createStudent(db, "s1", "John Doe");
+      await queries.createStudent(db, "s2", "Jane Doe");
+      const students = await queries.getAllStudents(db);
       expect(students).toHaveLength(2);
     });
 
-    it("should update a student", () => {
-      queries.createStudent(db, "s1", "John Doe");
-      const updated = queries.updateStudent(db, "s1", { name: "John Smith" });
+    it("should update a student", async () => {
+      await queries.createStudent(db, "s1", "John Doe");
+      const updated = await queries.updateStudent(db, "s1", { name: "John Smith" });
       expect(updated?.name).toBe("John Smith");
     });
 
-    it("should delete a student", () => {
-      queries.createStudent(db, "s1", "John Doe");
-      const deleted = queries.deleteStudent(db, "s1");
+    it("should delete a student", async () => {
+      await queries.createStudent(db, "s1", "John Doe");
+      const deleted = await queries.deleteStudent(db, "s1");
       expect(deleted?.studentId).toBe("s1");
-      expect(queries.getStudent(db, "s1")).toBeUndefined();
+      expect(await queries.getStudent(db, "s1")).toBeUndefined();
     });
 
-    it("should upsert a student (insert)", () => {
-      const student = queries.upsertStudent(db, "s1", "John Doe");
+    it("should upsert a student (insert)", async () => {
+      const student = await queries.upsertStudent(db, "s1", "John Doe");
       expect(student.studentId).toBe("s1");
       expect(student.name).toBe("John Doe");
     });
 
-    it("should upsert a student (update)", () => {
-      queries.createStudent(db, "s1", "John Doe");
-      const student = queries.upsertStudent(db, "s1", "John Smith");
+    it("should upsert a student (update)", async () => {
+      await queries.createStudent(db, "s1", "John Doe");
+      const student = await queries.upsertStudent(db, "s1", "John Smith");
       expect(student.name).toBe("John Smith");
-      expect(queries.getAllStudents(db)).toHaveLength(1);
+      expect(await queries.getAllStudents(db)).toHaveLength(1);
     });
   });
 
@@ -102,65 +102,65 @@ describe("Database Queries", () => {
   // HOMEWORKS CRUD
   // ============================================================================
   describe("Homeworks CRUD", () => {
-    it("should create a homework with questions", () => {
+    it("should create a homework with questions", async () => {
       const spec = createTestHomework();
-      const homework = queries.createHomework(db, spec);
+      const homework = await queries.createHomework(db, spec);
 
       expect(homework.id).toBe(spec.id);
       expect(homework.title).toBe(spec.title);
       expect(homework.totalPoints).toBe(spec.totalPoints);
 
       // Check questions were created
-      const questions = queries.getQuestionsByHomework(db, spec.id);
+      const questions = await queries.getQuestionsByHomework(db, spec.id);
       expect(questions).toHaveLength(3);
       expect(questions[0]?.possibleScore).toBe(30);
       expect(questions[1]?.possibleScore).toBe(40);
       expect(questions[2]?.possibleScore).toBe(30);
     });
 
-    it("should get a homework by ID", () => {
+    it("should get a homework by ID", async () => {
       const spec = createTestHomework();
-      queries.createHomework(db, spec);
+      await queries.createHomework(db, spec);
 
-      const homework = queries.getHomework(db, spec.id);
+      const homework = await queries.getHomework(db, spec.id);
       expect(homework).toBeDefined();
       expect(homework?.spec).toEqual(spec);
     });
 
-    it("should get all homeworks", () => {
+    it("should get all homeworks", async () => {
       const spec1 = createTestHomework();
       const spec2 = { ...createTestHomework(), id: "test-homework-2" };
-      queries.createHomework(db, spec1);
-      queries.createHomework(db, spec2);
+      await queries.createHomework(db, spec1);
+      await queries.createHomework(db, spec2);
 
-      const homeworks = queries.getAllHomeworks(db);
+      const homeworks = await queries.getAllHomeworks(db);
       expect(homeworks).toHaveLength(2);
     });
 
-    it("should delete a homework with cascade", () => {
+    it("should delete a homework with cascade", async () => {
       const spec = createTestHomework();
-      queries.createHomework(db, spec);
+      await queries.createHomework(db, spec);
 
-      queries.deleteHomework(db, spec.id);
-      expect(queries.getHomework(db, spec.id)).toBeUndefined();
-      expect(queries.getQuestionsByHomework(db, spec.id)).toHaveLength(0);
+      await queries.deleteHomework(db, spec.id);
+      expect(await queries.getHomework(db, spec.id)).toBeUndefined();
+      expect(await queries.getQuestionsByHomework(db, spec.id)).toHaveLength(0);
     });
 
-    it("should upsert a homework (insert)", () => {
+    it("should upsert a homework (insert)", async () => {
       const spec = createTestHomework();
-      const homework = queries.upsertHomework(db, spec);
+      const homework = await queries.upsertHomework(db, spec);
       expect(homework.id).toBe(spec.id);
     });
 
-    it("should upsert a homework (update)", () => {
+    it("should upsert a homework (update)", async () => {
       const spec = createTestHomework();
-      queries.createHomework(db, spec);
+      await queries.createHomework(db, spec);
 
       const updatedSpec = { ...spec, title: "Updated Title" };
-      const homework = queries.upsertHomework(db, updatedSpec);
+      const homework = await queries.upsertHomework(db, updatedSpec);
 
       expect(homework.title).toBe("Updated Title");
-      expect(queries.getAllHomeworks(db)).toHaveLength(1);
+      expect(await queries.getAllHomeworks(db)).toHaveLength(1);
     });
   });
 
@@ -168,19 +168,19 @@ describe("Database Queries", () => {
   // QUESTIONS CRUD
   // ============================================================================
   describe("Questions CRUD", () => {
-    beforeEach(() => {
-      queries.createHomework(db, createTestHomework());
+    beforeEach(async () => {
+      await queries.createHomework(db, createTestHomework());
     });
 
-    it("should get question by ID", () => {
-      const questions = queries.getQuestionsByHomework(db, "test-homework-1");
-      const question = queries.getQuestion(db, questions[0]!.id);
+    it("should get question by ID", async () => {
+      const questions = await queries.getQuestionsByHomework(db, "test-homework-1");
+      const question = await queries.getQuestion(db, questions[0]!.id);
       expect(question).toBeDefined();
       expect(question?.title).toBe("Question 1");
     });
 
-    it("should get question by homework and index", () => {
-      const question = queries.getQuestionByHomeworkAndIndex(
+    it("should get question by homework and index", async () => {
+      const question = await queries.getQuestionByHomeworkAndIndex(
         db,
         "test-homework-1",
         1
@@ -189,19 +189,19 @@ describe("Database Queries", () => {
       expect(question?.title).toBe("Question 2");
     });
 
-    it("should update a question", () => {
-      const questions = queries.getQuestionsByHomework(db, "test-homework-1");
-      const updated = queries.updateQuestion(db, questions[0]!.id, {
+    it("should update a question", async () => {
+      const questions = await queries.getQuestionsByHomework(db, "test-homework-1");
+      const updated = await queries.updateQuestion(db, questions[0]!.id, {
         title: "Updated Question 1",
       });
       expect(updated?.title).toBe("Updated Question 1");
     });
 
-    it("should delete a question", () => {
-      const questions = queries.getQuestionsByHomework(db, "test-homework-1");
-      queries.deleteQuestion(db, questions[0]!.id);
+    it("should delete a question", async () => {
+      const questions = await queries.getQuestionsByHomework(db, "test-homework-1");
+      await queries.deleteQuestion(db, questions[0]!.id);
       expect(
-        queries.getQuestionsByHomework(db, "test-homework-1")
+        await queries.getQuestionsByHomework(db, "test-homework-1")
       ).toHaveLength(2);
     });
   });
@@ -210,14 +210,14 @@ describe("Database Queries", () => {
   // GRADED QUESTIONS CRUD
   // ============================================================================
   describe("Graded Questions CRUD", () => {
-    beforeEach(() => {
-      queries.createHomework(db, createTestHomework());
-      queries.createStudent(db, "s1", "John Doe");
+    beforeEach(async () => {
+      await queries.createHomework(db, createTestHomework());
+      await queries.createStudent(db, "s1", "John Doe");
     });
 
-    it("should create a graded question", () => {
-      const questions = queries.getQuestionsByHomework(db, "test-homework-1");
-      const gq = queries.createGradedQuestion(
+    it("should create a graded question", async () => {
+      const questions = await queries.getQuestionsByHomework(db, "test-homework-1");
+      const gq = await queries.createGradedQuestion(
         db,
         "s1",
         questions[0]!.id,
@@ -228,34 +228,34 @@ describe("Database Queries", () => {
       expect(gq.feedback).toBe("Good job");
     });
 
-    it("should create graded question with default score 0", () => {
-      const questions = queries.getQuestionsByHomework(db, "test-homework-1");
-      const gq = queries.createGradedQuestion(db, "s1", questions[0]!.id);
+    it("should create graded question with default score 0", async () => {
+      const questions = await queries.getQuestionsByHomework(db, "test-homework-1");
+      const gq = await queries.createGradedQuestion(db, "s1", questions[0]!.id);
       expect(gq.score).toBe(0);
       expect(gq.feedback).toBe("");
     });
 
-    it("should get graded question by ID", () => {
-      const questions = queries.getQuestionsByHomework(db, "test-homework-1");
-      const created = queries.createGradedQuestion(db, "s1", questions[0]!.id);
-      const gq = queries.getGradedQuestion(db, created.id);
+    it("should get graded question by ID", async () => {
+      const questions = await queries.getQuestionsByHomework(db, "test-homework-1");
+      const created = await queries.createGradedQuestion(db, "s1", questions[0]!.id);
+      const gq = await queries.getGradedQuestion(db, created.id);
       expect(gq).toBeDefined();
     });
 
-    it("should get graded questions by student", () => {
-      const questions = queries.getQuestionsByHomework(db, "test-homework-1");
-      queries.createGradedQuestion(db, "s1", questions[0]!.id);
-      queries.createGradedQuestion(db, "s1", questions[1]!.id);
+    it("should get graded questions by student", async () => {
+      const questions = await queries.getQuestionsByHomework(db, "test-homework-1");
+      await queries.createGradedQuestion(db, "s1", questions[0]!.id);
+      await queries.createGradedQuestion(db, "s1", questions[1]!.id);
 
-      const gqs = queries.getGradedQuestionsByStudent(db, "s1");
+      const gqs = await queries.getGradedQuestionsByStudent(db, "s1");
       expect(gqs).toHaveLength(2);
     });
 
-    it("should get graded question by student and question", () => {
-      const questions = queries.getQuestionsByHomework(db, "test-homework-1");
-      queries.createGradedQuestion(db, "s1", questions[0]!.id, 25, "Nice");
+    it("should get graded question by student and question", async () => {
+      const questions = await queries.getQuestionsByHomework(db, "test-homework-1");
+      await queries.createGradedQuestion(db, "s1", questions[0]!.id, 25, "Nice");
 
-      const gq = queries.getGradedQuestionByStudentAndQuestion(
+      const gq = await queries.getGradedQuestionByStudentAndQuestion(
         db,
         "s1",
         questions[0]!.id
@@ -263,11 +263,11 @@ describe("Database Queries", () => {
       expect(gq?.score).toBe(25);
     });
 
-    it("should update a graded question", () => {
-      const questions = queries.getQuestionsByHomework(db, "test-homework-1");
-      const created = queries.createGradedQuestion(db, "s1", questions[0]!.id);
+    it("should update a graded question", async () => {
+      const questions = await queries.getQuestionsByHomework(db, "test-homework-1");
+      const created = await queries.createGradedQuestion(db, "s1", questions[0]!.id);
 
-      const updated = queries.updateGradedQuestion(db, created.id, {
+      const updated = await queries.updateGradedQuestion(db, created.id, {
         score: 30,
         feedback: "Excellent!",
       });
@@ -275,12 +275,12 @@ describe("Database Queries", () => {
       expect(updated?.feedback).toBe("Excellent!");
     });
 
-    it("should delete a graded question", () => {
-      const questions = queries.getQuestionsByHomework(db, "test-homework-1");
-      const created = queries.createGradedQuestion(db, "s1", questions[0]!.id);
+    it("should delete a graded question", async () => {
+      const questions = await queries.getQuestionsByHomework(db, "test-homework-1");
+      const created = await queries.createGradedQuestion(db, "s1", questions[0]!.id);
 
-      queries.deleteGradedQuestion(db, created.id);
-      expect(queries.getGradedQuestion(db, created.id)).toBeUndefined();
+      await queries.deleteGradedQuestion(db, created.id);
+      expect(await queries.getGradedQuestion(db, created.id)).toBeUndefined();
     });
   });
 
@@ -290,16 +290,16 @@ describe("Database Queries", () => {
   describe("Contracts CRUD", () => {
     let gradedQuestionId: number;
 
-    beforeEach(() => {
-      queries.createHomework(db, createTestHomework());
-      queries.createStudent(db, "s1", "John Doe");
-      const questions = queries.getQuestionsByHomework(db, "test-homework-1");
-      const gq = queries.createGradedQuestion(db, "s1", questions[0]!.id);
+    beforeEach(async () => {
+      await queries.createHomework(db, createTestHomework());
+      await queries.createStudent(db, "s1", "John Doe");
+      const questions = await queries.getQuestionsByHomework(db, "test-homework-1");
+      const gq = await queries.createGradedQuestion(db, "s1", questions[0]!.id);
       gradedQuestionId = gq.id;
     });
 
-    it("should create a contract", () => {
-      const contract = queries.createContract(
+    it("should create a contract", async () => {
+      const contract = await queries.createContract(
         db,
         gradedQuestionId,
         "0x123",
@@ -309,50 +309,50 @@ describe("Database Queries", () => {
       expect(contract.abi).toBe('["abi"]');
     });
 
-    it("should get contract by ID", () => {
-      const created = queries.createContract(
+    it("should get contract by ID", async () => {
+      const created = await queries.createContract(
         db,
         gradedQuestionId,
         "0x123",
         '["abi"]'
       );
-      const contract = queries.getContract(db, created.id);
+      const contract = await queries.getContract(db, created.id);
       expect(contract).toBeDefined();
     });
 
-    it("should get contracts by graded question", () => {
-      queries.createContract(db, gradedQuestionId, "0x123", '["abi1"]');
-      queries.createContract(db, gradedQuestionId, "0x456", '["abi2"]');
+    it("should get contracts by graded question", async () => {
+      await queries.createContract(db, gradedQuestionId, "0x123", '["abi1"]');
+      await queries.createContract(db, gradedQuestionId, "0x456", '["abi2"]');
 
-      const contracts = queries.getContractsByGradedQuestion(
+      const contracts = await queries.getContractsByGradedQuestion(
         db,
         gradedQuestionId
       );
       expect(contracts).toHaveLength(2);
     });
 
-    it("should update a contract", () => {
-      const created = queries.createContract(
+    it("should update a contract", async () => {
+      const created = await queries.createContract(
         db,
         gradedQuestionId,
         "0x123",
         '["abi"]'
       );
-      const updated = queries.updateContract(db, created.id, {
+      const updated = await queries.updateContract(db, created.id, {
         address: "0x789",
       });
       expect(updated?.address).toBe("0x789");
     });
 
-    it("should delete a contract", () => {
-      const created = queries.createContract(
+    it("should delete a contract", async () => {
+      const created = await queries.createContract(
         db,
         gradedQuestionId,
         "0x123",
         '["abi"]'
       );
-      queries.deleteContract(db, created.id);
-      expect(queries.getContract(db, created.id)).toBeUndefined();
+      await queries.deleteContract(db, created.id);
+      expect(await queries.getContract(db, created.id)).toBeUndefined();
     });
   });
 
@@ -361,58 +361,58 @@ describe("Database Queries", () => {
   // ============================================================================
   describe("Composite Queries", () => {
     describe("createQuestionsForStudent", () => {
-      it("should create graded questions for a student with score=0", () => {
+      it("should create graded questions for a student with score=0", async () => {
         const homework = createTestHomework();
         const student = createTestStudent();
 
-        queries.upsertHomework(db, homework);
-        const gqs = queries.createQuestionsForStudent(db, homework, student);
+        await queries.upsertHomework(db, homework);
+        const gqs = await queries.createQuestionsForStudent(db, homework, student);
 
         expect(gqs).toHaveLength(3);
         expect(gqs.every((gq) => gq.score === 0)).toBe(true);
       });
 
-      it("should not duplicate graded questions if called twice", () => {
+      it("should not duplicate graded questions if called twice", async () => {
         const homework = createTestHomework();
         const student = createTestStudent();
 
-        queries.upsertHomework(db, homework);
-        queries.createQuestionsForStudent(db, homework, student);
-        queries.createQuestionsForStudent(db, homework, student);
+        await queries.upsertHomework(db, homework);
+        await queries.createQuestionsForStudent(db, homework, student);
+        await queries.createQuestionsForStudent(db, homework, student);
 
-        const gqs = queries.getGradedQuestionsByStudent(db, student.studentId);
+        const gqs = await queries.getGradedQuestionsByStudent(db, student.studentId);
         expect(gqs).toHaveLength(3);
       });
 
-      it("should create the student if not exists", () => {
+      it("should create the student if not exists", async () => {
         const homework = createTestHomework();
         const student = createTestStudent("new-student");
 
-        queries.upsertHomework(db, homework);
-        queries.createQuestionsForStudent(db, homework, student);
+        await queries.upsertHomework(db, homework);
+        await queries.createQuestionsForStudent(db, homework, student);
 
-        const dbStudent = queries.getStudent(db, "new-student");
+        const dbStudent = await queries.getStudent(db, "new-student");
         expect(dbStudent).toBeDefined();
         expect(dbStudent?.name).toBe("Test Student new-student");
       });
     });
 
     describe("getStudentsWithGrades", () => {
-      it("should return students with their grades", () => {
+      it("should return students with their grades", async () => {
         const homework = createTestHomework();
-        queries.upsertHomework(db, homework);
+        await queries.upsertHomework(db, homework);
 
         const student1 = createTestStudent("s1");
         const student2 = createTestStudent("s2");
 
-        queries.createQuestionsForStudent(db, homework, student1);
-        queries.createQuestionsForStudent(db, homework, student2);
+        await queries.createQuestionsForStudent(db, homework, student1);
+        await queries.createQuestionsForStudent(db, homework, student2);
 
         // Update some grades
-        queries.updateGrade(db, "s1", 0, homework.id, 25, "Good");
-        queries.updateGrade(db, "s1", 1, homework.id, 35, "Great");
+        await queries.updateGrade(db, "s1", 0, homework.id, 25, "Good");
+        await queries.updateGrade(db, "s1", 1, homework.id, 35, "Great");
 
-        const studentsWithGrades = queries.getStudentsWithGrades(db, homework.id);
+        const studentsWithGrades = await queries.getStudentsWithGrades(db, homework.id);
         expect(studentsWithGrades).toHaveLength(2);
 
         const s1 = studentsWithGrades.find(
@@ -423,14 +423,14 @@ describe("Database Queries", () => {
     });
 
     describe("updateGrade", () => {
-      it("should update grade by student and question index", () => {
+      it("should update grade by student and question index", async () => {
         const homework = createTestHomework();
         const student = createTestStudent();
 
-        queries.upsertHomework(db, homework);
-        queries.createQuestionsForStudent(db, homework, student);
+        await queries.upsertHomework(db, homework);
+        await queries.createQuestionsForStudent(db, homework, student);
 
-        const updated = queries.updateGrade(
+        const updated = await queries.updateGrade(
           db,
           student.studentId,
           0,
@@ -443,28 +443,28 @@ describe("Database Queries", () => {
         expect(updated?.feedback).toBe("Well done");
       });
 
-      it("should throw error for invalid question index", () => {
+      it("should throw error for invalid question index", async () => {
         const homework = createTestHomework();
         const student = createTestStudent();
 
-        queries.upsertHomework(db, homework);
-        queries.createQuestionsForStudent(db, homework, student);
+        await queries.upsertHomework(db, homework);
+        await queries.createQuestionsForStudent(db, homework, student);
 
-        expect(() =>
+        await expect(
           queries.updateGrade(db, student.studentId, 99, homework.id, 10, "")
-        ).toThrow();
+        ).rejects.toThrow();
       });
     });
 
     describe("getStudentGrades", () => {
-      it("should return all grades for a student on a homework", () => {
+      it("should return all grades for a student on a homework", async () => {
         const homework = createTestHomework();
         const student = createTestStudent();
 
-        queries.upsertHomework(db, homework);
-        queries.createQuestionsForStudent(db, homework, student);
+        await queries.upsertHomework(db, homework);
+        await queries.createQuestionsForStudent(db, homework, student);
 
-        const grades = queries.getStudentGrades(db, student.studentId, homework.id);
+        const grades = await queries.getStudentGrades(db, student.studentId, homework.id);
         expect(grades).toHaveLength(3);
         expect(grades[0]?.question.index).toBe(0);
         expect(grades[1]?.question.index).toBe(1);
@@ -473,19 +473,19 @@ describe("Database Queries", () => {
     });
 
     describe("calculateStudentTotalScore", () => {
-      it("should calculate total score correctly", () => {
+      it("should calculate total score correctly", async () => {
         const homework = createTestHomework();
         const student = createTestStudent();
 
-        queries.upsertHomework(db, homework);
-        queries.createQuestionsForStudent(db, homework, student);
+        await queries.upsertHomework(db, homework);
+        await queries.createQuestionsForStudent(db, homework, student);
 
         // Set grades: 25/30, 35/40, 20/30 = 80/100
-        queries.updateGrade(db, student.studentId, 0, homework.id, 25, "");
-        queries.updateGrade(db, student.studentId, 1, homework.id, 35, "");
-        queries.updateGrade(db, student.studentId, 2, homework.id, 20, "");
+        await queries.updateGrade(db, student.studentId, 0, homework.id, 25, "");
+        await queries.updateGrade(db, student.studentId, 1, homework.id, 35, "");
+        await queries.updateGrade(db, student.studentId, 2, homework.id, 20, "");
 
-        const total = queries.calculateStudentTotalScore(
+        const total = await queries.calculateStudentTotalScore(
           db,
           student.studentId,
           homework.id
@@ -495,38 +495,38 @@ describe("Database Queries", () => {
         expect(total).toBe(80);
       });
 
-      it("should return 0 for student with no grades", () => {
+      it("should return 0 for student with no grades", async () => {
         const homework = createTestHomework();
-        queries.upsertHomework(db, homework);
-        queries.createStudent(db, "s1", "John");
+        await queries.upsertHomework(db, homework);
+        await queries.createStudent(db, "s1", "John");
 
-        const total = queries.calculateStudentTotalScore(db, "s1", homework.id);
+        const total = await queries.calculateStudentTotalScore(db, "s1", homework.id);
         expect(total).toBe(0);
       });
     });
 
     describe("calculateAllStudentsTotalScores", () => {
-      it("should calculate totals for all students", () => {
+      it("should calculate totals for all students", async () => {
         const homework = createTestHomework();
-        queries.upsertHomework(db, homework);
+        await queries.upsertHomework(db, homework);
 
         const student1 = createTestStudent("s1");
         const student2 = createTestStudent("s2");
 
-        queries.createQuestionsForStudent(db, homework, student1);
-        queries.createQuestionsForStudent(db, homework, student2);
+        await queries.createQuestionsForStudent(db, homework, student1);
+        await queries.createQuestionsForStudent(db, homework, student2);
 
         // Student 1: 25/30, 35/40, 20/30 = 80/100 -> 80
-        queries.updateGrade(db, "s1", 0, homework.id, 25, "");
-        queries.updateGrade(db, "s1", 1, homework.id, 35, "");
-        queries.updateGrade(db, "s1", 2, homework.id, 20, "");
+        await queries.updateGrade(db, "s1", 0, homework.id, 25, "");
+        await queries.updateGrade(db, "s1", 1, homework.id, 35, "");
+        await queries.updateGrade(db, "s1", 2, homework.id, 20, "");
 
         // Student 2: 30/30, 40/40, 30/30 = 100/100 -> 100
-        queries.updateGrade(db, "s2", 0, homework.id, 30, "");
-        queries.updateGrade(db, "s2", 1, homework.id, 40, "");
-        queries.updateGrade(db, "s2", 2, homework.id, 30, "");
+        await queries.updateGrade(db, "s2", 0, homework.id, 30, "");
+        await queries.updateGrade(db, "s2", 1, homework.id, 40, "");
+        await queries.updateGrade(db, "s2", 2, homework.id, 30, "");
 
-        const totals = queries.calculateAllStudentsTotalScores(db, homework.id);
+        const totals = await queries.calculateAllStudentsTotalScores(db, homework.id);
         expect(totals).toHaveLength(2);
 
         const s1Total = totals.find((t) => t.student.studentId === "s1");
@@ -538,14 +538,14 @@ describe("Database Queries", () => {
     });
 
     describe("isAllQuestionsGraded", () => {
-      it("should return false when no questions have been graded", () => {
+      it("should return false when no questions have been graded", async () => {
         const homework = createTestHomework();
         const student = createTestStudent();
 
-        queries.upsertHomework(db, homework);
-        queries.createQuestionsForStudent(db, homework, student);
+        await queries.upsertHomework(db, homework);
+        await queries.createQuestionsForStudent(db, homework, student);
 
-        const result = queries.isAllQuestionsGraded(
+        const result = await queries.isAllQuestionsGraded(
           db,
           student.studentId,
           homework.id
@@ -553,18 +553,18 @@ describe("Database Queries", () => {
         expect(result).toBe(false);
       });
 
-      it("should return false when only some questions are graded", () => {
+      it("should return false when only some questions are graded", async () => {
         const homework = createTestHomework();
         const student = createTestStudent();
 
-        queries.upsertHomework(db, homework);
-        queries.createQuestionsForStudent(db, homework, student);
+        await queries.upsertHomework(db, homework);
+        await queries.createQuestionsForStudent(db, homework, student);
 
         // Grade only 2 out of 3 questions
-        queries.updateGrade(db, student.studentId, 0, homework.id, 25, "Good");
-        queries.updateGrade(db, student.studentId, 1, homework.id, 35, "Great");
+        await queries.updateGrade(db, student.studentId, 0, homework.id, 25, "Good");
+        await queries.updateGrade(db, student.studentId, 1, homework.id, 35, "Great");
 
-        const result = queries.isAllQuestionsGraded(
+        const result = await queries.isAllQuestionsGraded(
           db,
           student.studentId,
           homework.id
@@ -572,19 +572,19 @@ describe("Database Queries", () => {
         expect(result).toBe(false);
       });
 
-      it("should return true when all questions are graded", () => {
+      it("should return true when all questions are graded", async () => {
         const homework = createTestHomework();
         const student = createTestStudent();
 
-        queries.upsertHomework(db, homework);
-        queries.createQuestionsForStudent(db, homework, student);
+        await queries.upsertHomework(db, homework);
+        await queries.createQuestionsForStudent(db, homework, student);
 
         // Grade all 3 questions
-        queries.updateGrade(db, student.studentId, 0, homework.id, 25, "Good");
-        queries.updateGrade(db, student.studentId, 1, homework.id, 35, "Great");
-        queries.updateGrade(db, student.studentId, 2, homework.id, 30, "Perfect");
+        await queries.updateGrade(db, student.studentId, 0, homework.id, 25, "Good");
+        await queries.updateGrade(db, student.studentId, 1, homework.id, 35, "Great");
+        await queries.updateGrade(db, student.studentId, 2, homework.id, 30, "Perfect");
 
-        const result = queries.isAllQuestionsGraded(
+        const result = await queries.isAllQuestionsGraded(
           db,
           student.studentId,
           homework.id
@@ -592,8 +592,8 @@ describe("Database Queries", () => {
         expect(result).toBe(true);
       });
 
-      it("should return false for non-existent homework", () => {
-        const result = queries.isAllQuestionsGraded(
+      it("should return false for non-existent homework", async () => {
+        const result = await queries.isAllQuestionsGraded(
           db,
           "some-student",
           "non-existent-homework"
@@ -601,11 +601,11 @@ describe("Database Queries", () => {
         expect(result).toBe(false);
       });
 
-      it("should return false for student with no graded questions record", () => {
+      it("should return false for student with no graded questions record", async () => {
         const homework = createTestHomework();
-        queries.upsertHomework(db, homework);
+        await queries.upsertHomework(db, homework);
 
-        const result = queries.isAllQuestionsGraded(
+        const result = await queries.isAllQuestionsGraded(
           db,
           "non-existent-student",
           homework.id
@@ -621,17 +621,17 @@ describe("Database Queries", () => {
   describe("Contract/ABI Queries", () => {
     let gradedQuestionId: number;
 
-    beforeEach(() => {
+    beforeEach(async () => {
       const homework = createTestHomework();
       const student = createTestStudent();
-      queries.upsertHomework(db, homework);
-      const gqs = queries.createQuestionsForStudent(db, homework, student);
+      await queries.upsertHomework(db, homework);
+      const gqs = await queries.createQuestionsForStudent(db, homework, student);
       gradedQuestionId = gqs[0]!.id;
     });
 
     describe("saveContract", () => {
-      it("should save a contract", () => {
-        const contract = queries.saveContract(
+      it("should save a contract", async () => {
+        const contract = await queries.saveContract(
           db,
           gradedQuestionId,
           "0xABC",
@@ -643,42 +643,42 @@ describe("Database Queries", () => {
     });
 
     describe("getLatestContract", () => {
-      it("should return the most recent contract", () => {
-        queries.saveContract(db, gradedQuestionId, "0x111", '["first"]');
-        queries.saveContract(db, gradedQuestionId, "0x222", '["second"]');
-        queries.saveContract(db, gradedQuestionId, "0x333", '["third"]');
+      it("should return the most recent contract", async () => {
+        await queries.saveContract(db, gradedQuestionId, "0x111", '["first"]');
+        await queries.saveContract(db, gradedQuestionId, "0x222", '["second"]');
+        await queries.saveContract(db, gradedQuestionId, "0x333", '["third"]');
 
-        const latest = queries.getLatestContract(db, gradedQuestionId);
+        const latest = await queries.getLatestContract(db, gradedQuestionId);
         expect(latest?.address).toBe("0x333");
       });
 
-      it("should return undefined if no contracts", () => {
-        const latest = queries.getLatestContract(db, gradedQuestionId);
+      it("should return undefined if no contracts", async () => {
+        const latest = await queries.getLatestContract(db, gradedQuestionId);
         expect(latest).toBeUndefined();
       });
     });
 
     describe("getContractAbi", () => {
-      it("should return ABI from latest contract", () => {
-        queries.saveContract(db, gradedQuestionId, "0x111", '["first"]');
-        queries.saveContract(db, gradedQuestionId, "0x222", '["second"]');
+      it("should return ABI from latest contract", async () => {
+        await queries.saveContract(db, gradedQuestionId, "0x111", '["first"]');
+        await queries.saveContract(db, gradedQuestionId, "0x222", '["second"]');
 
-        const abi = queries.getContractAbi(db, gradedQuestionId);
+        const abi = await queries.getContractAbi(db, gradedQuestionId);
         expect(abi).toBe('["second"]');
       });
 
-      it("should return null if no contracts", () => {
-        const abi = queries.getContractAbi(db, gradedQuestionId);
+      it("should return null if no contracts", async () => {
+        const abi = await queries.getContractAbi(db, gradedQuestionId);
         expect(abi).toBeNull();
       });
     });
 
     describe("getLatestContractAddress", () => {
-      it("should return address from latest contract", () => {
-        queries.saveContract(db, gradedQuestionId, "0x111", '["first"]');
-        queries.saveContract(db, gradedQuestionId, "0x222", '["second"]');
+      it("should return address from latest contract", async () => {
+        await queries.saveContract(db, gradedQuestionId, "0x111", '["first"]');
+        await queries.saveContract(db, gradedQuestionId, "0x222", '["second"]');
 
-        const address = queries.getLatestContractAddress(db, gradedQuestionId);
+        const address = await queries.getLatestContractAddress(db, gradedQuestionId);
         expect(address).toBe("0x222");
       });
     });

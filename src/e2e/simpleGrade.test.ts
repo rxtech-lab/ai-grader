@@ -82,22 +82,22 @@ function pressKey(instance: ReturnType<typeof render>, key: string): void {
 /**
  * Set up pre-graded state for a student
  */
-function setupAlreadyGraded(
+async function setupAlreadyGraded(
   db: DB,
   homework: Homework,
   studentId: string,
   scores: number[]
-): void {
+): Promise<void> {
   const student: Student = {
     studentId,
     name: studentId,
     gradePerQuestion: [],
     totalGrade: 0,
   };
-  queries.createQuestionsForStudent(db, homework, student);
+  await queries.createQuestionsForStudent(db, homework, student);
 
   for (let i = 0; i < scores.length; i++) {
-    queries.updateGrade(
+    await queries.updateGrade(
       db,
       studentId,
       i,
@@ -112,22 +112,22 @@ function setupAlreadyGraded(
  * Set up partially graded state for a student (incomplete grading)
  * Only grades some questions, leaving others with score=0
  */
-function setupPartiallyGraded(
+async function setupPartiallyGraded(
   db: DB,
   homework: Homework,
   studentId: string,
   partialScores: { index: number; score: number }[]
-): void {
+): Promise<void> {
   const student: Student = {
     studentId,
     name: studentId,
     gradePerQuestion: [],
     totalGrade: 0,
   };
-  queries.createQuestionsForStudent(db, homework, student);
+  await queries.createQuestionsForStudent(db, homework, student);
 
   for (const { index, score } of partialScores) {
-    queries.updateGrade(
+    await queries.updateGrade(
       db,
       studentId,
       index,
@@ -147,11 +147,11 @@ describe("SimpleGrader E2E Tests", () => {
   let homework: Homework;
   let submissions: Submission[];
 
-  beforeEach(() => {
-    db = createInMemoryDb();
+  beforeEach(async () => {
+    db = createInMemoryDb() as any as DB;
     homework = createTestHomework();
     submissions = createTestSubmissions();
-    queries.upsertHomework(db, homework);
+    await queries.upsertHomework(db, homework);
   });
 
   afterEach(() => {
@@ -228,12 +228,12 @@ describe("SimpleGrader E2E Tests", () => {
       await waitForText(instance, "graded");
 
       // Verify both students are graded in DB
-      const student1GradedCount = queries.countGradedQuestions(
+      const student1GradedCount = await queries.countGradedQuestions(
         db,
         "student-1",
         homework.id
       );
-      const student2GradedCount = queries.countGradedQuestions(
+      const student2GradedCount = await queries.countGradedQuestions(
         db,
         "student-2",
         homework.id
@@ -275,12 +275,12 @@ describe("SimpleGrader E2E Tests", () => {
       await waitForText(instance, "graded");
 
       // Verify no students are graded in DB
-      const student1GradedCount = queries.countGradedQuestions(
+      const student1GradedCount = await queries.countGradedQuestions(
         db,
         "student-1",
         homework.id
       );
-      const student2GradedCount = queries.countGradedQuestions(
+      const student2GradedCount = await queries.countGradedQuestions(
         db,
         "student-2",
         homework.id
@@ -298,7 +298,7 @@ describe("SimpleGrader E2E Tests", () => {
   describe("Scenario 4: Already graded first (regrade), grade second", () => {
     it("should show regrade prompt for first student and grade both", async () => {
       // Pre-grade first student
-      setupAlreadyGraded(db, homework, "student-1", [45, 40]);
+      await setupAlreadyGraded(db, homework, "student-1", [45, 40]);
 
       const mockGrader = createMockGrader({ delay: 5, scores: [48, 47] });
 
@@ -338,12 +338,12 @@ describe("SimpleGrader E2E Tests", () => {
       await waitForText(instance, "graded");
 
       // Verify both are graded
-      const student1GradedCount = queries.countGradedQuestions(
+      const student1GradedCount = await queries.countGradedQuestions(
         db,
         "student-1",
         homework.id
       );
-      const student2GradedCount = queries.countGradedQuestions(
+      const student2GradedCount = await queries.countGradedQuestions(
         db,
         "student-2",
         homework.id
@@ -361,7 +361,7 @@ describe("SimpleGrader E2E Tests", () => {
   describe("Scenario 5: Already graded first (skip), grade second", () => {
     it("should skip first student regrade and grade second", async () => {
       // Pre-grade first student
-      setupAlreadyGraded(db, homework, "student-1", [45, 40]);
+      await setupAlreadyGraded(db, homework, "student-1", [45, 40]);
 
       const mockGrader = createMockGrader({ delay: 5, scores: [48, 47] });
 
@@ -392,7 +392,7 @@ describe("SimpleGrader E2E Tests", () => {
       await waitForText(instance, "graded");
 
       // Verify first student grades unchanged (original scores), second student graded
-      const student1Grades = queries.getStudentGrades(
+      const student1Grades = await queries.getStudentGrades(
         db,
         "student-1",
         homework.id
@@ -400,7 +400,7 @@ describe("SimpleGrader E2E Tests", () => {
       expect(student1Grades[0]?.gradedQuestion.score).toBe(45); // Original score
       expect(student1Grades[1]?.gradedQuestion.score).toBe(40); // Original score
 
-      const student2GradedCount = queries.countGradedQuestions(
+      const student2GradedCount = await queries.countGradedQuestions(
         db,
         "student-2",
         homework.id
@@ -417,8 +417,8 @@ describe("SimpleGrader E2E Tests", () => {
   describe("Scenario 6: Both already graded, regrade both", () => {
     it("should show regrade prompt for both and regrade both", async () => {
       // Pre-grade both students
-      setupAlreadyGraded(db, homework, "student-1", [45, 40]);
-      setupAlreadyGraded(db, homework, "student-2", [30, 35]);
+      await setupAlreadyGraded(db, homework, "student-1", [45, 40]);
+      await setupAlreadyGraded(db, homework, "student-2", [30, 35]);
 
       const mockGrader = createMockGrader({ delay: 5, scores: [48, 47] });
 
@@ -450,7 +450,7 @@ describe("SimpleGrader E2E Tests", () => {
       await waitForText(instance, "graded");
 
       // Verify both are regraded with new scores
-      const student1Grades = queries.getStudentGrades(
+      const student1Grades = await queries.getStudentGrades(
         db,
         "student-1",
         homework.id
@@ -458,7 +458,7 @@ describe("SimpleGrader E2E Tests", () => {
       expect(student1Grades[0]?.gradedQuestion.score).toBe(48); // New score
       expect(student1Grades[1]?.gradedQuestion.score).toBe(47); // New score
 
-      const student2Grades = queries.getStudentGrades(
+      const student2Grades = await queries.getStudentGrades(
         db,
         "student-2",
         homework.id
@@ -474,12 +474,12 @@ describe("SimpleGrader E2E Tests", () => {
   // SCENARIO 7: Grades preserved after homework re-upsert
   // ============================================================================
   describe("Scenario 7: Grades preserved after homework re-upsert", () => {
-    it("should preserve grades when homework is upserted again", () => {
+    it("should preserve grades when homework is upserted again", async () => {
       // Pre-grade first student
-      setupAlreadyGraded(db, homework, "student-1", [45, 40]);
+      await setupAlreadyGraded(db, homework, "student-1", [45, 40]);
 
       // Verify grades exist
-      const gradesBefore = queries.countGradedQuestions(
+      const gradesBefore = await queries.countGradedQuestions(
         db,
         "student-1",
         homework.id
@@ -487,10 +487,10 @@ describe("SimpleGrader E2E Tests", () => {
       expect(gradesBefore).toBe(2);
 
       // Re-upsert the same homework (simulating app restart/reload)
-      queries.upsertHomework(db, homework);
+      await queries.upsertHomework(db, homework);
 
       // Grades should still exist
-      const gradesAfter = queries.countGradedQuestions(
+      const gradesAfter = await queries.countGradedQuestions(
         db,
         "student-1",
         homework.id
@@ -498,7 +498,7 @@ describe("SimpleGrader E2E Tests", () => {
       expect(gradesAfter).toBe(2);
 
       // Verify the scores are unchanged
-      const studentGrades = queries.getStudentGrades(
+      const studentGrades = await queries.getStudentGrades(
         db,
         "student-1",
         homework.id
@@ -514,10 +514,10 @@ describe("SimpleGrader E2E Tests", () => {
   describe("Scenario 8: Grades deleted and replaced when regrading", () => {
     it("should replace old grades with new grades when regrading", async () => {
       // Pre-grade first student with initial scores
-      setupAlreadyGraded(db, homework, "student-1", [45, 40]);
+      await setupAlreadyGraded(db, homework, "student-1", [45, 40]);
 
       // Verify original grades
-      const gradesBefore = queries.getStudentGrades(
+      const gradesBefore = await queries.getStudentGrades(
         db,
         "student-1",
         homework.id
@@ -546,7 +546,7 @@ describe("SimpleGrader E2E Tests", () => {
       await waitForText(instance, "Completed", 10000);
 
       // Verify grades are replaced with new scores (not appended)
-      const gradesAfter = queries.getStudentGrades(
+      const gradesAfter = await queries.getStudentGrades(
         db,
         "student-1",
         homework.id
@@ -565,10 +565,10 @@ describe("SimpleGrader E2E Tests", () => {
   describe("Scenario 9: Partial grades cleared when regrading", () => {
     it("should clear partial grades and regrade from scratch", async () => {
       // Set up partially graded student (only Q1 graded, Q2 has score=0)
-      setupPartiallyGraded(db, homework, "student-1", [{ index: 0, score: 45 }]);
+      await setupPartiallyGraded(db, homework, "student-1", [{ index: 0, score: 45 }]);
 
       // Verify partial grades exist
-      const gradesBefore = queries.getStudentGrades(
+      const gradesBefore = await queries.getStudentGrades(
         db,
         "student-1",
         homework.id
@@ -597,7 +597,7 @@ describe("SimpleGrader E2E Tests", () => {
       await waitForText(instance, "Completed", 10000);
 
       // Verify all grades are fresh (partial grades were cleared)
-      const gradesAfter = queries.getStudentGrades(
+      const gradesAfter = await queries.getStudentGrades(
         db,
         "student-1",
         homework.id

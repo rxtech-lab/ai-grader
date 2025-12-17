@@ -94,11 +94,11 @@ function typeText(instance: ReturnType<typeof render>, text: string): void {
 /**
  * Set up graded students for a homework
  */
-function setupGradedStudents(
+async function setupGradedStudents(
   db: DB,
   homework: Homework,
   students: { studentId: string; name: string; scores: number[] }[]
-): void {
+): Promise<void> {
   for (const s of students) {
     const student: Student = {
       studentId: s.studentId,
@@ -106,10 +106,10 @@ function setupGradedStudents(
       gradePerQuestion: [],
       totalGrade: 0,
     };
-    queries.createQuestionsForStudent(db, homework, student);
+    await queries.createQuestionsForStudent(db, homework, student);
 
     for (let i = 0; i < s.scores.length; i++) {
-      queries.updateGrade(
+      await queries.updateGrade(
         db,
         s.studentId,
         i,
@@ -144,13 +144,13 @@ describe("Export Mode E2E Tests", () => {
   let db: DB;
   let homework: Homework;
 
-  beforeEach(() => {
-    db = createInMemoryDb();
+  beforeEach(async () => {
+    db = createInMemoryDb() as any as DB;
     homework = createTestHomework();
-    queries.upsertHomework(db, homework);
+    await queries.upsertHomework(db, homework);
 
     // Set up some graded students
-    setupGradedStudents(db, homework, [
+    await setupGradedStudents(db, homework, [
       { studentId: "student-1", name: "Alice", scores: [35, 50] },
       { studentId: "student-2", name: "Bob", scores: [30, 35] },
       { studentId: "student-3", name: "Charlie", scores: [40, 60] },
@@ -206,7 +206,7 @@ describe("Export Mode E2E Tests", () => {
     });
 
     it("should show message when no homeworks exist", async () => {
-      const emptyDb = createInMemoryDb();
+      const emptyDb = createInMemoryDb() as any as DB;
 
       const instance = render(
         React.createElement(SimpleGrader, {
@@ -609,7 +609,7 @@ describe("Export Mode E2E Tests", () => {
         totalPoints: 100,
         questions: [{ title: "Q1", description: "Test", totalPoints: 100 }],
       };
-      queries.upsertHomework(db, emptyHomework);
+      await queries.upsertHomework(db, emptyHomework);
 
       const instance = render(
         React.createElement(SimpleGrader, {
@@ -620,7 +620,9 @@ describe("Export Mode E2E Tests", () => {
       );
 
       await waitForText(instance, "EXPORT GRADES");
-      // Navigate to the empty homework (use arrow down)
+      // Wait for homeworks to load, then navigate to the empty homework
+      await waitForText(instance, "Export Test Homework");
+      await waitForText(instance, "Empty Homework");
       pressKey(instance, "down");
       await new Promise((resolve) => setTimeout(resolve, 100));
       pressKey(instance, "enter");

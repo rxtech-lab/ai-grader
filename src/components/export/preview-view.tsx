@@ -1,8 +1,8 @@
-import { useMemo, useEffect } from "react";
+import { useState, useEffect } from "react";
 import { Box, Text, useInput } from "ink";
 import { useAppContext } from "../../hooks/use-app-context";
 import { useExportContext } from "../../hooks/use-export-context";
-import { prepareExportData } from "../../lib/exporters";
+import { prepareExportData, type PreparedExportData } from "../../lib/exporters";
 import { ExportFooter } from "./export-footer";
 
 const { default: Table } = await import("ink-table");
@@ -18,19 +18,28 @@ export function PreviewView() {
     exportFormat,
   } = useExportContext();
 
-  const data = useMemo(() => {
-    if (!dbRef.current || !selectedHomework) return null;
-    try {
-      const result = prepareExportData(
-        dbRef.current,
-        selectedHomework.id,
-        exportScope
-      );
-      return result;
-    } catch (error) {
-      console.error("Failed to prepare export data:", error);
-      return null;
-    }
+  const [data, setData] = useState<PreparedExportData | null>(null);
+
+  // Load export data (async)
+  useEffect(() => {
+    const load = async () => {
+      if (!dbRef.current || !selectedHomework) {
+        setData(null);
+        return;
+      }
+      try {
+        const result = await prepareExportData(
+          dbRef.current,
+          selectedHomework.id,
+          exportScope
+        );
+        setData(result);
+      } catch (error) {
+        console.error("Failed to prepare export data:", error);
+        setData(null);
+      }
+    };
+    load();
   }, [dbRef, selectedHomework, exportScope]);
 
   // Update export data in context after render

@@ -1,5 +1,6 @@
 import { Box, Text, useInput } from "ink";
 import SelectInput from "ink-select-input";
+import { useState, useEffect } from "react";
 import { useAppContext } from "../../hooks/use-app-context";
 import { useExportContext } from "../../hooks/use-export-context";
 import { getAllHomeworks } from "../../db/queries";
@@ -10,11 +11,22 @@ interface HomeworkItem {
   value: string;
 }
 
+type HomeworkRecord = Awaited<ReturnType<typeof getAllHomeworks>>[number];
+
 export function HomeworkSelectView() {
   const { dbRef, setCurrentMode } = useAppContext();
   const { setSelectedHomework, setState } = useExportContext();
+  const [homeworks, setHomeworks] = useState<HomeworkRecord[]>([]);
 
-  const homeworks = dbRef.current ? getAllHomeworks(dbRef.current) : [];
+  useEffect(() => {
+    const loadHomeworks = async () => {
+      if (dbRef.current) {
+        const hws = await getAllHomeworks(dbRef.current);
+        setHomeworks(hws);
+      }
+    };
+    loadHomeworks();
+  }, [dbRef]);
 
   const items: HomeworkItem[] = homeworks.map((hw) => ({
     label: `${hw.title} (${hw.totalPoints} pts)`,

@@ -1,5 +1,6 @@
 import { Box, Text } from "ink";
 import SelectInput from "ink-select-input";
+import { useState, useEffect } from "react";
 import { useAppContext } from "../../hooks/use-app-context";
 import { useExportContext } from "../../hooks/use-export-context";
 import { getExportCounts } from "../../lib/exporters";
@@ -15,10 +16,20 @@ export function ScopeSelectView() {
   const { dbRef } = useAppContext();
   const { selectedHomework, setExportScope, setState } = useExportContext();
 
-  const counts =
-    dbRef.current && selectedHomework
-      ? getExportCounts(dbRef.current, selectedHomework.id)
-      : { gradedCount: 0, totalCount: 0 };
+  const [counts, setCounts] = useState({ gradedCount: 0, totalCount: 0 });
+
+  // Load export counts (async)
+  useEffect(() => {
+    const load = async () => {
+      if (!dbRef.current || !selectedHomework) {
+        setCounts({ gradedCount: 0, totalCount: 0 });
+        return;
+      }
+      const result = await getExportCounts(dbRef.current, selectedHomework.id);
+      setCounts(result);
+    };
+    load();
+  }, [dbRef, selectedHomework]);
 
   const items: ScopeItem[] = [
     {
