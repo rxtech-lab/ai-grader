@@ -1,6 +1,7 @@
 import type { LanguageModel } from "ai";
 import { Box, Text } from "ink";
 import type { GradeQuestion, GradingMessage, Submission } from "../../schema";
+import { AutoModeStatus } from "./auto-mode-status";
 import { GradingHeader } from "./grading-header";
 import { MessageList } from "./message-list";
 
@@ -14,6 +15,7 @@ interface GradingViewProps {
   scrollViewHeight: number;
   model?: LanguageModel;
   error: string | null;
+  isAutoMode: boolean;
 }
 
 export function GradingView({
@@ -26,6 +28,7 @@ export function GradingView({
   scrollViewHeight,
   model,
   error,
+  isAutoMode,
 }: GradingViewProps) {
   const currentScore = currentGrades.reduce((sum, g) => sum + g.score, 0);
 
@@ -63,6 +66,7 @@ export function GradingView({
             </Text>
           </Box>
         )}
+        <AutoModeStatus isAutoMode={isAutoMode} />
       </Box>
     </Box>
   );

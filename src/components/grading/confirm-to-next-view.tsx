@@ -1,8 +1,8 @@
 import type { LanguageModel } from "ai";
-import { Box, Newline, Text } from "ink";
+import { Box, Text } from "ink";
 import type { Homework, Student, Usage } from "../../schema";
+import { AutoModeStatus } from "./auto-mode-status";
 import { GradingHeader } from "./grading-header";
-import { ScrollableBox } from "../scrollable-box";
 
 interface ConfirmToNextViewProps {
   currentIndex: number;
@@ -13,6 +13,8 @@ interface ConfirmToNextViewProps {
   scrollViewHeight: number;
   model?: LanguageModel;
   usage?: Usage | null;
+  isAutoMode: boolean;
+  countdown?: number;
 }
 
 export function ConfirmToNextView({
@@ -21,9 +23,10 @@ export function ConfirmToNextView({
   student,
   homework,
   maxScore,
-  scrollViewHeight,
   model,
   usage,
+  isAutoMode,
+  countdown,
 }: ConfirmToNextViewProps) {
   const finalScore = student.gradePerQuestion.reduce(
     (sum, g) => sum + g.score,
@@ -87,6 +90,7 @@ export function ConfirmToNextView({
           <Text color="yellow">[Q]</Text>
           <Text> Quit</Text>
         </Box>
+        <AutoModeStatus isAutoMode={isAutoMode} countdown={countdown} />
       </Box>
     </Box>
   );

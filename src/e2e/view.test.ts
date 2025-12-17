@@ -592,17 +592,18 @@ describe("View Mode E2E Tests", () => {
       await waitForText(instance, "Student: Alice");
       pressKey(instance, "enter");
       await waitForText(instance, "Q1: Question One");
-      await new Promise((resolve) => setTimeout(resolve, 100));
+      await new Promise((resolve) => setTimeout(resolve, 200));
       pressKey(instance, "e");
       await waitForText(instance, "Edit Score");
 
       // Submit the current score (45) to test confirm flow
       // Note: backspace doesn't work reliably in ink-testing-library
-      await new Promise((resolve) => setTimeout(resolve, 100));
+      await new Promise((resolve) => setTimeout(resolve, 200));
       pressKey(instance, "enter");
 
       await waitForText(instance, "Confirm Score Change");
       await waitForText(instance, "from 45 to 45");
+      await new Promise((resolve) => setTimeout(resolve, 100));
       pressKey(instance, "y");
 
       // Should go back to question detail
@@ -627,15 +628,16 @@ describe("View Mode E2E Tests", () => {
       await waitForText(instance, "Student: Alice");
       pressKey(instance, "enter");
       await waitForText(instance, "Q1: Question One");
-      await new Promise((resolve) => setTimeout(resolve, 100));
+      await new Promise((resolve) => setTimeout(resolve, 200));
       pressKey(instance, "e");
       await waitForText(instance, "Edit Score");
 
       // Submit the current score to test cancel flow
-      await new Promise((resolve) => setTimeout(resolve, 100));
+      await new Promise((resolve) => setTimeout(resolve, 200));
       pressKey(instance, "enter");
 
       await waitForText(instance, "Confirm Score Change");
+      await new Promise((resolve) => setTimeout(resolve, 100));
       pressKey(instance, "n");
 
       // Should go back to edit score view

@@ -1,5 +1,6 @@
 import type { LanguageModel } from "ai";
 import { useInput } from "ink";
+import { useEffect, useState, useRef } from "react";
 import { CompletedView } from "../components/grading/completed-view";
 import { ConfirmGradeView } from "../components/grading/confirm-grade-view";
 import { ConfirmToNextView } from "../components/grading/confirm-to-next-view";
@@ -41,7 +42,18 @@ export function GradingContent({ model }: GradingContentProps) {
     totalStudents,
     maxScore,
     gradeCurrentStudent,
+    isAutoMode,
+    setIsAutoMode,
   } = useGradingContext();
+
+  // Countdown timer for auto mode transition
+  const [countdown, setCountdown] = useState(0);
+  const autoModeTriggeredRef = useRef(false);
+
+  // Reset auto mode trigger when student changes
+  useEffect(() => {
+    autoModeTriggeredRef.current = false;
+  }, [currentIndex]);
 
   // Check if current student is already graded
   const checkIsAlreadyGraded = () => {
@@ -138,6 +150,105 @@ export function GradingContent({ model }: GradingContentProps) {
     { isActive: state === "waiting_confirm" }
   );
 
+  // Handle Shift+Tab to toggle auto mode
+  useInput(
+    (_input, key) => {
+      if (key.shift && key.tab) {
+        setIsAutoMode((prev) => !prev);
+      }
+    },
+    {
+      isActive:
+        state === "confirm_grade" ||
+        state === "waiting_confirm" ||
+        state === "grading",
+    }
+  );
+
+  // Auto mode: automatically start grading or skip in confirm_grade state
+  useEffect(() => {
+    if (state !== "confirm_grade" || !isAutoMode) {
+      autoModeTriggeredRef.current = false;
+      return;
+    }
+
+    // Prevent double triggering
+    if (autoModeTriggeredRef.current) return;
+    autoModeTriggeredRef.current = true;
+
+    if (isAlreadyGraded) {
+      // Skip to next student
+      const nextIndex = currentIndex + 1;
+      if (nextIndex >= totalStudents) {
+        cleanupApp();
+        setState("done");
+      } else {
+        setCurrentIndex(nextIndex);
+      }
+    } else {
+      // Start grading
+      setMessages([]);
+      gradeCurrentStudent();
+    }
+  }, [
+    state,
+    isAutoMode,
+    isAlreadyGraded,
+    currentIndex,
+    totalStudents,
+    cleanupApp,
+    setState,
+    setCurrentIndex,
+    setMessages,
+    gradeCurrentStudent,
+  ]);
+
+  // Auto mode: 2-second countdown in waiting_confirm state
+  useEffect(() => {
+    if (state !== "waiting_confirm" || !isAutoMode) {
+      setCountdown(0);
+      return;
+    }
+
+    // Start countdown at 2 seconds
+    setCountdown(2);
+
+    const countdownInterval = setInterval(() => {
+      setCountdown((prev) => {
+        if (prev <= 1) {
+          clearInterval(countdownInterval);
+          return 0;
+        }
+        return prev - 1;
+      });
+    }, 1000);
+
+    // After 2 seconds, move to next student
+    const moveTimer = setTimeout(() => {
+      const nextIndex = currentIndex + 1;
+      if (nextIndex >= totalStudents) {
+        cleanupApp();
+        setState("done");
+      } else {
+        setCurrentIndex(nextIndex);
+        setState("confirm_grade");
+      }
+    }, 2000);
+
+    return () => {
+      clearInterval(countdownInterval);
+      clearTimeout(moveTimer);
+    };
+  }, [
+    state,
+    isAutoMode,
+    currentIndex,
+    totalStudents,
+    cleanupApp,
+    setState,
+    setCurrentIndex,
+  ]);
+
   // Handle exit to mode selection
   const handleExit = () => {
     cleanupApp();
@@ -173,6 +284,7 @@ export function GradingContent({ model }: GradingContentProps) {
         isAlreadyGraded={isAlreadyGraded}
         maxScore={maxScore}
         model={model}
+        isAutoMode={isAutoMode}
       />
     );
   }
@@ -189,6 +301,7 @@ export function GradingContent({ model }: GradingContentProps) {
         scrollViewHeight={SCROLL_VIEW_HEIGHT}
         model={model}
         error={error}
+        isAutoMode={isAutoMode}
       />
     );
   }
@@ -204,6 +317,8 @@ export function GradingContent({ model }: GradingContentProps) {
         scrollViewHeight={SCROLL_VIEW_HEIGHT}
         model={model}
         usage={currentUsage}
+        isAutoMode={isAutoMode}
+        countdown={countdown}
       />
     );
   }

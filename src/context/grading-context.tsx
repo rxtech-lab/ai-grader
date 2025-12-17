@@ -56,6 +56,8 @@ export interface GradingContextValue {
   totalStudents: number;
   maxScore: number;
   gradeCurrentStudent: () => Promise<void>;
+  isAutoMode: boolean;
+  setIsAutoMode: Dispatch<SetStateAction<boolean>>;
 }
 
 export const GradingContext = createContext<GradingContextValue | null>(null);
@@ -108,6 +110,7 @@ export function GradingProvider({
   const [currentUsage, setCurrentUsage] = useState<Usage | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [messages, setMessages] = useState<GradingMessage[]>([]);
+  const [isAutoMode, setIsAutoMode] = useState(false);
 
   const currentSubmission = submissions[currentIndex];
   const totalStudents = submissions.length;
@@ -338,6 +341,8 @@ export function GradingProvider({
         totalStudents,
         maxScore,
         gradeCurrentStudent,
+        isAutoMode,
+        setIsAutoMode,
       }}
     >
       {children}

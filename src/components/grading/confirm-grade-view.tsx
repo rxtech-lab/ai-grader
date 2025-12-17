@@ -1,6 +1,7 @@
 import type { LanguageModel } from "ai";
 import { Box, Text } from "ink";
 import type { Submission } from "../../schema";
+import { AutoModeStatus } from "./auto-mode-status";
 import { GradingHeader } from "./grading-header";
 
 interface ConfirmGradeViewProps {
@@ -10,6 +11,7 @@ interface ConfirmGradeViewProps {
   isAlreadyGraded: boolean;
   maxScore: number;
   model?: LanguageModel;
+  isAutoMode: boolean;
 }
 
 export function ConfirmGradeView({
@@ -19,6 +21,7 @@ export function ConfirmGradeView({
   isAlreadyGraded,
   maxScore,
   model,
+  isAutoMode,
 }: ConfirmGradeViewProps) {
   return (
     <Box flexDirection="column" padding={1}>
@@ -47,6 +50,7 @@ export function ConfirmGradeView({
           <Text color="red">[Q]</Text>
           <Text> Quit</Text>
         </Box>
+        <AutoModeStatus isAutoMode={isAutoMode} />
       </Box>
     </Box>
   );
