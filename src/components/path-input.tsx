@@ -57,6 +57,7 @@ export function PathInput({
 }: PathInputProps) {
   const [internalValue, setInternalValue] = useState("");
   const [suggestion, setSuggestion] = useState("");
+  const [inputKey, setInputKey] = useState(0);
 
   const value = controlledValue ?? internalValue;
   const setValue = (newValue: string) => {
@@ -100,6 +101,8 @@ export function PathInput({
   useInput((_input, key) => {
     if ((key.tab || key.rightArrow) && suggestion) {
       setValue(value + suggestion);
+      // Force TextInput to re-mount so cursor moves to end
+      setInputKey((k) => k + 1);
     }
   });
 
@@ -114,6 +117,7 @@ export function PathInput({
   return (
     <Box>
       <TextInput
+        key={inputKey}
         value={value}
         onChange={handleChange}
         onSubmit={handleSubmit}

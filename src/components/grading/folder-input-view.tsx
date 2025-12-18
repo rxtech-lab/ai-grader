@@ -1,4 +1,5 @@
 import { Box, Text, useInput } from "ink";
+import { useState } from "react";
 import { PathInput } from "../path-input";
 
 interface FolderInputViewProps {
@@ -14,11 +15,19 @@ export function FolderInputView({
   onSubmit,
   onExit,
 }: FolderInputViewProps) {
+  const [inputValue, setInputValue] = useState("");
+
   useInput((_input, key) => {
     if (key.escape && onExit) {
       onExit();
     }
   });
+
+  const handleSubmit = (value: string) => {
+    onSubmit(value);
+    // Clear input after submission so user starts fresh on error
+    setInputValue("");
+  };
 
   return (
     <Box flexDirection="column" padding={1}>
@@ -29,7 +38,13 @@ export function FolderInputView({
       {error && <Text color="red">{error}</Text>}
       <Box marginTop={1}>
         <Text>Submissions folder: </Text>
-        <PathInput onSubmit={onSubmit} placeholder="./submissions" showDirectoriesOnly />
+        <PathInput
+          value={inputValue}
+          onChange={setInputValue}
+          onSubmit={handleSubmit}
+          placeholder="./submissions"
+          showDirectoriesOnly
+        />
       </Box>
       <Box marginTop={1}>
         <Text dimColor>ESC to exit</Text>

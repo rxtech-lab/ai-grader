@@ -75,6 +75,7 @@ export function GradingContent({ model }: GradingContentProps) {
 
   // Handle spec path submission
   const handleSpecSubmit = async (value: string) => {
+    setError(null);
     setSpecPath(value);
     setState("loading");
     try {
@@ -89,6 +90,7 @@ export function GradingContent({ model }: GradingContentProps) {
 
   // Handle folder path submission
   const handleFolderSubmit = async (value: string) => {
+    setError(null);
     setState("loading");
     try {
       const subs = await readSubmissions(value);

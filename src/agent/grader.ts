@@ -84,8 +84,11 @@ async function* runGradingWithSandbox(
     stopWhen: [
       // Stop when all questions are graded (check DB for gradedAt timestamp)
       async () =>
-        (await countGradedQuestions(db, submission.student.studentId, homework.id)) >=
-        homework.questions.length,
+        (await countGradedQuestions(
+          db,
+          submission.student.studentId,
+          homework.id
+        )) >= homework.questions.length,
       stepCountIs(20), // Safety fallback to prevent infinite loops
     ],
   });
@@ -177,6 +180,9 @@ async function* runGradingWithClaudeCode(
         "mcp__grading-sandbox__deploySolidity",
         "mcp__grading-sandbox__callContractFunction",
         "mcp__grading-sandbox__getContractEvents",
+        "mcp__grading-sandbox__gitOperation",
+        "Glob",
+        "Grep",
       ],
       includePartialMessages: true,
       model: "claude-opus-4-5",
@@ -347,7 +353,11 @@ export async function* gradeSubmission(
   model?: LanguageModel
 ): AsyncGenerator<GradingEvent> {
   // Delete existing grades for this student (for regrading)
-  await deleteStudentGradesForHomework(db, submission.student.studentId, homework.id);
+  await deleteStudentGradesForHomework(
+    db,
+    submission.student.studentId,
+    homework.id
+  );
 
   // Initialize graded questions in DB with score=0
   await createQuestionsForStudent(db, homework, submission.student);

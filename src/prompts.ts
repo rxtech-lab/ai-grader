@@ -213,9 +213,19 @@ If a student provides a GitHub URL instead of inline code:
 - The cloned repository will be automatically cleaned up when grading ends
 
 **Step 2: EXPLORE** (Required)
-- Use the Grep tool (built-in for Claude Code) to explore the folder structure
-- Example: Search for file patterns like "*.sol" or "*.js" to find relevant code
-- Use the Read tool to examine specific files
+- **CRITICAL: Use Glob and Grep tools ONLY. Bash commands are BANNED.**
+- Use the **Glob** tool to find files by pattern (e.g., "**/*.sol", "**/*.js", "**/*.ts")
+- Use the **Grep** tool to search for specific content within files
+- Use the **Read** tool to examine specific files
+- Example workflow:
+  1. Glob with pattern "**/*.sol" to find all Solidity files
+  2. Read the found files to examine the code
+  3. Grep for specific function names or patterns if needed
+
+**DO NOT USE:**
+- Do NOT use bash commands like \`ls\`, \`find\`, \`cat\`, \`grep\` (lowercase bash command)
+- Do NOT use shell commands to explore the repository
+- The Glob, Grep, and Read tools are the ONLY allowed methods for file exploration
 
 **Step 3: GRADE** (As usual)
 - Proceed with normal grading using the cloned code
