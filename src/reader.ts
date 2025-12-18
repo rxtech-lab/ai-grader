@@ -31,14 +31,20 @@ export const readHomeworkSpec = async (filePath: string): Promise<Homework> => {
 };
 
 export const parseStudentInfo = (filePath: string): Student => {
-  // Extract filename from path and remove .pdf extension
-  const filename = filePath.split("/").pop()?.replace(/\.pdf$/i, "") || "";
+  // Extract filename from path and remove file extension
+  const filename =
+    filePath
+      .split("/")
+      .pop()
+      ?.replace(/\.[^.]+$/, "") || "";
 
   // Split by _ - first part is name, second part is student id
   const [name, studentId] = filename.split("_");
 
   if (!name || !studentId) {
-    throw new Error(`Invalid filename format: ${filename}. Expected format: Name_StudentId.pdf`);
+    throw new Error(
+      `Invalid filename format: ${filename}. Expected format: Name_StudentId.<ext>`
+    );
   }
 
   return {
@@ -52,10 +58,33 @@ export const parseStudentInfo = (filePath: string): Student => {
 export const readSubmissions = async (
   folderPath: string
 ): Promise<Submission[]> => {
-  const glob = new Bun.Glob("**/*.pdf");
+  // Check if the path contains glob characters
+  const hasGlob = /[*?\[]/.test(folderPath);
+
+  let cwd: string;
+  let pattern: string;
+
+  if (hasGlob) {
+    // Find the last directory separator before any glob character
+    const firstGlobIndex = folderPath.search(/[*?\[]/);
+    const lastSepBeforeGlob = folderPath.lastIndexOf("/", firstGlobIndex);
+
+    if (lastSepBeforeGlob === -1) {
+      cwd = ".";
+      pattern = folderPath;
+    } else {
+      cwd = folderPath.slice(0, lastSepBeforeGlob);
+      pattern = folderPath.slice(lastSepBeforeGlob + 1);
+    }
+  } else {
+    cwd = folderPath;
+    pattern = "**/*.pdf";
+  }
+
+  const glob = new Bun.Glob(pattern);
   const submissions: Submission[] = [];
 
-  for await (const file of glob.scan({ cwd: folderPath, absolute: true })) {
+  for await (const file of glob.scan({ cwd, absolute: true })) {
     const student = parseStudentInfo(file);
     submissions.push({
       student: student,

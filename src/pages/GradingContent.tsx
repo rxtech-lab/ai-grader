@@ -93,7 +93,7 @@ export function GradingContent({ model }: GradingContentProps) {
     try {
       const subs = await readSubmissions(value);
       if (subs.length === 0) {
-        setError("No PDF submissions found in folder");
+        setError("No submissions found in folder");
         setState("input_folder");
         return;
       }

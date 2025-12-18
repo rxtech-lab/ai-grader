@@ -42,3 +42,5 @@ submissions
 *.db
 *.xlsx
 grader.*
+grade.yaml
+grade-hw2.yaml

@@ -7,6 +7,7 @@ import { searchStudentsWithGrades } from "../../db/queries";
 import { ViewFooter } from "./view-footer";
 
 const DEBOUNCE_MS = 300;
+const MAX_VISIBLE_ROWS = 30;
 
 interface StudentWithGrades {
   student: { studentId: string; name: string };
@@ -26,6 +27,7 @@ export function StudentListView() {
   } = useViewContext();
 
   const [selectedIndex, setSelectedIndex] = useState(0);
+  const [scrollOffset, setScrollOffset] = useState(0);
   const [debouncedQuery, setDebouncedQuery] = useState(searchQuery);
   const [studentsWithGrades, setStudentsWithGrades] = useState<StudentWithGrades[]>([]);
 
@@ -79,10 +81,20 @@ export function StudentListView() {
     });
   }, [studentsWithGrades, selectedHomework]);
 
-  // Reset selected index when students change
+  // Reset selected index and scroll offset when students change
   useEffect(() => {
     setSelectedIndex(0);
+    setScrollOffset(0);
   }, [students.length]);
+
+  // Auto-scroll to keep selected item visible
+  useEffect(() => {
+    if (selectedIndex < scrollOffset) {
+      setScrollOffset(selectedIndex);
+    } else if (selectedIndex >= scrollOffset + MAX_VISIBLE_ROWS) {
+      setScrollOffset(selectedIndex - MAX_VISIBLE_ROWS + 1);
+    }
+  }, [selectedIndex, scrollOffset]);
 
   // Handle keyboard navigation
   useInput((input, key) => {
@@ -127,46 +139,51 @@ export function StudentListView() {
         </Box>
 
         {/* Table Rows */}
-        {students.length === 0 ? (
-          <Box paddingY={1}>
-            <Text color="yellow">
-              {debouncedQuery
-                ? "No students match your search"
-                : "No graded students found for this homework"}
-            </Text>
-          </Box>
-        ) : (
-          students.map((student, index) => {
-            const isSelected = index === selectedIndex;
-            return (
-              <Box key={student.studentId}>
-                <Box width={3}>
-                  <Text color={isSelected ? "cyan" : undefined}>
-                    {isSelected ? " >" : "  "}
-                  </Text>
-                </Box>
-                <Box width={20}>
-                  <Text
-                    color={isSelected ? "cyan" : undefined}
-                    bold={isSelected}
-                  >
-                    {student.name.slice(0, 18)}
-                  </Text>
-                </Box>
-                <Box width={15}>
-                  <Text color={isSelected ? "cyan" : undefined}>
-                    {student.totalScore}/{student.totalPossible}
-                  </Text>
-                </Box>
-                <Box width={10}>
-                  <Text color={student.isGraded ? "green" : "yellow"}>
-                    {student.isGraded ? "Yes" : "No"}
-                  </Text>
-                </Box>
-              </Box>
-            );
-          })
-        )}
+        <Box flexDirection="column" height={MAX_VISIBLE_ROWS} overflow="hidden">
+          {students.length === 0 ? (
+            <Box paddingY={1}>
+              <Text color="yellow">
+                {debouncedQuery
+                  ? "No students match your search"
+                  : "No graded students found for this homework"}
+              </Text>
+            </Box>
+          ) : (
+            students
+              .slice(scrollOffset, scrollOffset + MAX_VISIBLE_ROWS)
+              .map((student, i) => {
+                const actualIndex = scrollOffset + i;
+                const isSelected = actualIndex === selectedIndex;
+                return (
+                  <Box key={student.studentId}>
+                    <Box width={3}>
+                      <Text color={isSelected ? "cyan" : undefined}>
+                        {isSelected ? " >" : "  "}
+                      </Text>
+                    </Box>
+                    <Box width={20}>
+                      <Text
+                        color={isSelected ? "cyan" : undefined}
+                        bold={isSelected}
+                      >
+                        {student.name.slice(0, 18)}
+                      </Text>
+                    </Box>
+                    <Box width={15}>
+                      <Text color={isSelected ? "cyan" : undefined}>
+                        {student.totalScore}/{student.totalPossible}
+                      </Text>
+                    </Box>
+                    <Box width={10}>
+                      <Text color={student.isGraded ? "green" : "yellow"}>
+                        {student.isGraded ? "Yes" : "No"}
+                      </Text>
+                    </Box>
+                  </Box>
+                );
+              })
+          )}
+        </Box>
       </Box>
 
       {/* Search Input */}

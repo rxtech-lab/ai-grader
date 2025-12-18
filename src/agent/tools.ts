@@ -2,6 +2,9 @@ import { Sandbox } from "@vercel/sandbox";
 import { tool } from "ai";
 import ms from "ms";
 import z from "zod";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { rmSync } from "node:fs";
 import { type Homework, gradeQuestionSchema } from "../schema";
 import {
   isAnvilRunning,
@@ -66,6 +69,268 @@ export const GET_CONTRACT_EVENTS_DESCRIPTION = `VERIFICATION STEP for Solidity g
 Call this after executing state-changing functions to verify events were emitted correctly.
 Required when the homework specifies event requirements (e.g., Transfer events in ERC20).
 Optional event name filter to check specific events.`;
+
+export const GIT_OPERATION_DESCRIPTION = `Git operations for cloning and managing student repositories.
+Use this tool when a student provides a GitHub URL instead of inline code.
+WORKFLOW:
+1. Clone the repository using 'clone' operation - this returns the local path
+2. Use Grep tool to explore the folder structure
+3. Use Read tool to examine specific files
+4. Continue with normal grading using the cloned code
+
+Operations:
+- clone: Clone a GitHub repository to a temporary folder (returns repoPath)
+- pull: Pull latest changes in a cloned repository
+- switch-branch: Switch to a different branch
+- checkout: Checkout a specific commit or branch
+- list-branches: List all branches in the repository
+- list-commits: List recent commits in the repository`;
+
+// ============================================================================
+// GIT OPERATION TOOL
+// ============================================================================
+
+const GIT_TEMP_DIR = "grader-git";
+// Cleanup function - uses synchronous rmSync which works in 'exit' handler
+export function cleanupGitRepos() {
+  const graderGitPath = join(tmpdir(), GIT_TEMP_DIR);
+  try {
+    rmSync(graderGitPath, { recursive: true, force: true });
+  } catch (err) {
+    console.error(`Failed to cleanup git repos: ${graderGitPath}`);
+    console.error(err);
+  }
+}
+
+// Schema for gitOperation tool
+export const gitOperationSchema = z.object({
+  operation: z
+    .enum([
+      "clone",
+      "pull",
+      "switch-branch",
+      "checkout",
+      "list-branches",
+      "list-commits",
+    ])
+    .describe("The git operation to perform"),
+  repositoryUrl: z
+    .string()
+    .optional()
+    .describe(
+      "The GitHub repository URL to clone (required for 'clone' operation)"
+    ),
+  branch: z
+    .string()
+    .optional()
+    .describe(
+      "The branch name (required for 'switch-branch', optional for 'checkout')"
+    ),
+  commitSha: z
+    .string()
+    .optional()
+    .describe("The commit SHA to checkout (optional for 'checkout' operation)"),
+  repoPath: z
+    .string()
+    .optional()
+    .describe(
+      "The local path to the cloned repository (required for all operations except 'clone')"
+    ),
+});
+
+// Execute function for gitOperation tool
+export async function executeGitOperation(
+  params: z.infer<typeof gitOperationSchema>
+) {
+  const { operation, repositoryUrl, branch, commitSha, repoPath } = params;
+
+  try {
+    switch (operation) {
+      case "clone": {
+        if (!repositoryUrl) {
+          return {
+            success: false,
+            error: "repositoryUrl is required for clone operation",
+          };
+        }
+
+        // Create temp folder with random suffix
+        const tempPath = join(
+          tmpdir(),
+          GIT_TEMP_DIR,
+          `${crypto.randomUUID().slice(0, 8)}`
+        );
+
+        // Clone the repository
+        const result =
+          await Bun.$`git clone --depth 1 ${repositoryUrl} ${tempPath}`.quiet();
+
+        if (result.exitCode !== 0) {
+          return {
+            success: false,
+            error: `Failed to clone repository: ${result.stderr.toString()}`,
+          };
+        }
+
+        return {
+          success: true,
+          repoPath: tempPath,
+          output: `Repository cloned successfully to ${tempPath}`,
+        };
+      }
+
+      case "pull": {
+        if (!repoPath) {
+          return {
+            success: false,
+            error: "repoPath is required for pull operation",
+          };
+        }
+
+        const result = await Bun.$`git -C ${repoPath} pull`.quiet();
+
+        return {
+          success: result.exitCode === 0,
+          output: result.stdout.toString(),
+          error: result.exitCode !== 0 ? result.stderr.toString() : undefined,
+        };
+      }
+
+      case "switch-branch": {
+        if (!repoPath) {
+          return {
+            success: false,
+            error: "repoPath is required for switch-branch operation",
+          };
+        }
+        if (!branch) {
+          return {
+            success: false,
+            error: "branch is required for switch-branch operation",
+          };
+        }
+
+        const result = await Bun.$`git -C ${repoPath} switch ${branch}`.quiet();
+
+        return {
+          success: result.exitCode === 0,
+          output: result.stdout.toString(),
+          error: result.exitCode !== 0 ? result.stderr.toString() : undefined,
+        };
+      }
+
+      case "checkout": {
+        if (!repoPath) {
+          return {
+            success: false,
+            error: "repoPath is required for checkout operation",
+          };
+        }
+        const target = commitSha || branch;
+        if (!target) {
+          return {
+            success: false,
+            error:
+              "either commitSha or branch is required for checkout operation",
+          };
+        }
+
+        const result =
+          await Bun.$`git -C ${repoPath} checkout ${target}`.quiet();
+
+        return {
+          success: result.exitCode === 0,
+          output: result.stdout.toString(),
+          error: result.exitCode !== 0 ? result.stderr.toString() : undefined,
+        };
+      }
+
+      case "list-branches": {
+        if (!repoPath) {
+          return {
+            success: false,
+            error: "repoPath is required for list-branches operation",
+          };
+        }
+
+        const result = await Bun.$`git -C ${repoPath} branch -a`.quiet();
+
+        if (result.exitCode !== 0) {
+          return {
+            success: false,
+            error: result.stderr.toString(),
+          };
+        }
+
+        const branches = result.stdout
+          .toString()
+          .split("\n")
+          .map((b) => b.trim().replace(/^\* /, ""))
+          .filter(Boolean);
+
+        return {
+          success: true,
+          branches,
+          output: `Found ${branches.length} branches`,
+        };
+      }
+
+      case "list-commits": {
+        if (!repoPath) {
+          return {
+            success: false,
+            error: "repoPath is required for list-commits operation",
+          };
+        }
+
+        const result =
+          await Bun.$`git -C ${repoPath} log --oneline -20 --format=%H|%s|%an|%ad --date=short`.quiet();
+
+        if (result.exitCode !== 0) {
+          return {
+            success: false,
+            error: result.stderr.toString(),
+          };
+        }
+
+        const commits = result.stdout
+          .toString()
+          .split("\n")
+          .filter(Boolean)
+          .map((line) => {
+            const [sha, message, author, date] = line.split("|");
+            return { sha, message, author, date };
+          });
+
+        return {
+          success: true,
+          commits,
+          output: `Found ${commits.length} recent commits`,
+        };
+      }
+
+      default:
+        return {
+          success: false,
+          error: `Unknown operation: ${operation}`,
+        };
+    }
+  } catch (error) {
+    return {
+      success: false,
+      error: error instanceof Error ? error.message : String(error),
+    };
+  }
+}
+
+// Git Operation Tool (Vercel AI SDK)
+export const gitOperationTool = () =>
+  tool({
+    name: "gitOperation",
+    description: GIT_OPERATION_DESCRIPTION,
+    inputSchema: gitOperationSchema,
+    execute: (params) => executeGitOperation(params),
+  });
 
 // Create sandbox once per grading session
 export async function createGradingSandbox(): Promise<Sandbox> {

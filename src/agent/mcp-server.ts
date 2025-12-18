@@ -8,12 +8,15 @@ import {
   executeDeploySolidity,
   executeCallContractFunction,
   executeGetContractEvents,
+  executeGitOperation,
   createGradingSandbox,
+  cleanupGitRepos,
   installDependenciesSchema,
   executeCodeSchema,
   deploySoliditySchema,
   callContractFunctionSchema,
   getContractEventsSchema,
+  gitOperationSchema,
   type GradingContext,
   // Enhanced tool descriptions
   GRADE_QUESTION_DESCRIPTION,
@@ -22,9 +25,21 @@ import {
   DEPLOY_SOLIDITY_DESCRIPTION,
   CALL_CONTRACT_FUNCTION_DESCRIPTION,
   GET_CONTRACT_EVENTS_DESCRIPTION,
+  GIT_OPERATION_DESCRIPTION,
 } from "./tools";
 import { getDb } from "../db";
 import { gradeQuestionSchema, type Homework } from "../schema";
+
+// Register cleanup handlers for git repos on process exit
+process.on("exit", cleanupGitRepos);
+process.on("SIGINT", () => {
+  cleanupGitRepos();
+  process.exit(0);
+});
+process.on("SIGTERM", () => {
+  cleanupGitRepos();
+  process.exit(0);
+});
 
 // Parse CLI arguments
 const args = process.argv.slice(2);
@@ -188,6 +203,47 @@ server.registerTool(
           2
         )}`
       : `Failed to get events: ${result.error}`;
+    return { content: [{ type: "text", text }] };
+  }
+);
+
+// Tool 7: gitOperation
+server.registerTool(
+  "gitOperation",
+  {
+    description: GIT_OPERATION_DESCRIPTION,
+    inputSchema: gitOperationSchema.shape,
+  },
+  async (args: {
+    operation:
+      | "clone"
+      | "pull"
+      | "switch-branch"
+      | "checkout"
+      | "list-branches"
+      | "list-commits";
+    repositoryUrl?: string;
+    branch?: string;
+    commitSha?: string;
+    repoPath?: string;
+  }) => {
+    const result = await executeGitOperation(args);
+    let text: string;
+    if (result.success) {
+      if (result.repoPath) {
+        text = `Git operation successful!\nRepository path: ${result.repoPath}\n${result.output || ""}`;
+      } else if (result.branches) {
+        text = `Git operation successful!\nBranches:\n${result.branches.join("\n")}`;
+      } else if (result.commits) {
+        text = `Git operation successful!\nRecent commits:\n${result.commits
+          .map((c) => `${c.sha?.slice(0, 7)} - ${c.message} (${c.author}, ${c.date})`)
+          .join("\n")}`;
+      } else {
+        text = `Git operation successful!\n${result.output || ""}`;
+      }
+    } else {
+      text = `Git operation failed: ${result.error}`;
+    }
     return { content: [{ type: "text", text }] };
   }
 );

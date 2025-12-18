@@ -199,6 +199,36 @@ For JavaScript, TypeScript, or Python code submissions:
 - DO NOT grade based on reading the code alone - execute it first
 `;
 
+export const buildGitWorkflowReminder = (config: PromptConfig) => `
+### GitHub Repository Submissions
+
+If a student provides a GitHub URL instead of inline code:
+
+**Step 1: CLONE** (Required)
+- Use ${getToolName(
+  "gitOperation",
+  config
+)} with operation="clone" and the repositoryUrl
+- This returns the local repoPath where the code is cloned
+- The cloned repository will be automatically cleaned up when grading ends
+
+**Step 2: EXPLORE** (Required)
+- Use the Grep tool (built-in for Claude Code) to explore the folder structure
+- Example: Search for file patterns like "*.sol" or "*.js" to find relevant code
+- Use the Read tool to examine specific files
+
+**Step 3: GRADE** (As usual)
+- Proceed with normal grading using the cloned code
+- For Solidity: use deploySolidity with the code from the cloned files
+- For JS/TS/Python: use executeCode with the code from the cloned files
+
+**Additional Git Operations (if needed):**
+- Use "list-branches" to see available branches
+- Use "switch-branch" to change to a different branch
+- Use "list-commits" to see commit history
+- Use "checkout" to checkout a specific commit or branch
+`;
+
 // ============================================================================
 // PROMPT BUILDERS
 // ============================================================================
@@ -236,6 +266,7 @@ export function buildUserPrompt(
     getContractEvents: getToolName("getContractEvents", config),
     executeCode: getToolName("executeCode", config),
     installDependencies: getToolName("installDependencies", config),
+    gitOperation: getToolName("gitOperation", config),
   };
 
   const toolEnforcement = `
@@ -244,6 +275,8 @@ ${buildMandatoryToolEnforcement(config)}
 ${buildSolidityWorkflowEnforcement(config)}
 
 ${buildCodeExecutionReminder(config)}
+
+${buildGitWorkflowReminder(config)}
 
 ## Available Tools Summary
 | Tool | Purpose | When to Use |
@@ -264,6 +297,7 @@ ${buildCodeExecutionReminder(config)}
 | ${
     toolNames.installDependencies
   } | Install missing packages | Before retry execution |
+| ${toolNames.gitOperation} | Clone/manage GitHub repos | When student provides GitHub URL |
 `;
 
   const fileReadInstruction = options?.submissionFilePath
