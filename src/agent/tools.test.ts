@@ -1,8 +1,13 @@
-import { describe, test, expect, beforeEach } from "bun:test";
+import { describe, test, expect, beforeEach, spyOn } from "bun:test";
 import { createInMemoryDb, type DB } from "../db";
-import { executeGradeQuestion, type GradingContext } from "./tools";
+import {
+  executeGradeQuestion,
+  executeCallContractFunction,
+  type GradingContext,
+} from "./tools";
 import * as queries from "../db/queries";
 import type { Homework } from "../schema";
+import * as solidityModule from "./solidity";
 
 // Test fixtures
 const createTestHomework = (): Homework => ({
@@ -952,5 +957,244 @@ describe("listContractFunctions ABI parsing", () => {
     expect(stateVariables).toHaveLength(0);
     expect(functions).toHaveLength(1);
     expect(functions[0]!.name).toBe("values");
+  });
+});
+
+// ============================================================================
+// executeCallContractFunction tests
+// ============================================================================
+
+describe("executeCallContractFunction", () => {
+  let db: DB;
+  let homework: Homework;
+  let gradingContext: GradingContext;
+  let gradedQuestionId: number;
+
+  const testContractAddress = "0x1234567890123456789012345678901234567890";
+  const testAbi = JSON.stringify([
+    {
+      type: "function",
+      name: "getValue",
+      inputs: [],
+      outputs: [{ name: "", type: "uint256" }],
+      stateMutability: "view",
+    },
+    {
+      type: "function",
+      name: "setValue",
+      inputs: [{ name: "_value", type: "uint256" }],
+      outputs: [],
+      stateMutability: "nonpayable",
+    },
+  ]);
+
+  beforeEach(async () => {
+    db = createInMemoryDb() as any as DB;
+
+    homework = createTestHomework();
+    const student = createTestStudent();
+
+    await queries.upsertHomework(db, homework);
+    await queries.createQuestionsForStudent(db, homework, student);
+
+    // Get the graded question ID for creating contracts
+    const grades = await queries.getStudentGrades(db, student.studentId, homework.id);
+    gradedQuestionId = grades[0]!.gradedQuestion.id;
+
+    gradingContext = {
+      db,
+      studentId: student.studentId,
+      questionIndex: 0,
+      homeworkId: homework.id,
+    };
+  });
+
+  test("should return error when ABI is not found for contract address", async () => {
+    const result = await executeCallContractFunction(
+      {
+        contractAddress: "0x0000000000000000000000000000000000000000",
+        functionName: "getValue",
+        user: "user1",
+      },
+      gradingContext
+    );
+
+    expect(result.success).toBe(false);
+    expect(result.error).toContain("ABI is not available for this contract address");
+    expect(result.result).toBeNull();
+  });
+
+  test("should lookup ABI by contract address from database", async () => {
+    // Create a contract in the database
+    await queries.createContract(db, gradedQuestionId, testContractAddress, testAbi);
+
+    // Mock callSolidityFunction to track calls
+    const mockResult = { value: 42n };
+    const callSolidityFunctionMock = spyOn(solidityModule, "callSolidityFunction").mockResolvedValue(mockResult);
+
+    try {
+      const result = await executeCallContractFunction(
+        {
+          contractAddress: testContractAddress,
+          functionName: "getValue",
+          user: "user1",
+        },
+        gradingContext
+      );
+
+      expect(result.success).toBe(true);
+      expect(result.result).toEqual(mockResult);
+      expect(callSolidityFunctionMock).toHaveBeenCalledTimes(1);
+      expect(callSolidityFunctionMock).toHaveBeenCalledWith(
+        testContractAddress,
+        "getValue",
+        testAbi,
+        "user1",
+        [],
+        undefined
+      );
+    } finally {
+      callSolidityFunctionMock.mockRestore();
+    }
+  });
+
+  test("should pass function arguments correctly", async () => {
+    await queries.createContract(db, gradedQuestionId, testContractAddress, testAbi);
+
+    const callSolidityFunctionMock = spyOn(solidityModule, "callSolidityFunction").mockResolvedValue({ success: true });
+
+    try {
+      await executeCallContractFunction(
+        {
+          contractAddress: testContractAddress,
+          functionName: "setValue",
+          user: "user2",
+          args: [123],
+        },
+        gradingContext
+      );
+
+      expect(callSolidityFunctionMock).toHaveBeenCalledWith(
+        testContractAddress,
+        "setValue",
+        testAbi,
+        "user2",
+        [123],
+        undefined
+      );
+    } finally {
+      callSolidityFunctionMock.mockRestore();
+    }
+  });
+
+  test("should pass ETH value correctly", async () => {
+    await queries.createContract(db, gradedQuestionId, testContractAddress, testAbi);
+
+    const callSolidityFunctionMock = spyOn(solidityModule, "callSolidityFunction").mockResolvedValue({ success: true });
+
+    try {
+      await executeCallContractFunction(
+        {
+          contractAddress: testContractAddress,
+          functionName: "setValue",
+          user: "user1",
+          args: [],
+          value: "1.5",
+        },
+        gradingContext
+      );
+
+      expect(callSolidityFunctionMock).toHaveBeenCalledWith(
+        testContractAddress,
+        "setValue",
+        testAbi,
+        "user1",
+        [],
+        "1.5"
+      );
+    } finally {
+      callSolidityFunctionMock.mockRestore();
+    }
+  });
+
+  test("should return error when callSolidityFunction throws", async () => {
+    await queries.createContract(db, gradedQuestionId, testContractAddress, testAbi);
+
+    const callSolidityFunctionMock = spyOn(solidityModule, "callSolidityFunction").mockRejectedValue(
+      new Error("Contract execution reverted")
+    );
+
+    try {
+      const result = await executeCallContractFunction(
+        {
+          contractAddress: testContractAddress,
+          functionName: "getValue",
+          user: "user1",
+        },
+        gradingContext
+      );
+
+      expect(result.success).toBe(false);
+      expect(result.error).toBe("Contract execution reverted");
+      expect(result.result).toBeNull();
+    } finally {
+      callSolidityFunctionMock.mockRestore();
+    }
+  });
+
+  test("should find contract by address regardless of which student deployed it", async () => {
+    // Create a different grading context (different student)
+    const anotherStudent = { studentId: "student-2", name: "Another Student", gradePerQuestion: [], totalGrade: 0 };
+    await queries.createQuestionsForStudent(db, homework, anotherStudent);
+    const anotherGrades = await queries.getStudentGrades(db, anotherStudent.studentId, homework.id);
+    const anotherGradedQuestionId = anotherGrades[0]!.gradedQuestion.id;
+
+    // Create contract under a different student's graded question
+    const differentAddress = "0xabcdef1234567890abcdef1234567890abcdef12";
+    await queries.createContract(db, anotherGradedQuestionId, differentAddress, testAbi);
+
+    const callSolidityFunctionMock = spyOn(solidityModule, "callSolidityFunction").mockResolvedValue({ found: true });
+
+    try {
+      // Use original student's context but query contract deployed by another student
+      const result = await executeCallContractFunction(
+        {
+          contractAddress: differentAddress,
+          functionName: "getValue",
+          user: "user1",
+        },
+        gradingContext // Using original student's context
+      );
+
+      // Should successfully find the contract by address
+      expect(result.success).toBe(true);
+      expect(callSolidityFunctionMock).toHaveBeenCalledTimes(1);
+    } finally {
+      callSolidityFunctionMock.mockRestore();
+    }
+  });
+
+  test("should use different user accounts", async () => {
+    await queries.createContract(db, gradedQuestionId, testContractAddress, testAbi);
+
+    const callSolidityFunctionMock = spyOn(solidityModule, "callSolidityFunction").mockResolvedValue({ success: true });
+
+    try {
+      // Test with different users
+      for (const user of ["user1", "user2", "user3", "user4", "user5", "user6"] as const) {
+        await executeCallContractFunction(
+          {
+            contractAddress: testContractAddress,
+            functionName: "getValue",
+            user,
+          },
+          gradingContext
+        );
+      }
+
+      expect(callSolidityFunctionMock).toHaveBeenCalledTimes(6);
+    } finally {
+      callSolidityFunctionMock.mockRestore();
+    }
   });
 });
