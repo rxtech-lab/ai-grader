@@ -1,6 +1,6 @@
 import type { LanguageModel } from "ai";
 import { Box, Text } from "ink";
-import type { Submission } from "../../schema";
+import type { GradeQuestion, Submission } from "../../schema";
 import { AutoModeStatus } from "./auto-mode-status";
 import { GradingHeader } from "./grading-header";
 
@@ -9,6 +9,7 @@ interface ConfirmGradeViewProps {
   totalStudents: number;
   submission: Submission;
   isAlreadyGraded: boolean;
+  currentGrades: GradeQuestion[];
   maxScore: number;
   model?: LanguageModel;
   isAutoMode: boolean;
@@ -19,10 +20,13 @@ export function ConfirmGradeView({
   totalStudents,
   submission,
   isAlreadyGraded,
+  currentGrades,
   maxScore,
   model,
   isAutoMode,
 }: ConfirmGradeViewProps) {
+  const currentScore = currentGrades.reduce((sum, g) => sum + g.score, 0);
+
   return (
     <Box flexDirection="column" padding={1}>
       <GradingHeader
@@ -30,7 +34,7 @@ export function ConfirmGradeView({
         totalStudents={totalStudents}
         studentName={submission.student.name}
         studentId={submission.student.studentId}
-        currentScore={0}
+        currentScore={currentScore}
         maxScore={maxScore}
         model={model}
       />

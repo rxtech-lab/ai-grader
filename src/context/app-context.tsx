@@ -15,7 +15,7 @@ import { getDb, ensureHomework } from "../agent/writer";
 import { createGradingSandbox } from "../agent/tools";
 import type { Homework } from "../schema";
 
-export type AppMode = "grade" | "export" | "view";
+export type AppMode = "grade" | "export" | "view" | "usage";
 
 export interface AppContextValue {
   sandboxRef: RefObject<Sandbox | null>;

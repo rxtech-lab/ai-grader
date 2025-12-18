@@ -23,6 +23,7 @@ export function ModeSelector() {
           { label: "Grade", value: "grade" },
           { label: "Export", value: "export" },
           { label: "View", value: "view" },
+          { label: "Usage", value: "usage" },
         ]}
         onSelect={handleSelect}
       />

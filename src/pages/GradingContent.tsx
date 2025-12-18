@@ -305,6 +305,7 @@ export function GradingContent({ model }: GradingContentProps) {
         totalStudents={totalStudents}
         submission={currentSubmission}
         isAlreadyGraded={isAlreadyGraded}
+        currentGrades={currentGrades}
         maxScore={maxScore}
         model={model}
         isAutoMode={isAutoMode}

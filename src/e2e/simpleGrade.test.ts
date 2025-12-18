@@ -609,4 +609,37 @@ describe("SimpleGrader E2E Tests", () => {
       instance.unmount();
     });
   });
+
+  // ============================================================================
+  // SCENARIO 10: Existing grades displayed for pre-graded students
+  // ============================================================================
+  describe("Scenario 10: Existing grades displayed for pre-graded students", () => {
+    it("should display existing scores from DB when viewing pre-graded student", async () => {
+      // Pre-grade first student with specific scores
+      await setupAlreadyGraded(db, homework, "student-1", [45, 40]);
+
+      const mockGrader = createMockGrader({ delay: 5 });
+
+      const instance = render(
+        React.createElement(SimpleGrader, {
+          db,
+          grader: mockGrader,
+          skipSandbox: true,
+          initialMode: "grade",
+          initialHomework: homework,
+          initialSubmissions: submissions,
+        })
+      );
+
+      // First student should show with existing grades displayed
+      await waitForText(instance, "Alice");
+      await waitForText(instance, "already been graded");
+
+      // The existing scores should be visible in the UI
+      // Q1: 45/50, Q2: 40/50, Total: 85/100
+      await waitForText(instance, "85/100"); // Total score from existing grades
+
+      instance.unmount();
+    });
+  });
 });

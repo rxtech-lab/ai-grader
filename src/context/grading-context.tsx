@@ -10,7 +10,11 @@ import {
 } from "react";
 import { gradeSubmission, type GraderFunction } from "../agent/grader";
 import { DB_PATH, saveGrade } from "../agent/writer";
-import { isAllQuestionsGraded, subscribeToGradedQuestion } from "../db/queries";
+import {
+  isAllQuestionsGraded,
+  subscribeToGradedQuestion,
+  getStudentGrades,
+} from "../db/queries";
 import type {
   GradeQuestion,
   GradingEvent,
@@ -313,6 +317,35 @@ export function GradingProvider({
       abortControllerRef.current = null;
     };
   }, [state, currentSubmission, homework, dbRef, abortControllerRef]);
+
+  // Load existing grades from DB when current submission changes
+  useEffect(() => {
+    const loadExistingGrades = async () => {
+      if (!currentSubmission || !homework || !dbRef.current) return;
+
+      const existingGrades = await getStudentGrades(
+        dbRef.current,
+        currentSubmission.student.studentId,
+        homework.id
+      );
+
+      if (existingGrades.length > 0) {
+        const grades: GradeQuestion[] = existingGrades
+          .filter((g) => g.gradedQuestion.gradedAt !== null)
+          .map((g) => ({
+            index: g.question.index,
+            score: g.gradedQuestion.score,
+            feedback: g.gradedQuestion.feedback || "",
+            action: "replace" as const,
+          }));
+        setCurrentGrades(grades);
+      } else {
+        setCurrentGrades([]);
+      }
+    };
+
+    loadExistingGrades();
+  }, [currentSubmission, homework, dbRef]);
 
   return (
     <GradingContext.Provider

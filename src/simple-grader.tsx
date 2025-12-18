@@ -5,9 +5,11 @@ import { AppProvider, type AppMode } from "./context/app-context";
 import { GradingProvider } from "./context/grading-context";
 import { ViewProvider } from "./context/view-context";
 import { ExportProvider } from "./context/export-context";
+import { UsageProvider } from "./context/usage-context";
 import { GradingContent } from "./pages/GradingContent";
 import { ViewContent } from "./pages/ViewContent";
 import { ExportContent } from "./pages/ExportContent";
+import { UsageContent } from "./pages/UsageContent";
 import { useAppContext } from "./hooks/use-app-context";
 import { ModeSelector } from "./pages/ModeSelector";
 import type { DB } from "./db";
@@ -50,7 +52,9 @@ export function SimpleGrader({
         >
           <ViewProvider>
             <ExportProvider>
-              <Content model={model} />
+              <UsageProvider>
+                <Content model={model} />
+              </UsageProvider>
             </ExportProvider>
           </ViewProvider>
         </GradingProvider>
@@ -73,6 +77,8 @@ function Content({ model }: SimpleGraderProps) {
       return <ViewContent />;
     case "export":
       return <ExportContent />;
+    case "usage":
+      return <UsageContent />;
     default:
       return null;
   }

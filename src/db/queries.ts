@@ -43,8 +43,8 @@ export async function* subscribeToGradedQuestion(
   db: DB,
   studentId: string,
   homeworkId: string,
-  signal?: AbortSignal,
-  pollIntervalMs: number = 500
+  signal?: AbortSignal,         
+  pollIntervalMs: number = 3000
 ): AsyncGenerator<GradedQuestionChangeEvent> {
   // Track previous state for comparison
   let previousGrades = new Map<number, GradeSnapshot>();
@@ -199,7 +199,8 @@ export async function createHomework(db: DB, homeworkSpec: Homework) {
   // Create questions from spec (top-level only)
   for (let i = 0; i < homeworkSpec.questions.length; i++) {
     const q = homeworkSpec.questions[i]!;
-    await db.insert(questions)
+    await db
+      .insert(questions)
       .values({
         homeworkId: homeworkSpec.id,
         index: i,
@@ -248,7 +249,8 @@ export async function upsertHomework(db: DB, homeworkSpec: Homework) {
 
   if (existing) {
     // Update homework metadata
-    await db.update(homeworks)
+    await db
+      .update(homeworks)
       .set({
         title: homeworkSpec.title,
         description: homeworkSpec.description,
@@ -268,13 +270,15 @@ export async function upsertHomework(db: DB, homeworkSpec: Homework) {
 
       if (existingQ) {
         // Update existing question
-        await db.update(questions)
+        await db
+          .update(questions)
           .set({ title: q.title, possibleScore: q.totalPoints })
           .where(eq(questions.id, existingQ.id))
           .run();
       } else {
         // Insert new question
-        await db.insert(questions)
+        await db
+          .insert(questions)
           .values({
             homeworkId: homeworkSpec.id,
             index: i,
@@ -495,7 +499,10 @@ export async function getContract(db: DB, contractId: number) {
   return db.select().from(contracts).where(eq(contracts.id, contractId)).get();
 }
 
-export async function getContractsByGradedQuestion(db: DB, gradedQuestionId: number) {
+export async function getContractsByGradedQuestion(
+  db: DB,
+  gradedQuestionId: number
+) {
   return db
     .select()
     .from(contracts)
@@ -626,7 +633,11 @@ export async function updateGrade(
   feedback: string
 ) {
   // Find the question
-  const question = await getQuestionByHomeworkAndIndex(db, homeworkId, questionIndex);
+  const question = await getQuestionByHomeworkAndIndex(
+    db,
+    homeworkId,
+    questionIndex
+  );
   if (!question) {
     throw new Error(
       `Question not found: homework=${homeworkId}, index=${questionIndex}`
@@ -691,7 +702,11 @@ export async function getStudentQuestionByIndex(
   questionIndex: number,
   homeworkId: string
 ): Promise<GradedQuestion | null> {
-  const question = await getQuestionByHomeworkAndIndex(db, homeworkId, questionIndex);
+  const question = await getQuestionByHomeworkAndIndex(
+    db,
+    homeworkId,
+    questionIndex
+  );
   if (!question) {
     return null;
   }
@@ -763,7 +778,10 @@ export async function calculateStudentTotalScore(
 /**
  * Calculate totals for all students with grades for a homework
  */
-export async function calculateAllStudentsTotalScores(db: DB, homeworkId: string) {
+export async function calculateAllStudentsTotalScores(
+  db: DB,
+  homeworkId: string
+) {
   const studentsWithGrades = await getStudentsWithGrades(db, homeworkId);
   const homework = await getHomework(db, homeworkId);
 
@@ -834,7 +852,11 @@ export async function getGradedQuestionId(
   questionIndex: number,
   homeworkId: string
 ): Promise<number | null> {
-  const question = await getQuestionByHomeworkAndIndex(db, homeworkId, questionIndex);
+  const question = await getQuestionByHomeworkAndIndex(
+    db,
+    homeworkId,
+    questionIndex
+  );
   if (!question) return null;
 
   const gradedQuestion = await getGradedQuestionByStudentAndQuestion(
@@ -919,7 +941,11 @@ export async function getAbiByContractAddress(
 // HOMEWORK FEEDBACK CRUD
 // ============================================================================
 
-export async function updateHomeworkFeedback(db: DB, id: number, feedback: string) {
+export async function updateHomeworkFeedback(
+  db: DB,
+  id: number,
+  feedback: string
+) {
   return db
     .update(homeworkFeedback)
     .set({ feedback })
@@ -1022,10 +1048,7 @@ export async function searchStudentsWithGrades(
       .where(
         and(
           eq(questions.homeworkId, homeworkId),
-          or(
-            like(students.name, pattern),
-            like(students.studentId, pattern)
-          )
+          or(like(students.name, pattern), like(students.studentId, pattern))
         )
       )
       .all();
@@ -1128,7 +1151,9 @@ export async function getUsage(db: DB, studentId: string, homeworkId: string) {
   return db
     .select()
     .from(usage)
-    .where(and(eq(usage.studentId, studentId), eq(usage.homeworkId, homeworkId)))
+    .where(
+      and(eq(usage.studentId, studentId), eq(usage.homeworkId, homeworkId))
+    )
     .get();
 }
 
@@ -1136,11 +1161,7 @@ export async function getUsage(db: DB, studentId: string, homeworkId: string) {
  * Get all usage records for a homework
  */
 export async function getUsageByHomework(db: DB, homeworkId: string) {
-  return db
-    .select()
-    .from(usage)
-    .where(eq(usage.homeworkId, homeworkId))
-    .all();
+  return db.select().from(usage).where(eq(usage.homeworkId, homeworkId)).all();
 }
 
 /**
@@ -1173,10 +1194,60 @@ export async function getTotalUsageByHomework(db: DB, homeworkId: string) {
 /**
  * Delete usage record
  */
-export async function deleteUsage(db: DB, studentId: string, homeworkId: string) {
+export async function deleteUsage(
+  db: DB,
+  studentId: string,
+  homeworkId: string
+) {
   return db
     .delete(usage)
-    .where(and(eq(usage.studentId, studentId), eq(usage.homeworkId, homeworkId)))
+    .where(
+      and(eq(usage.studentId, studentId), eq(usage.homeworkId, homeworkId))
+    )
     .returning()
     .get();
+}
+
+/**
+ * Get total usage aggregated across ALL homeworks
+ */
+export async function getTotalUsage(db: DB) {
+  const result = await db
+    .select({
+      totalInputTokens: sql<number>`sum(${usage.inputTokens})`,
+      totalOutputTokens: sql<number>`sum(${usage.outputTokens})`,
+      totalCacheReadTokens: sql<number>`sum(${usage.cacheReadTokens})`,
+      totalCacheCreationTokens: sql<number>`sum(${usage.cacheCreationTokens})`,
+      totalCostUsd: sql<number>`sum(${usage.totalCostUsd})`,
+      count: sql<number>`count(*)`,
+    })
+    .from(usage)
+    .get();
+
+  return {
+    totalInputTokens: result?.totalInputTokens ?? 0,
+    totalOutputTokens: result?.totalOutputTokens ?? 0,
+    totalCacheReadTokens: result?.totalCacheReadTokens ?? 0,
+    totalCacheCreationTokens: result?.totalCacheCreationTokens ?? 0,
+    totalCostUsd: result?.totalCostUsd ?? 0,
+    count: result?.count ?? 0,
+  };
+}
+
+/**
+ * Get all usage records for a homework with student info joined
+ */
+export async function getUsageByHomeworkWithStudents(
+  db: DB,
+  homeworkId: string
+) {
+  return db
+    .select({
+      usage: usage,
+      student: students,
+    })
+    .from(usage)
+    .innerJoin(students, eq(usage.studentId, students.studentId))
+    .where(eq(usage.homeworkId, homeworkId))
+    .all();
 }
