@@ -248,6 +248,23 @@ If a student provides a GitHub URL instead of inline code:
 - Use "checkout" to checkout a specific commit or branch
 `;
 
+export const buildArchiveExtractionReminder = (config: PromptConfig) => `
+### Archive File Submissions
+
+If a student submits code as a compressed archive (.zip, .tar, .tar.gz, .tgz, .tar.bz2):
+
+**Step 1: EXTRACT** (Required)
+- Use ${getToolName("extractArchive", config)} with the archivePath
+- This returns the outputPath where files are extracted
+
+**Step 2: EXPLORE** (Required)
+- Use Glob tool to find files by pattern (e.g., "**/*.sol", "**/*.js")
+- Use Read tool to examine specific files
+
+**Step 3: GRADE** (As usual)
+- Proceed with normal grading using the extracted code
+`;
+
 // ============================================================================
 // PROMPT BUILDERS
 // ============================================================================
@@ -287,6 +304,7 @@ export function buildUserPrompt(
     executeCode: getToolName("executeCode", config),
     installDependencies: getToolName("installDependencies", config),
     gitOperation: getToolName("gitOperation", config),
+    extractArchive: getToolName("extractArchive", config),
   };
 
   const toolEnforcement = `
@@ -297,6 +315,8 @@ ${buildSolidityWorkflowEnforcement(config)}
 ${buildCodeExecutionReminder(config)}
 
 ${buildGitWorkflowReminder(config)}
+
+${buildArchiveExtractionReminder(config)}
 
 ## Available Tools Summary
 | Tool | Purpose | When to Use |
@@ -323,6 +343,9 @@ ${buildGitWorkflowReminder(config)}
 | ${
     toolNames.gitOperation
   } | Clone/manage GitHub repos | When student provides GitHub URL |
+| ${
+    toolNames.extractArchive
+  } | Extract archive files | When student submits .zip/.tar files |
 `;
 
   const fileReadInstruction = options?.submissionFilePath

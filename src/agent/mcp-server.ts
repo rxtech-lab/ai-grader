@@ -10,6 +10,7 @@ import {
   executeGetContractEvents,
   executeListContractFunctions,
   executeGitOperation,
+  executeExtractArchive,
   createGradingSandbox,
   cleanupGitRepos,
   installDependenciesSchema,
@@ -19,6 +20,7 @@ import {
   getContractEventsSchema,
   listContractFunctionsSchema,
   gitOperationSchema,
+  extractArchiveSchema,
   type GradingContext,
   // Enhanced tool descriptions
   GRADE_QUESTION_DESCRIPTION,
@@ -29,6 +31,7 @@ import {
   GET_CONTRACT_EVENTS_DESCRIPTION,
   LIST_CONTRACT_FUNCTIONS_DESCRIPTION,
   GIT_OPERATION_DESCRIPTION,
+  EXTRACT_ARCHIVE_DESCRIPTION,
 } from "./tools";
 import { getDb } from "../db";
 import { gradeQuestionSchema, type Homework } from "../schema";
@@ -274,6 +277,24 @@ server.registerTool(
           result.contractAddress
         }:\n${JSON.stringify(result.functions, null, 2)}`
       : `Failed to list functions: ${result.error}`;
+    return { content: [{ type: "text", text }] };
+  }
+);
+
+// Tool 9: extractArchive
+server.registerTool(
+  "extractArchive",
+  {
+    description: EXTRACT_ARCHIVE_DESCRIPTION,
+    inputSchema: extractArchiveSchema.shape,
+  },
+  async (args: { archivePath: string; outputPath?: string }) => {
+    const result = await executeExtractArchive(args);
+    const text = result.success
+      ? `Archive extracted successfully!\nOutput path: ${result.outputPath}\n${
+          result.output || ""
+        }`
+      : `Extraction failed: ${result.error}`;
     return { content: [{ type: "text", text }] };
   }
 );

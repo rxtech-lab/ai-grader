@@ -38,6 +38,7 @@ import {
   callContractFunctionTool,
   deploySolidityTool,
   executeCodeTool,
+  extractArchiveTool,
   getContractEventsTool,
   gradeQuestionTool,
   installDependenciesTool,
@@ -82,6 +83,8 @@ async function* runGradingWithSandbox(
       callContractFunction: callContractFunctionTool(gradingContext),
       getContractEvents: getContractEventsTool(gradingContext),
       listContractFunctions: listContractFunctionsTool(gradingContext),
+      // File extraction tool
+      extractArchive: extractArchiveTool(),
     },
     stopWhen: [
       // Stop when all questions are graded (check DB for gradedAt timestamp)
@@ -184,7 +187,7 @@ async function* runGradingWithClaudeCode(
         "mcp__grading-sandbox__getContractEvents",
         "mcp__grading-sandbox__listContractFunctions",
         "mcp__grading-sandbox__gitOperation",
-        "mcp__grading-sandbox__listContractFunctions",
+        "mcp__grading-sandbox__extractArchive",
         "Glob",
         "Grep",
       ],

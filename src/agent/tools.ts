@@ -3,7 +3,7 @@ import { tool } from "ai";
 import ms from "ms";
 import z from "zod";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, dirname } from "node:path";
 import { rmSync } from "node:fs";
 import { type Homework, gradeQuestionSchema } from "../schema";
 import {
@@ -91,6 +91,11 @@ Operations:
 - checkout: Checkout a specific commit or branch
 - list-branches: List all branches in the repository
 - list-commits: List recent commits in the repository`;
+
+export const EXTRACT_ARCHIVE_DESCRIPTION = `Extract compressed archive files (zip, tar, tar.gz, tar.bz2, tgz).
+Automatically detects the archive type and uses the appropriate extraction method.
+Use this when a student submits code as a compressed archive file.
+Returns the path to the extracted folder for subsequent file operations.`;
 
 // ============================================================================
 // GIT OPERATION TOOL
@@ -336,6 +341,72 @@ export const gitOperationTool = () =>
     description: GIT_OPERATION_DESCRIPTION,
     inputSchema: gitOperationSchema,
     execute: (params) => executeGitOperation(params),
+  });
+
+// ============================================================================
+// EXTRACT ARCHIVE TOOL
+// ============================================================================
+
+// Schema for extractArchive tool
+export const extractArchiveSchema = z.object({
+  archivePath: z
+    .string()
+    .describe("The absolute path to the archive file to extract"),
+  outputPath: z
+    .string()
+    .optional()
+    .describe(
+      "Optional output directory. If not specified, extracts to same directory as archive"
+    ),
+});
+
+// Execute function for extractArchive tool
+export async function executeExtractArchive(
+  params: z.infer<typeof extractArchiveSchema>
+) {
+  const { archivePath, outputPath } = params;
+
+  const ext = archivePath.toLowerCase();
+  const outputDir = outputPath || dirname(archivePath);
+
+  try {
+    let result;
+    if (ext.endsWith(".zip")) {
+      result = await Bun.$`unzip -o ${archivePath} -d ${outputDir}`.quiet();
+    } else if (ext.endsWith(".tar.gz") || ext.endsWith(".tgz")) {
+      result = await Bun.$`tar -xzf ${archivePath} -C ${outputDir}`.quiet();
+    } else if (ext.endsWith(".tar.bz2") || ext.endsWith(".tbz2")) {
+      result = await Bun.$`tar -xjf ${archivePath} -C ${outputDir}`.quiet();
+    } else if (ext.endsWith(".tar")) {
+      result = await Bun.$`tar -xf ${archivePath} -C ${outputDir}`.quiet();
+    } else {
+      return {
+        success: false,
+        error: `Unsupported archive format: ${archivePath}. Supported: .zip, .tar, .tar.gz, .tgz, .tar.bz2, .tbz2`,
+      };
+    }
+
+    return {
+      success: result.exitCode === 0,
+      outputPath: outputDir,
+      output: result.stdout.toString(),
+      error: result.exitCode !== 0 ? result.stderr.toString() : undefined,
+    };
+  } catch (error) {
+    return {
+      success: false,
+      error: error instanceof Error ? error.message : String(error),
+    };
+  }
+}
+
+// Extract Archive Tool (Vercel AI SDK)
+export const extractArchiveTool = () =>
+  tool({
+    name: "extractArchive",
+    description: EXTRACT_ARCHIVE_DESCRIPTION,
+    inputSchema: extractArchiveSchema,
+    execute: (params) => executeExtractArchive(params),
   });
 
 // Create sandbox once per grading session
