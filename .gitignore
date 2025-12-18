@@ -44,3 +44,4 @@ submissions
 grader.*
 grade.yaml
 grade-hw2.yaml
+grade-*.yaml

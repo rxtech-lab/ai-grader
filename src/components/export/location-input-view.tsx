@@ -1,5 +1,5 @@
-import { Box, Text, useInput } from "ink";
-import TextInput from "ink-text-input";
+import { Box, Text } from "ink";
+import { PathInput } from "../path-input";
 import { useExportContext } from "../../hooks/use-export-context";
 import { ExportFooter } from "./export-footer";
 
@@ -38,7 +38,7 @@ export function LocationInputView() {
       </Box>
       <Box marginTop={1}>
         <Text>Path: </Text>
-        <TextInput value={exportPath} onChange={setExportPath} onSubmit={handleSubmit} />
+        <PathInput value={exportPath} onChange={setExportPath} onSubmit={handleSubmit} />
       </Box>
       <Box marginTop={1}>
         <Text dimColor>(Press Enter to export with current path)</Text>

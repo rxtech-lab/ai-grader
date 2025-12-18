@@ -1,5 +1,5 @@
-import { TextInput } from "@inkjs/ui";
 import { Box, Text, useInput } from "ink";
+import { PathInput } from "../path-input";
 
 interface FolderInputViewProps {
   homeworkTitle: string;
@@ -29,7 +29,7 @@ export function FolderInputView({
       {error && <Text color="red">{error}</Text>}
       <Box marginTop={1}>
         <Text>Submissions folder: </Text>
-        <TextInput onSubmit={onSubmit} placeholder="./submissions" />
+        <PathInput onSubmit={onSubmit} placeholder="./submissions" showDirectoriesOnly />
       </Box>
       <Box marginTop={1}>
         <Text dimColor>ESC to exit</Text>
