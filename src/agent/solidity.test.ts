@@ -1,4 +1,11 @@
-import { describe, test, expect, beforeAll, afterAll, beforeEach } from "bun:test";
+import {
+  describe,
+  test,
+  expect,
+  beforeAll,
+  afterAll,
+  beforeEach,
+} from "bun:test";
 import {
   compileAndDeploySolidity,
   callSolidityFunction,
@@ -19,10 +26,13 @@ describe("solidity", () => {
     }
 
     // Start Anvil subprocess
-    anvilProcess = Bun.spawn(["anvil", "--host", "127.0.0.1", "--port", "8545"], {
-      stdout: "pipe",
-      stderr: "pipe",
-    });
+    anvilProcess = Bun.spawn(
+      ["anvil", "--host", "127.0.0.1", "--port", "8545"],
+      {
+        stdout: "pipe",
+        stderr: "pipe",
+      }
+    );
 
     // Wait for Anvil to be ready
     const maxAttempts = 30;
@@ -64,7 +74,10 @@ describe("solidity", () => {
         }
       `;
 
-      const { contractAddress, abi } = await compileAndDeploySolidity(code, "user1");
+      const { contractAddress, abi } = await compileAndDeploySolidity(
+        code,
+        "user1"
+      );
 
       expect(contractAddress).toBeDefined();
       expect(contractAddress).toMatch(/^0x[a-fA-F0-9]{40}$/);
@@ -83,9 +96,9 @@ describe("solidity", () => {
           }
       `;
 
-      await expect(compileAndDeploySolidity(invalidCode, "user1")).rejects.toThrow(
-        /Solidity compilation failed/
-      );
+      await expect(
+        compileAndDeploySolidity(invalidCode, "user1")
+      ).rejects.toThrow(/Solidity compilation failed/);
     });
 
     test("should deploy with different users", async () => {
@@ -134,13 +147,28 @@ describe("solidity", () => {
       expect(contractAddress).toMatch(/^0x[a-fA-F0-9]{40}$/);
 
       // Verify constructor arguments were set correctly
-      const value = await callSolidityFunction(contractAddress, "initialValue", abi, "user1");
+      const value = await callSolidityFunction(
+        contractAddress,
+        "initialValue",
+        abi,
+        "user1"
+      );
       expect(value).toBe("42");
 
-      const name = await callSolidityFunction(contractAddress, "name", abi, "user1");
+      const name = await callSolidityFunction(
+        contractAddress,
+        "name",
+        abi,
+        "user1"
+      );
       expect(name).toBe("TestContract");
 
-      const owner = await callSolidityFunction(contractAddress, "owner", abi, "user1");
+      const owner = await callSolidityFunction(
+        contractAddress,
+        "owner",
+        abi,
+        "user1"
+      );
       expect(owner.toLowerCase()).toBe(testAddress.toLowerCase());
     });
 
@@ -173,11 +201,21 @@ describe("solidity", () => {
       expect(contractAddress).toBeDefined();
 
       // Verify array length
-      const length = await callSolidityFunction(contractAddress, "length", abi, "user1");
+      const length = await callSolidityFunction(
+        contractAddress,
+        "length",
+        abi,
+        "user1"
+      );
       expect(length).toBe("4");
 
       // Verify array values
-      const values = await callSolidityFunction(contractAddress, "getValues", abi, "user1");
+      const values = await callSolidityFunction(
+        contractAddress,
+        "getValues",
+        abi,
+        "user1"
+      );
       expect(values).toEqual(["10", "20", "30", "40"]);
     });
   });
@@ -197,8 +235,16 @@ describe("solidity", () => {
         }
       `;
 
-      const { contractAddress, abi } = await compileAndDeploySolidity(code, "user1");
-      const result = await callSolidityFunction(contractAddress, "getCount", abi, "user1");
+      const { contractAddress, abi } = await compileAndDeploySolidity(
+        code,
+        "user1"
+      );
+      const result = await callSolidityFunction(
+        contractAddress,
+        "getCount",
+        abi,
+        "user1"
+      );
 
       expect(result).toBe("42");
     });
@@ -217,14 +263,27 @@ describe("solidity", () => {
         }
       `;
 
-      const { contractAddress, abi } = await compileAndDeploySolidity(code, "user1");
+      const { contractAddress, abi } = await compileAndDeploySolidity(
+        code,
+        "user1"
+      );
 
       // Call increment
-      const txResult = await callSolidityFunction(contractAddress, "increment", abi, "user1");
+      const txResult = await callSolidityFunction(
+        contractAddress,
+        "increment",
+        abi,
+        "user1"
+      );
       expect(txResult.status).toBe("success");
 
       // Verify the count increased
-      const count = await callSolidityFunction(contractAddress, "count", abi, "user1");
+      const count = await callSolidityFunction(
+        contractAddress,
+        "count",
+        abi,
+        "user1"
+      );
       expect(count).toBe("1");
     });
 
@@ -240,8 +299,17 @@ describe("solidity", () => {
         }
       `;
 
-      const { contractAddress, abi } = await compileAndDeploySolidity(code, "user1");
-      const result = await callSolidityFunction(contractAddress, "add", abi, "user1", [10, 20]);
+      const { contractAddress, abi } = await compileAndDeploySolidity(
+        code,
+        "user1"
+      );
+      const result = await callSolidityFunction(
+        contractAddress,
+        "add",
+        abi,
+        "user1",
+        [10, 20]
+      );
 
       expect(result).toBe("30");
     });
@@ -256,7 +324,10 @@ describe("solidity", () => {
         }
       `;
 
-      const { contractAddress, abi } = await compileAndDeploySolidity(code, "user1");
+      const { contractAddress, abi } = await compileAndDeploySolidity(
+        code,
+        "user1"
+      );
 
       await expect(
         callSolidityFunction(contractAddress, "nonexistent", abi, "user1")
@@ -275,10 +346,23 @@ describe("solidity", () => {
         }
       `;
 
-      const { contractAddress, abi } = await compileAndDeploySolidity(code, "user1");
+      const { contractAddress, abi } = await compileAndDeploySolidity(
+        code,
+        "user1"
+      );
 
-      const sender1 = await callSolidityFunction(contractAddress, "getSender", abi, "user1");
-      const sender2 = await callSolidityFunction(contractAddress, "getSender", abi, "user2");
+      const sender1 = await callSolidityFunction(
+        contractAddress,
+        "getSender",
+        abi,
+        "user1"
+      );
+      const sender2 = await callSolidityFunction(
+        contractAddress,
+        "getSender",
+        abi,
+        "user2"
+      );
 
       // Different users should have different addresses
       expect(sender1).not.toBe(sender2);
@@ -304,10 +388,15 @@ describe("solidity", () => {
         }
       `;
 
-      const { contractAddress, abi } = await compileAndDeploySolidity(code, "user1");
+      const { contractAddress, abi } = await compileAndDeploySolidity(
+        code,
+        "user1"
+      );
 
       // Call setValue to emit an event
-      await callSolidityFunction(contractAddress, "setValue", abi, "user1", [100]);
+      await callSolidityFunction(contractAddress, "setValue", abi, "user1", [
+        100,
+      ]);
 
       // Get events
       const events = await getEventsFromContract(contractAddress, abi);
@@ -337,13 +426,22 @@ describe("solidity", () => {
         }
       `;
 
-      const { contractAddress, abi } = await compileAndDeploySolidity(code, "user1");
+      const { contractAddress, abi } = await compileAndDeploySolidity(
+        code,
+        "user1"
+      );
 
       await callSolidityFunction(contractAddress, "emitA", abi, "user1", [42]);
-      await callSolidityFunction(contractAddress, "emitB", abi, "user1", ["hello"]);
+      await callSolidityFunction(contractAddress, "emitB", abi, "user1", [
+        "hello",
+      ]);
 
       // Filter for only EventA
-      const eventsA = await getEventsFromContract(contractAddress, abi, "EventA");
+      const eventsA = await getEventsFromContract(
+        contractAddress,
+        abi,
+        "EventA"
+      );
 
       expect(eventsA.length).toBe(1);
       expect(eventsA[0].eventName).toBe("EventA");
@@ -363,12 +461,140 @@ describe("solidity", () => {
         }
       `;
 
-      const { contractAddress, abi } = await compileAndDeploySolidity(code, "user1");
-      await callSolidityFunction(contractAddress, "setValue", abi, "user1", [100]);
+      const { contractAddress, abi } = await compileAndDeploySolidity(
+        code,
+        "user1"
+      );
+      await callSolidityFunction(contractAddress, "setValue", abi, "user1", [
+        100,
+      ]);
 
       const events = await getEventsFromContract(contractAddress, abi);
 
       expect(events).toEqual([]);
+    });
+  });
+
+  describe("OpenZeppelin imports", () => {
+    test("should deploy ERC20 contract using OpenZeppelin", async () => {
+      const code = `
+        // SPDX-License-Identifier: MIT
+        pragma solidity ^0.8.20;
+
+        import "@openzeppelin/contracts/token/ERC20/ERC20.sol";
+
+        contract MyToken is ERC20 {
+          constructor() ERC20("MyToken", "MTK") {
+            _mint(msg.sender, 1000000 * 10 ** decimals());
+          }
+        }
+      `;
+
+      const { contractAddress, abi } = await compileAndDeploySolidity(
+        code,
+        "user1"
+      );
+
+      expect(contractAddress).toMatch(/^0x[a-fA-F0-9]{40}$/);
+
+      const name = await callSolidityFunction(
+        contractAddress,
+        "name",
+        abi,
+        "user1"
+      );
+      expect(name).toBe("MyToken");
+
+      const symbol = await callSolidityFunction(
+        contractAddress,
+        "symbol",
+        abi,
+        "user1"
+      );
+      expect(symbol).toBe("MTK");
+
+      // Verify initial supply was minted to deployer
+      const totalSupply = await callSolidityFunction(
+        contractAddress,
+        "totalSupply",
+        abi,
+        "user1"
+      );
+      expect(totalSupply).toBe("1000000000000000000000000"); // 1M tokens with 18 decimals
+    });
+
+    test("should deploy ERC721 contract using OpenZeppelin", async () => {
+      const code = `
+        // SPDX-License-Identifier: MIT
+        pragma solidity ^0.8.20;
+
+        import "@openzeppelin/contracts/token/ERC721/ERC721.sol";
+
+        contract MyNFT is ERC721 {
+          uint256 private _tokenIdCounter;
+
+          constructor() ERC721("MyNFT", "MNFT") {}
+
+          function mint(address to) public returns (uint256) {
+            uint256 tokenId = _tokenIdCounter;
+            _tokenIdCounter++;
+            _safeMint(to, tokenId);
+            return tokenId;
+          }
+        }
+      `;
+
+      const { contractAddress, abi } = await compileAndDeploySolidity(
+        code,
+        "user1"
+      );
+
+      expect(contractAddress).toMatch(/^0x[a-fA-F0-9]{40}$/);
+
+      const name = await callSolidityFunction(
+        contractAddress,
+        "name",
+        abi,
+        "user1"
+      );
+      expect(name).toBe("MyNFT");
+
+      const symbol = await callSolidityFunction(
+        contractAddress,
+        "symbol",
+        abi,
+        "user1"
+      );
+      expect(symbol).toBe("MNFT");
+    });
+
+    test("should deploy Ownable contract using OpenZeppelin", async () => {
+      const code = `
+        // SPDX-License-Identifier: MIT
+        pragma solidity ^0.8.20;
+
+        import "@openzeppelin/contracts/access/Ownable.sol";
+
+        contract MyOwnable is Ownable {
+          constructor() Ownable(msg.sender) {}
+        }
+      `;
+
+      const { contractAddress, abi } = await compileAndDeploySolidity(
+        code,
+        "user1"
+      );
+
+      expect(contractAddress).toMatch(/^0x[a-fA-F0-9]{40}$/);
+
+      // Verify owner is set correctly
+      const owner = await callSolidityFunction(
+        contractAddress,
+        "owner",
+        abi,
+        "user1"
+      );
+      expect(owner).toMatch(/^0x[a-fA-F0-9]{40}$/);
     });
   });
 
@@ -404,18 +630,36 @@ describe("solidity", () => {
       `;
 
       // Deploy as user1
-      const { contractAddress, abi } = await compileAndDeploySolidity(code, "user1");
+      const { contractAddress, abi } = await compileAndDeploySolidity(
+        code,
+        "user1"
+      );
 
       // Verify name
-      const name = await callSolidityFunction(contractAddress, "name", abi, "user1");
+      const name = await callSolidityFunction(
+        contractAddress,
+        "name",
+        abi,
+        "user1"
+      );
       expect(name).toBe("Test Token");
 
       // Verify symbol
-      const symbol = await callSolidityFunction(contractAddress, "symbol", abi, "user1");
+      const symbol = await callSolidityFunction(
+        contractAddress,
+        "symbol",
+        abi,
+        "user1"
+      );
       expect(symbol).toBe("TST");
 
       // Verify total supply
-      const totalSupply = await callSolidityFunction(contractAddress, "totalSupply", abi, "user1");
+      const totalSupply = await callSolidityFunction(
+        contractAddress,
+        "totalSupply",
+        abi,
+        "user1"
+      );
       expect(totalSupply).toBe("1000000000000000000000000");
 
       // Get user2's address by calling a helper
@@ -429,18 +673,36 @@ describe("solidity", () => {
         }
       `;
       const helper = await compileAndDeploySolidity(helperCode, "user2");
-      const user2Address = await callSolidityFunction(helper.contractAddress, "getAddress", helper.abi, "user2");
+      const user2Address = await callSolidityFunction(
+        helper.contractAddress,
+        "getAddress",
+        helper.abi,
+        "user2"
+      );
 
       // Transfer tokens from user1 to user2
       const transferAmount = "100000000000000000000"; // 100 tokens
-      await callSolidityFunction(contractAddress, "transfer", abi, "user1", [user2Address, transferAmount]);
+      await callSolidityFunction(contractAddress, "transfer", abi, "user1", [
+        user2Address,
+        transferAmount,
+      ]);
 
       // Check user2's balance
-      const user2Balance = await callSolidityFunction(contractAddress, "balanceOf", abi, "user1", [user2Address]);
+      const user2Balance = await callSolidityFunction(
+        contractAddress,
+        "balanceOf",
+        abi,
+        "user1",
+        [user2Address]
+      );
       expect(user2Balance).toBe(transferAmount);
 
       // Check Transfer event
-      const events = await getEventsFromContract(contractAddress, abi, "Transfer");
+      const events = await getEventsFromContract(
+        contractAddress,
+        abi,
+        "Transfer"
+      );
       expect(events.length).toBe(1);
       expect(events[0].args.to.toLowerCase()).toBe(user2Address.toLowerCase());
       expect(events[0].args.value).toBe(transferAmount);

@@ -1,0 +1,3 @@
+[submodule "src/contracts/open-zeppelin"]
+	path = src/contracts/open-zeppelin
+	url = https://github.com/OpenZeppelin/openzeppelin-contracts.git

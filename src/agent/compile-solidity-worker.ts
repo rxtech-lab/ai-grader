@@ -6,6 +6,48 @@
  * Output: JSON with { abi, bytecode, contractName } or { error }
  */
 import solc from "solc";
+import { join } from "path";
+import { readFileSync } from "fs";
+
+// OpenZeppelin contracts directory (relative to this worker file)
+const ozContractsDir = join(
+  import.meta.dir,
+  "..",
+  "contracts",
+  "open-zeppelin",
+  "contracts"
+);
+
+/**
+ * Import callback for solc to resolve external imports.
+ * Handles @openzeppelin/* imports and relative imports within OpenZeppelin.
+ */
+function findImports(
+  importPath: string
+): { contents: string } | { error: string } {
+  try {
+    let fullPath: string;
+
+    // Handle @openzeppelin imports
+    if (importPath.startsWith("@openzeppelin/contracts/")) {
+      const relativePath = importPath.replace("@openzeppelin/contracts/", "");
+      fullPath = join(ozContractsDir, relativePath);
+    }
+    // Handle relative imports within OpenZeppelin (e.g., "../utils/Context.sol")
+    else if (importPath.startsWith("./") || importPath.startsWith("../")) {
+      // For relative imports, resolve relative to ozContractsDir
+      fullPath = join(ozContractsDir, importPath);
+    } else {
+      return { error: `Unknown import: ${importPath}` };
+    }
+
+    // Synchronous read required by solc callback
+    const contents = readFileSync(fullPath, "utf8");
+    return { contents };
+  } catch (e) {
+    return { error: `File not found: ${importPath}` };
+  }
+}
 
 async function main() {
   try {
@@ -33,7 +75,9 @@ async function main() {
       },
     };
 
-    const output = JSON.parse(solc.compile(JSON.stringify(input)));
+    const output = JSON.parse(
+      solc.compile(JSON.stringify(input), { import: findImports })
+    );
 
     // Check for compilation errors
     if (output.errors) {
