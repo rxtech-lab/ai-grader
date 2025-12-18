@@ -900,6 +900,21 @@ export async function getLatestContractAddress(
   return contract?.address ?? null;
 }
 
+/**
+ * Get ABI by contract address directly
+ */
+export async function getAbiByContractAddress(
+  db: DB,
+  contractAddress: string
+): Promise<string | null> {
+  const contract = await db
+    .select()
+    .from(contracts)
+    .where(eq(contracts.address, contractAddress))
+    .get();
+  return contract?.abi ?? null;
+}
+
 // ============================================================================
 // HOMEWORK FEEDBACK CRUD
 // ============================================================================

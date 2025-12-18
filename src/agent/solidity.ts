@@ -6,6 +6,8 @@ import {
   Wallet,
 } from "ethers";
 import { join } from "path";
+import { readFileSync } from "fs";
+import solc from "solc";
 
 const pk1 =
   "0xac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80";
@@ -44,66 +46,130 @@ function getWallet(user: User): Wallet {
   return new Wallet(userKeys[user], provider);
 }
 
+// OpenZeppelin contracts directory
+const ozContractsDir = join(
+  import.meta.dir,
+  "..",
+  "contracts",
+  "open-zeppelin",
+  "contracts"
+);
+
 /**
- * Compile Solidity code using solc v0.8.23 via subprocess.
- * Uses a separate worker process to isolate solc's Node.js-specific code.
+ * Import callback for solc to resolve external imports.
+ * Handles @openzeppelin/* imports and relative imports within OpenZeppelin.
  */
-async function compileSolidity(code: string): Promise<{
+function findImports(
+  importPath: string
+): { contents: string } | { error: string } {
+  try {
+    let fullPath: string;
+
+    // Handle @openzeppelin imports
+    if (importPath.startsWith("@openzeppelin/contracts/")) {
+      const relativePath = importPath.replace("@openzeppelin/contracts/", "");
+      fullPath = join(ozContractsDir, relativePath);
+    }
+    // Handle relative imports within OpenZeppelin (e.g., "../utils/Context.sol")
+    else if (importPath.startsWith("./") || importPath.startsWith("../")) {
+      // For relative imports, resolve relative to ozContractsDir
+      fullPath = join(ozContractsDir, importPath);
+    } else {
+      return { error: `Unknown import: ${importPath}` };
+    }
+
+    // Synchronous read required by solc callback
+    const contents = readFileSync(fullPath, "utf8");
+    return { contents };
+  } catch (e) {
+    return { error: `File not found: ${importPath}` };
+  }
+}
+
+/**
+ * Compile Solidity code using solc.
+ * @param code - The Solidity source code
+ * @param targetContractName - Optional name of the contract to compile. If not provided, uses the first contract found.
+ */
+function compileSolidity(
+  code: string,
+  targetContractName: string | null = null
+): {
   abi: any[];
   bytecode: string;
   contractName: string;
-}> {
-  const workerPath = join(import.meta.dir, "compile-solidity-worker.ts");
-
-  // Verify worker exists
-  const workerFile = Bun.file(workerPath);
-  if (!(await workerFile.exists())) {
-    console.error(`Solidity worker not found at: ${workerPath}`);
-    throw new Error(`Solidity worker not found at: ${workerPath}`);
+} {
+  if (!code.trim()) {
+    throw new Error("No Solidity code provided");
   }
 
-  const proc = Bun.spawn(["bun", workerPath], {
-    stdin: new Blob([code]),
-    stdout: "pipe",
-    stderr: "pipe",
-  });
-
-  const [stdout, stderr] = await Promise.all([
-    new Response(proc.stdout).text(),
-    new Response(proc.stderr).text(),
-  ]);
-
-  await proc.exited;
-
-  if (!stdout.trim()) {
-    throw new Error(
-      `Solidity compilation failed (worker: ${workerPath}): ${
-        stderr || "No output"
-      }`
-    );
-  }
-
-  let result;
-  try {
-    result = JSON.parse(stdout);
-  } catch {
-    throw new Error(
-      `Failed to parse compilation output: ${stdout.slice(
-        0,
-        500
-      )}\nstderr: ${stderr}`
-    );
-  }
-
-  if (result.error) {
-    throw new Error(result.error);
-  }
-
-  return {
-    abi: result.abi,
-    bytecode: result.bytecode,
-    contractName: result.contractName,
+  const input = {
+    language: "Solidity",
+    sources: {
+      "Contract.sol": {
+        content: code,
+      },
+    },
+    settings: {
+      outputSelection: {
+        "*": {
+          "*": ["abi", "evm.bytecode.object"],
+        },
+      },
+    },
   };
+
+  const output = JSON.parse(
+    solc.compile(JSON.stringify(input), { import: findImports })
+  );
+
+  // Check for compilation errors
+  if (output.errors) {
+    const errors = output.errors.filter((e: any) => e.severity === "error");
+    if (errors.length > 0) {
+      throw new Error(
+        `Solidity compilation failed:\n${errors
+          .map((e: any) => e.formattedMessage)
+          .join("\n")}`
+      );
+    }
+  }
+
+  // Get the contracts from the output
+  const contracts = output.contracts["Contract.sol"];
+  if (!contracts) {
+    throw new Error("No contracts found in compilation output");
+  }
+
+  const availableContracts = Object.keys(contracts);
+  if (availableContracts.length === 0) {
+    throw new Error("No contract found in Solidity code");
+  }
+
+  // Select the contract to use
+  let contractName: string;
+  if (targetContractName) {
+    if (!contracts[targetContractName]) {
+      throw new Error(
+        `Contract '${targetContractName}' not found. Available contracts: ${availableContracts.join(", ")}`
+      );
+    }
+    contractName = targetContractName;
+  } else {
+    contractName = availableContracts[0]!;
+  }
+
+  const contract = contracts[contractName];
+  const abi = contract.abi;
+  const bytecode = contract.evm.bytecode.object;
+
+  if (!bytecode) {
+    throw new Error(
+      "No bytecode generated - contract may be abstract or interface"
+    );
+  }
+
+  return { abi, bytecode, contractName };
 }
 
 /**
@@ -127,12 +193,13 @@ export async function isAnvilRunning(): Promise<boolean> {
  * @returns The contract address and the ABI
  */
 export async function compileAndDeploySolidity(
+  contractName: string | null = null,
   code: string,
   user: User,
   constructorArgs: any[] = []
 ): Promise<{ contractAddress: string; abi: string }> {
   // Compile the contract
-  const { abi, bytecode } = await compileSolidity(code);
+  const { abi, bytecode } = compileSolidity(code, contractName);
 
   // Get wallet for the user
   const wallet = getWallet(user);

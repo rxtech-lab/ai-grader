@@ -18,6 +18,7 @@ import type { DB } from "../db";
 import {
   saveContractByStudent,
   getContractAbiByStudent,
+  getAbiByContractAddress,
   updateGrade,
   countGradedQuestions,
   getStudentQuestionByIndex,
@@ -69,6 +70,12 @@ export const GET_CONTRACT_EVENTS_DESCRIPTION = `VERIFICATION STEP for Solidity g
 Call this after executing state-changing functions to verify events were emitted correctly.
 Required when the homework specifies event requirements (e.g., Transfer events in ERC20).
 Optional event name filter to check specific events.`;
+
+export const LIST_CONTRACT_FUNCTIONS_DESCRIPTION = `List all available functions and state variables in a deployed smart contract.
+Call this tool after deploying a contract to see what functions are available and their signatures.
+Returns function names, parameters (with types), return types, and state mutability.
+Also returns public state variables (view functions with no inputs).
+Use this to understand the contract interface before calling specific functions.`;
 
 export const GIT_OPERATION_DESCRIPTION = `Git operations for cloning and managing student repositories.
 Use this tool when a student provides a GitHub URL instead of inline code.
@@ -479,6 +486,12 @@ export const deploySoliditySchema = z.object({
     .string()
     .describe("The complete Solidity source code to compile and deploy"),
   user: userSchema.describe("The user account to deploy from (user1-user6)"),
+  contractName: z
+    .string()
+    .optional()
+    .describe(
+      "The name of the contract to deploy. Sometimes we have multiple contracts in the same file, so we need to specify the name of the contract to deploy."
+    ),
   constructorArgs: z
     .array(z.any())
     .optional()
@@ -492,7 +505,7 @@ export async function executeDeploySolidity(
   params: z.infer<typeof deploySoliditySchema>,
   ctx: GradingContext
 ) {
-  const { code, user, constructorArgs } = params;
+  const { code, user, constructorArgs, contractName } = params;
   const { db, studentId, questionIndex, homeworkId } = ctx;
 
   // Check if Anvil is running
@@ -508,7 +521,12 @@ export async function executeDeploySolidity(
 
   try {
     const { contractAddress, abi: compiledAbi } =
-      await compileAndDeploySolidity(code, user as User, constructorArgs);
+      await compileAndDeploySolidity(
+        contractName,
+        code,
+        user as User,
+        constructorArgs
+      );
     // Save contract to database
     const savedContract = await saveContractByStudent(
       db,
@@ -627,19 +645,12 @@ export async function executeGetContractEvents(
   ctx: GradingContext
 ) {
   const { contractAddress, eventName } = params;
-  const { db, studentId, questionIndex, homeworkId } = ctx;
+  const { db } = ctx;
 
   try {
-    const abi = await getContractAbiByStudent(
-      db,
-      studentId,
-      questionIndex,
-      homeworkId
-    );
+    const abi = await getAbiByContractAddress(db, contractAddress);
     if (!abi) {
-      throw new Error(
-        "ABI is not available. Please deploy the contract first."
-      );
+      throw new Error("ABI is not available for this contract address.");
     }
     const events = await getEventsFromContract(contractAddress, abi, eventName);
 
@@ -665,6 +676,94 @@ export const getContractEventsTool = (ctx: GradingContext) =>
     description: GET_CONTRACT_EVENTS_DESCRIPTION,
     inputSchema: getContractEventsSchema,
     execute: (params) => executeGetContractEvents(params, ctx),
+  });
+
+// Schema for listContractFunctions tool
+export const listContractFunctionsSchema = z.object({
+  contractAddress: z.string().describe("The address of the deployed contract"),
+});
+
+// Execute function for listContractFunctions tool
+export async function executeListContractFunctions(
+  params: z.infer<typeof listContractFunctionsSchema>,
+  ctx: GradingContext
+) {
+  const { contractAddress } = params;
+  const { db } = ctx;
+
+  try {
+    // Use getAbiByContractAddress for direct lookup by contract address
+    const abi = await getAbiByContractAddress(db, contractAddress);
+    if (!abi) {
+      return {
+        success: false,
+        error:
+          "ABI is not available. Please deploy the contract first or check the contract address.",
+        functions: [],
+        stateVariables: [],
+      };
+    }
+
+    const parsedAbi = JSON.parse(abi);
+    const allFunctions = parsedAbi.filter(
+      (item: any) => item.type === "function"
+    );
+
+    // State variables are view/pure functions with no inputs (auto-generated getters)
+    const stateVariables = allFunctions
+      .filter(
+        (fn: any) =>
+          (fn.stateMutability === "view" || fn.stateMutability === "pure") &&
+          (!fn.inputs || fn.inputs.length === 0)
+      )
+      .map((fn: any) => ({
+        name: fn.name,
+        type: fn.outputs?.[0]?.type || "unknown",
+        outputs:
+          fn.outputs?.map((o: any) => ({ type: o.type, name: o.name })) || [],
+      }));
+
+    // Regular functions (excluding state variable getters)
+    const stateVarNames = new Set(stateVariables.map((v: any) => v.name));
+    const functions = allFunctions
+      .filter((fn: any) => !stateVarNames.has(fn.name))
+      .map((fn: any) => ({
+        name: fn.name,
+        inputs:
+          fn.inputs?.map((i: any) => ({ name: i.name, type: i.type })) || [],
+        outputs:
+          fn.outputs?.map((o: any) => ({ type: o.type, name: o.name })) || [],
+        stateMutability: fn.stateMutability,
+        signature: `${fn.name}(${
+          fn.inputs?.map((i: any) => i.type).join(",") || ""
+        })`,
+      }));
+
+    return {
+      success: true,
+      contractAddress,
+      functions,
+      stateVariables,
+      functionCount: functions.length,
+      stateVariableCount: stateVariables.length,
+    };
+  } catch (error) {
+    return {
+      success: false,
+      error: error instanceof Error ? error.message : String(error),
+      functions: [],
+      stateVariables: [],
+    };
+  }
+}
+
+// Tool 6: List Contract Functions (Vercel AI SDK)
+export const listContractFunctionsTool = (ctx: GradingContext) =>
+  tool({
+    name: "listContractFunctions",
+    description: LIST_CONTRACT_FUNCTIONS_DESCRIPTION,
+    inputSchema: listContractFunctionsSchema,
+    execute: (params) => executeListContractFunctions(params, ctx),
   });
 
 // Execute function for gradeQuestion tool

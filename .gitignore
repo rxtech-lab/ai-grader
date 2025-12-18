@@ -32,6 +32,9 @@ report.[0-9]_.[0-9]_.[0-9]_.[0-9]_.json
 
 # Finder (MacOS) folder config
 .DS_Store
+
+# Downloaded contracts (run bun generate:contracts to download)
+src/contracts/
 .env
 submissions
 *.pdf

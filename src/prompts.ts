@@ -159,6 +159,11 @@ For ALL Solidity code submissions, you MUST follow this exact workflow:
 - This validates syntax and compilation
 - Note the returned contract address for subsequent calls
 
+**Step 1.5: LIST FUNCTIONS** (Optional but recommended)
+- Call ${getToolName("listContractFunctions", config)} to see available functions
+- This helps understand what functions can be tested
+- Returns function names, parameters, return types, and state mutability
+
 **Step 2: TEST FUNCTIONS** (Required)
 - Call ${getToolName(
   "callContractFunction",
@@ -274,6 +279,7 @@ export function buildUserPrompt(
     deploySolidity: getToolName("deploySolidity", config),
     callContractFunction: getToolName("callContractFunction", config),
     getContractEvents: getToolName("getContractEvents", config),
+    listContractFunctions: getToolName("listContractFunctions", config),
     executeCode: getToolName("executeCode", config),
     installDependencies: getToolName("installDependencies", config),
     gitOperation: getToolName("gitOperation", config),
@@ -303,6 +309,9 @@ ${buildGitWorkflowReminder(config)}
 | ${
     toolNames.getContractEvents
   } | Check emitted events | After calling functions (Step 3) |
+| ${
+    toolNames.listContractFunctions
+  } | List contract functions | After deploying Solidity (optional) |
 | ${toolNames.executeCode} | Run JS/TS/Python code | All coding questions |
 | ${
     toolNames.installDependencies

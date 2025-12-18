@@ -41,6 +41,7 @@ import {
   getContractEventsTool,
   gradeQuestionTool,
   installDependenciesTool,
+  listContractFunctionsTool,
   type GradingContext,
 } from "./tools";
 import { tryReturn } from "../utils/try";
@@ -80,6 +81,7 @@ async function* runGradingWithSandbox(
       deploySolidity: deploySolidityTool(gradingContext),
       callContractFunction: callContractFunctionTool(gradingContext),
       getContractEvents: getContractEventsTool(gradingContext),
+      listContractFunctions: listContractFunctionsTool(gradingContext),
     },
     stopWhen: [
       // Stop when all questions are graded (check DB for gradedAt timestamp)
@@ -180,7 +182,9 @@ async function* runGradingWithClaudeCode(
         "mcp__grading-sandbox__deploySolidity",
         "mcp__grading-sandbox__callContractFunction",
         "mcp__grading-sandbox__getContractEvents",
+        "mcp__grading-sandbox__listContractFunctions",
         "mcp__grading-sandbox__gitOperation",
+        "mcp__grading-sandbox__listContractFunctions",
         "Glob",
         "Grep",
       ],

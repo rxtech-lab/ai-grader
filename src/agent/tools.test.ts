@@ -593,3 +593,364 @@ describe("countGradedQuestions", () => {
     expect(count).toBe(3);
   });
 });
+
+// ============================================================================
+// listContractFunctions ABI parsing tests
+// ============================================================================
+
+describe("listContractFunctions ABI parsing", () => {
+  // Helper function that mirrors the parsing logic in executeListContractFunctions
+  function parseAbiForFunctionsAndStateVariables(abi: any[]) {
+    const allFunctions = abi.filter((item: any) => item.type === "function");
+
+    // State variables are view/pure functions with no inputs (auto-generated getters)
+    const stateVariables = allFunctions
+      .filter(
+        (fn: any) =>
+          (fn.stateMutability === "view" || fn.stateMutability === "pure") &&
+          (!fn.inputs || fn.inputs.length === 0)
+      )
+      .map((fn: any) => ({
+        name: fn.name,
+        type: fn.outputs?.[0]?.type || "unknown",
+        outputs:
+          fn.outputs?.map((o: any) => ({ type: o.type, name: o.name })) || [],
+      }));
+
+    // Regular functions (excluding state variable getters)
+    const stateVarNames = new Set(stateVariables.map((v: any) => v.name));
+    const functions = allFunctions
+      .filter((fn: any) => !stateVarNames.has(fn.name))
+      .map((fn: any) => ({
+        name: fn.name,
+        inputs:
+          fn.inputs?.map((i: any) => ({ name: i.name, type: i.type })) || [],
+        outputs:
+          fn.outputs?.map((o: any) => ({ type: o.type, name: o.name })) || [],
+        stateMutability: fn.stateMutability,
+        signature: `${fn.name}(${
+          fn.inputs?.map((i: any) => i.type).join(",") || ""
+        })`,
+      }));
+
+    return { functions, stateVariables };
+  }
+
+  test("should identify simple state variables", () => {
+    const abi = [
+      {
+        type: "function",
+        name: "value",
+        inputs: [],
+        outputs: [{ name: "", type: "uint256" }],
+        stateMutability: "view",
+      },
+      {
+        type: "function",
+        name: "owner",
+        inputs: [],
+        outputs: [{ name: "", type: "address" }],
+        stateMutability: "view",
+      },
+    ];
+
+    const { functions, stateVariables } =
+      parseAbiForFunctionsAndStateVariables(abi);
+
+    expect(stateVariables).toHaveLength(2);
+    expect(stateVariables[0]!.name).toBe("value");
+    expect(stateVariables[0]!.type).toBe("uint256");
+    expect(stateVariables[1]!.name).toBe("owner");
+    expect(stateVariables[1]!.type).toBe("address");
+    expect(functions).toHaveLength(0);
+  });
+
+  test("should identify regular functions with inputs", () => {
+    const abi = [
+      {
+        type: "function",
+        name: "transfer",
+        inputs: [
+          { name: "to", type: "address" },
+          { name: "amount", type: "uint256" },
+        ],
+        outputs: [{ name: "", type: "bool" }],
+        stateMutability: "nonpayable",
+      },
+      {
+        type: "function",
+        name: "balanceOf",
+        inputs: [{ name: "account", type: "address" }],
+        outputs: [{ name: "", type: "uint256" }],
+        stateMutability: "view",
+      },
+    ];
+
+    const { functions, stateVariables } =
+      parseAbiForFunctionsAndStateVariables(abi);
+
+    expect(stateVariables).toHaveLength(0);
+    expect(functions).toHaveLength(2);
+    expect(functions[0]!.name).toBe("transfer");
+    expect(functions[0]!.signature).toBe("transfer(address,uint256)");
+    expect(functions[1]!.name).toBe("balanceOf");
+    expect(functions[1]!.signature).toBe("balanceOf(address)");
+  });
+
+  test("should separate state variables from functions in mixed ABI", () => {
+    const abi = [
+      // State variable getter (no inputs, view)
+      {
+        type: "function",
+        name: "totalSupply",
+        inputs: [],
+        outputs: [{ name: "", type: "uint256" }],
+        stateMutability: "view",
+      },
+      // State variable getter (no inputs, view)
+      {
+        type: "function",
+        name: "name",
+        inputs: [],
+        outputs: [{ name: "", type: "string" }],
+        stateMutability: "view",
+      },
+      // Regular function (has inputs)
+      {
+        type: "function",
+        name: "transfer",
+        inputs: [
+          { name: "to", type: "address" },
+          { name: "amount", type: "uint256" },
+        ],
+        outputs: [{ name: "", type: "bool" }],
+        stateMutability: "nonpayable",
+      },
+      // Regular view function (has inputs - not a state variable getter)
+      {
+        type: "function",
+        name: "balanceOf",
+        inputs: [{ name: "account", type: "address" }],
+        outputs: [{ name: "", type: "uint256" }],
+        stateMutability: "view",
+      },
+      // State-changing function
+      {
+        type: "function",
+        name: "mint",
+        inputs: [
+          { name: "to", type: "address" },
+          { name: "amount", type: "uint256" },
+        ],
+        outputs: [],
+        stateMutability: "nonpayable",
+      },
+      // Event (should be ignored)
+      {
+        type: "event",
+        name: "Transfer",
+        inputs: [
+          { indexed: true, name: "from", type: "address" },
+          { indexed: true, name: "to", type: "address" },
+          { indexed: false, name: "value", type: "uint256" },
+        ],
+      },
+    ];
+
+    const { functions, stateVariables } =
+      parseAbiForFunctionsAndStateVariables(abi);
+
+    // State variables: totalSupply, name (view with no inputs)
+    expect(stateVariables).toHaveLength(2);
+    expect(stateVariables.map((v) => v.name).sort()).toEqual([
+      "name",
+      "totalSupply",
+    ]);
+
+    // Functions: transfer, balanceOf, mint (have inputs or are state-changing)
+    expect(functions).toHaveLength(3);
+    expect(functions.map((f) => f.name).sort()).toEqual([
+      "balanceOf",
+      "mint",
+      "transfer",
+    ]);
+  });
+
+  test("should handle pure functions with no inputs as state variables", () => {
+    const abi = [
+      {
+        type: "function",
+        name: "CONSTANT_VALUE",
+        inputs: [],
+        outputs: [{ name: "", type: "uint256" }],
+        stateMutability: "pure",
+      },
+    ];
+
+    const { functions, stateVariables } =
+      parseAbiForFunctionsAndStateVariables(abi);
+
+    expect(stateVariables).toHaveLength(1);
+    expect(stateVariables[0]!.name).toBe("CONSTANT_VALUE");
+    expect(functions).toHaveLength(0);
+  });
+
+  test("should handle complex output types for state variables", () => {
+    const abi = [
+      {
+        type: "function",
+        name: "structValue",
+        inputs: [],
+        outputs: [
+          { name: "a", type: "uint256" },
+          { name: "b", type: "string" },
+        ],
+        stateMutability: "view",
+      },
+    ];
+
+    const { stateVariables } = parseAbiForFunctionsAndStateVariables(abi);
+
+    expect(stateVariables).toHaveLength(1);
+    expect(stateVariables[0]!.name).toBe("structValue");
+    expect(stateVariables[0]!.type).toBe("uint256"); // First output type
+    expect(stateVariables[0]!.outputs).toHaveLength(2);
+  });
+
+  test("should handle empty ABI", () => {
+    const abi: any[] = [];
+
+    const { functions, stateVariables } =
+      parseAbiForFunctionsAndStateVariables(abi);
+
+    expect(stateVariables).toHaveLength(0);
+    expect(functions).toHaveLength(0);
+  });
+
+  test("should handle ABI with only events and constructor", () => {
+    const abi = [
+      {
+        type: "constructor",
+        inputs: [{ name: "initialOwner", type: "address" }],
+      },
+      {
+        type: "event",
+        name: "Transfer",
+        inputs: [
+          { indexed: true, name: "from", type: "address" },
+          { indexed: true, name: "to", type: "address" },
+        ],
+      },
+    ];
+
+    const { functions, stateVariables } =
+      parseAbiForFunctionsAndStateVariables(abi);
+
+    expect(stateVariables).toHaveLength(0);
+    expect(functions).toHaveLength(0);
+  });
+
+  test("should correctly format function signatures", () => {
+    const abi = [
+      {
+        type: "function",
+        name: "approve",
+        inputs: [
+          { name: "spender", type: "address" },
+          { name: "amount", type: "uint256" },
+        ],
+        outputs: [{ name: "", type: "bool" }],
+        stateMutability: "nonpayable",
+      },
+      {
+        type: "function",
+        name: "transferFrom",
+        inputs: [
+          { name: "from", type: "address" },
+          { name: "to", type: "address" },
+          { name: "amount", type: "uint256" },
+        ],
+        outputs: [{ name: "", type: "bool" }],
+        stateMutability: "nonpayable",
+      },
+    ];
+
+    const { functions } = parseAbiForFunctionsAndStateVariables(abi);
+
+    expect(functions[0]!.signature).toBe("approve(address,uint256)");
+    expect(functions[1]!.signature).toBe("transferFrom(address,address,uint256)");
+  });
+
+  test("should include stateMutability for functions", () => {
+    const abi = [
+      {
+        type: "function",
+        name: "deposit",
+        inputs: [],
+        outputs: [],
+        stateMutability: "payable",
+      },
+      {
+        type: "function",
+        name: "withdraw",
+        inputs: [{ name: "amount", type: "uint256" }],
+        outputs: [],
+        stateMutability: "nonpayable",
+      },
+    ];
+
+    const { functions } = parseAbiForFunctionsAndStateVariables(abi);
+
+    // deposit has no inputs but is payable, so it's a function not a state variable
+    expect(functions).toHaveLength(2);
+    expect(functions[0]!.name).toBe("deposit");
+    expect(functions[0]!.stateMutability).toBe("payable");
+    expect(functions[1]!.name).toBe("withdraw");
+    expect(functions[1]!.stateMutability).toBe("nonpayable");
+  });
+
+  test("should handle mapping getters (view functions with inputs)", () => {
+    // When you have `mapping(address => uint256) public balances;`
+    // Solidity generates a getter with an input parameter
+    const abi = [
+      {
+        type: "function",
+        name: "balances",
+        inputs: [{ name: "", type: "address" }],
+        outputs: [{ name: "", type: "uint256" }],
+        stateMutability: "view",
+      },
+    ];
+
+    const { functions, stateVariables } =
+      parseAbiForFunctionsAndStateVariables(abi);
+
+    // Mapping getters have inputs, so they're treated as regular functions
+    expect(stateVariables).toHaveLength(0);
+    expect(functions).toHaveLength(1);
+    expect(functions[0]!.name).toBe("balances");
+    expect(functions[0]!.signature).toBe("balances(address)");
+  });
+
+  test("should handle array getters (view functions with uint256 input)", () => {
+    // When you have `uint256[] public values;`
+    // Solidity generates a getter with an index input
+    const abi = [
+      {
+        type: "function",
+        name: "values",
+        inputs: [{ name: "", type: "uint256" }],
+        outputs: [{ name: "", type: "uint256" }],
+        stateMutability: "view",
+      },
+    ];
+
+    const { functions, stateVariables } =
+      parseAbiForFunctionsAndStateVariables(abi);
+
+    // Array getters have inputs, so they're treated as regular functions
+    expect(stateVariables).toHaveLength(0);
+    expect(functions).toHaveLength(1);
+    expect(functions[0]!.name).toBe("values");
+  });
+});

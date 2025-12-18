@@ -8,6 +8,7 @@ import {
   executeDeploySolidity,
   executeCallContractFunction,
   executeGetContractEvents,
+  executeListContractFunctions,
   executeGitOperation,
   createGradingSandbox,
   cleanupGitRepos,
@@ -16,6 +17,7 @@ import {
   deploySoliditySchema,
   callContractFunctionSchema,
   getContractEventsSchema,
+  listContractFunctionsSchema,
   gitOperationSchema,
   type GradingContext,
   // Enhanced tool descriptions
@@ -25,6 +27,7 @@ import {
   DEPLOY_SOLIDITY_DESCRIPTION,
   CALL_CONTRACT_FUNCTION_DESCRIPTION,
   GET_CONTRACT_EVENTS_DESCRIPTION,
+  LIST_CONTRACT_FUNCTIONS_DESCRIPTION,
   GIT_OPERATION_DESCRIPTION,
 } from "./tools";
 import { getDb } from "../db";
@@ -231,12 +234,19 @@ server.registerTool(
     let text: string;
     if (result.success) {
       if (result.repoPath) {
-        text = `Git operation successful!\nRepository path: ${result.repoPath}\n${result.output || ""}`;
+        text = `Git operation successful!\nRepository path: ${
+          result.repoPath
+        }\n${result.output || ""}`;
       } else if (result.branches) {
-        text = `Git operation successful!\nBranches:\n${result.branches.join("\n")}`;
+        text = `Git operation successful!\nBranches:\n${result.branches.join(
+          "\n"
+        )}`;
       } else if (result.commits) {
         text = `Git operation successful!\nRecent commits:\n${result.commits
-          .map((c) => `${c.sha?.slice(0, 7)} - ${c.message} (${c.author}, ${c.date})`)
+          .map(
+            (c) =>
+              `${c.sha?.slice(0, 7)} - ${c.message} (${c.author}, ${c.date})`
+          )
           .join("\n")}`;
       } else {
         text = `Git operation successful!\n${result.output || ""}`;
@@ -244,6 +254,26 @@ server.registerTool(
     } else {
       text = `Git operation failed: ${result.error}`;
     }
+    return { content: [{ type: "text", text }] };
+  }
+);
+
+// Tool 8: listContractFunctions
+server.registerTool(
+  "listContractFunctions",
+  {
+    description: LIST_CONTRACT_FUNCTIONS_DESCRIPTION,
+    inputSchema: listContractFunctionsSchema.shape,
+  },
+  async (args: { contractAddress: string }) => {
+    const result = await executeListContractFunctions(args, gradingContext);
+    const text = result.success
+      ? `Found ${result.functionCount} functions and ${
+          result.stateVariableCount
+        } state variables in contract ${
+          result.contractAddress
+        }:\n${JSON.stringify(result.functions, null, 2)}`
+      : `Failed to list functions: ${result.error}`;
     return { content: [{ type: "text", text }] };
   }
 );

@@ -14,8 +14,9 @@
     "typescript": "^5"
   },
   "scripts": {
-    "test": "vitest run",
+    "test": "bun test",
     "generate": "pnpm run src/generate.ts",
+    "generate:contracts": "bun scripts/generate-contracts.ts",
     "start": "CLAUDE_CODE_STREAM_CLOSE_TIMEOUT=30000000 pnpm run src/index.ts",
     "db:generate": "bunx drizzle-kit generate",
     "db:migrate": "bunx drizzle-kit migrate",

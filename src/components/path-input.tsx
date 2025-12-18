@@ -100,7 +100,10 @@ export function PathInput({
   // Handle Tab or Right Arrow for autocomplete
   useInput((_input, key) => {
     if ((key.tab || key.rightArrow) && suggestion) {
-      setValue(value + suggestion);
+      const newValue = value + suggestion;
+      // Hide suggestions first before applying autocomplete
+      setSuggestion("");
+      setValue(newValue);
       // Force TextInput to re-mount so cursor moves to end
       setInputKey((k) => k + 1);
     }

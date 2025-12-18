@@ -75,6 +75,7 @@ describe("solidity", () => {
       `;
 
       const { contractAddress, abi } = await compileAndDeploySolidity(
+        null,
         code,
         "user1"
       );
@@ -96,9 +97,59 @@ describe("solidity", () => {
           }
       `;
 
-      await expect(
-        compileAndDeploySolidity(invalidCode, "user1")
+      expect(
+        compileAndDeploySolidity(null, invalidCode, "user1")
       ).rejects.toThrow(/Solidity compilation failed/);
+    });
+
+    test("should be able to deploy a contract with a specific name", async () => {
+      const code = `
+        // SPDX-License-Identifier: MIT
+        pragma solidity ^0.8.0;
+
+        interface ISimpleStorage {
+          function setValue(uint256 _value) external;
+          function getValue() external view returns (uint256);
+        }
+
+        contract SimpleStorage is ISimpleStorage {
+          uint256 public value;
+
+          function setValue(uint256 _value) public override {
+            value = _value;
+          }
+
+          function getValue() public view override returns (uint256) {
+            return value;
+          }
+        }
+      `;
+
+      const { contractAddress, abi } = await compileAndDeploySolidity(
+        "SimpleStorage",
+        code,
+        "user1"
+      );
+
+      expect(contractAddress).toBeDefined();
+      expect(contractAddress).toMatch(/^0x[a-fA-F0-9]{40}$/);
+      expect(abi).toBeDefined();
+      expect(JSON.parse(abi)).toBeArray();
+    });
+
+    test("should throw error if contract name is not found", async () => {
+      const code = `
+        // SPDX-License-Identifier: MIT
+        pragma solidity ^0.8.0;
+
+        contract SimpleStorage {
+          uint256 public value;
+        }
+      `;
+
+      expect(
+        compileAndDeploySolidity("InvalidContract", code, "user1")
+      ).rejects.toThrow(/Contract 'InvalidContract' not found/);
     });
 
     test("should deploy with different users", async () => {
@@ -111,8 +162,8 @@ describe("solidity", () => {
         }
       `;
 
-      const result1 = await compileAndDeploySolidity(code, "user1");
-      const result2 = await compileAndDeploySolidity(code, "user2");
+      const result1 = await compileAndDeploySolidity(null, code, "user1");
+      const result2 = await compileAndDeploySolidity(null, code, "user2");
 
       // Different deployments should have different addresses
       expect(result1.contractAddress).not.toBe(result2.contractAddress);
@@ -138,6 +189,7 @@ describe("solidity", () => {
 
       const testAddress = "0x70997970C51812dc3A010C7d01b50e0d17dc79C8";
       const { contractAddress, abi } = await compileAndDeploySolidity(
+        null,
         code,
         "user1",
         [42, "TestContract", testAddress]
@@ -193,6 +245,7 @@ describe("solidity", () => {
       `;
 
       const { contractAddress, abi } = await compileAndDeploySolidity(
+        null,
         code,
         "user1",
         [[10, 20, 30, 40]]
@@ -236,6 +289,7 @@ describe("solidity", () => {
       `;
 
       const { contractAddress, abi } = await compileAndDeploySolidity(
+        null,
         code,
         "user1"
       );
@@ -264,6 +318,7 @@ describe("solidity", () => {
       `;
 
       const { contractAddress, abi } = await compileAndDeploySolidity(
+        null,
         code,
         "user1"
       );
@@ -300,6 +355,7 @@ describe("solidity", () => {
       `;
 
       const { contractAddress, abi } = await compileAndDeploySolidity(
+        null,
         code,
         "user1"
       );
@@ -325,6 +381,7 @@ describe("solidity", () => {
       `;
 
       const { contractAddress, abi } = await compileAndDeploySolidity(
+        null,
         code,
         "user1"
       );
@@ -347,6 +404,7 @@ describe("solidity", () => {
       `;
 
       const { contractAddress, abi } = await compileAndDeploySolidity(
+        null,
         code,
         "user1"
       );
@@ -389,6 +447,7 @@ describe("solidity", () => {
       `;
 
       const { contractAddress, abi } = await compileAndDeploySolidity(
+        null,
         code,
         "user1"
       );
@@ -427,6 +486,7 @@ describe("solidity", () => {
       `;
 
       const { contractAddress, abi } = await compileAndDeploySolidity(
+        null,
         code,
         "user1"
       );
@@ -462,6 +522,7 @@ describe("solidity", () => {
       `;
 
       const { contractAddress, abi } = await compileAndDeploySolidity(
+        null,
         code,
         "user1"
       );
@@ -491,6 +552,7 @@ describe("solidity", () => {
       `;
 
       const { contractAddress, abi } = await compileAndDeploySolidity(
+        null,
         code,
         "user1"
       );
@@ -545,6 +607,7 @@ describe("solidity", () => {
       `;
 
       const { contractAddress, abi } = await compileAndDeploySolidity(
+        null,
         code,
         "user1"
       );
@@ -581,6 +644,7 @@ describe("solidity", () => {
       `;
 
       const { contractAddress, abi } = await compileAndDeploySolidity(
+        null,
         code,
         "user1"
       );
@@ -631,6 +695,7 @@ describe("solidity", () => {
 
       // Deploy as user1
       const { contractAddress, abi } = await compileAndDeploySolidity(
+        null,
         code,
         "user1"
       );
@@ -672,7 +737,7 @@ describe("solidity", () => {
           }
         }
       `;
-      const helper = await compileAndDeploySolidity(helperCode, "user2");
+      const helper = await compileAndDeploySolidity(null, helperCode, "user2");
       const user2Address = await callSolidityFunction(
         helper.contractAddress,
         "getAddress",
