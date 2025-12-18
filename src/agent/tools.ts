@@ -17,7 +17,6 @@ import {
 import type { DB } from "../db";
 import {
   saveContractByStudent,
-  getContractAbiByStudent,
   getAbiByContractAddress,
   updateGrade,
   countGradedQuestions,
@@ -583,18 +582,13 @@ export async function executeCallContractFunction(
   ctx: GradingContext
 ) {
   const { contractAddress, functionName, user, args = [], value } = params;
-  const { db, studentId, questionIndex, homeworkId } = ctx;
+  const { db } = ctx;
 
   try {
-    const abi = await getContractAbiByStudent(
-      db,
-      studentId,
-      questionIndex,
-      homeworkId
-    );
+    const abi = await getAbiByContractAddress(db, contractAddress);
     if (!abi) {
       throw new Error(
-        "ABI is not available. Please deploy the contract first."
+        "ABI is not available for this contract address. Please deploy the contract first or verify the address is correct."
       );
     }
     const result = await callSolidityFunction(

@@ -54,6 +54,7 @@ For each coding question, you will receive:
    - Use the callContractFunction tool to test contract functions with various inputs
    - Use the getContractEvents tool to verify events were emitted correctly
    - If Anvil is not running, grade based on static analysis of the code
+   - Use the listContractFunctions tool to list the functions and state variables of the contract before calling the functions to verify the functions are correct.
    - Check for common vulnerabilities (reentrancy, overflow, access control)
    - Use different users (user1-user6) to test multi-party scenarios (e.g., token transfers between accounts)
 
@@ -160,7 +161,10 @@ For ALL Solidity code submissions, you MUST follow this exact workflow:
 - Note the returned contract address for subsequent calls
 
 **Step 1.5: LIST FUNCTIONS** (Optional but recommended)
-- Call ${getToolName("listContractFunctions", config)} to see available functions
+- Call ${getToolName(
+  "listContractFunctions",
+  config
+)} to see available functions
 - This helps understand what functions can be tested
 - Returns function names, parameters, return types, and state mutability
 
@@ -316,7 +320,9 @@ ${buildGitWorkflowReminder(config)}
 | ${
     toolNames.installDependencies
   } | Install missing packages | Before retry execution |
-| ${toolNames.gitOperation} | Clone/manage GitHub repos | When student provides GitHub URL |
+| ${
+    toolNames.gitOperation
+  } | Clone/manage GitHub repos | When student provides GitHub URL |
 `;
 
   const fileReadInstruction = options?.submissionFilePath
