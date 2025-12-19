@@ -855,16 +855,20 @@ export async function executeGradeQuestion(
     throw new Error(`Graded question not found for index: ${index}`);
   }
   let currentScore = currentGradedQuestion?.score ?? 0;
+  let currentFeedback = currentGradedQuestion?.feedback ?? "";
 
   switch (action) {
     case "append":
       currentScore += score;
+      currentFeedback += `\n${feedback}`;
       break;
     case "replace":
       currentScore = score;
+      currentFeedback = feedback;
       break;
     case "deduct":
       currentScore -= score;
+      currentFeedback += `\n${feedback}`;
       break;
   }
 
@@ -882,7 +886,7 @@ export async function executeGradeQuestion(
     index,
     ctx.homeworkId,
     currentScore,
-    feedback
+    currentFeedback
   );
 
   // Count total graded questions

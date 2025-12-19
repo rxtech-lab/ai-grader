@@ -35,6 +35,10 @@ export interface ViewContextValue {
   setOriginalScore: Dispatch<SetStateAction<number>>;
   maxScore: number;
   setMaxScore: Dispatch<SetStateAction<number>>;
+  studentListIndex: number;
+  setStudentListIndex: Dispatch<SetStateAction<number>>;
+  studentListScrollOffset: number;
+  setStudentListScrollOffset: Dispatch<SetStateAction<number>>;
   goBack: () => void;
 }
 
@@ -70,11 +74,15 @@ export function ViewProvider({
   const [editScore, setEditScore] = useState("");
   const [originalScore, setOriginalScore] = useState(0);
   const [maxScore, setMaxScore] = useState(0);
+  const [studentListIndex, setStudentListIndex] = useState(0);
+  const [studentListScrollOffset, setStudentListScrollOffset] = useState(0);
   const goBack = useCallback(() => {
     switch (state) {
       case "student_list":
         setSelectedHomework(null);
         setSearchQuery("");
+        setStudentListIndex(0);
+        setStudentListScrollOffset(0);
         setState("select_homework");
         break;
       case "student_detail":
@@ -118,6 +126,10 @@ export function ViewProvider({
         setOriginalScore,
         maxScore,
         setMaxScore,
+        studentListIndex,
+        setStudentListIndex,
+        studentListScrollOffset,
+        setStudentListScrollOffset,
         goBack,
       }}
     >

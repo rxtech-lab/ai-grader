@@ -133,6 +133,9 @@ export function StudentDetailView() {
     (sum, g) => sum + g.question.possibleScore,
     0
   );
+  const weightedScore = totalPossible > 0
+    ? Math.round((totalScore / totalPossible) * (selectedHomework?.totalPoints ?? 0) * 10) / 10
+    : 0;
 
   return (
     <Box flexDirection="column" padding={1}>
@@ -140,7 +143,7 @@ export function StudentDetailView() {
         Student: {student.name} ({student.studentId})
       </Text>
       <Text dimColor>
-        Total Score: {totalScore}/{totalPossible}
+        Total Score: {totalScore}/{totalPossible} (HW: {weightedScore}/{selectedHomework.totalPoints})
       </Text>
 
       {/* Homework Feedback Section */}

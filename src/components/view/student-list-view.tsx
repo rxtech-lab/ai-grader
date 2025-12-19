@@ -24,10 +24,11 @@ export function StudentListView() {
     setIsSearching,
     setSelectedStudentId,
     setState,
+    studentListIndex,
+    setStudentListIndex,
+    studentListScrollOffset,
+    setStudentListScrollOffset,
   } = useViewContext();
-
-  const [selectedIndex, setSelectedIndex] = useState(0);
-  const [scrollOffset, setScrollOffset] = useState(0);
   const [debouncedQuery, setDebouncedQuery] = useState(searchQuery);
   const [studentsWithGrades, setStudentsWithGrades] = useState<StudentWithGrades[]>([]);
 
@@ -70,40 +71,45 @@ export function StudentListView() {
       const totalScore = sw.grades.reduce((sum, g) => sum + g.score, 0);
       const totalPossible = sw.grades.reduce((sum, g) => sum + g.possibleScore, 0);
       const isGraded = sw.grades.every((g) => g.gradedAt !== null);
+      const weightedScore = totalPossible > 0
+        ? Math.round((totalScore / totalPossible) * selectedHomework.totalPoints * 10) / 10
+        : 0;
 
       return {
         studentId: sw.student.studentId,
         name: sw.student.name,
         totalScore,
         totalPossible,
+        weightedScore,
         isGraded,
       };
     });
   }, [studentsWithGrades, selectedHomework]);
 
-  // Reset selected index and scroll offset when students change
+  // Clamp selected index to valid bounds when students list changes
   useEffect(() => {
-    setSelectedIndex(0);
-    setScrollOffset(0);
-  }, [students.length]);
+    if (students.length > 0 && studentListIndex >= students.length) {
+      setStudentListIndex(students.length - 1);
+    }
+  }, [students.length, studentListIndex, setStudentListIndex]);
 
   // Auto-scroll to keep selected item visible
   useEffect(() => {
-    if (selectedIndex < scrollOffset) {
-      setScrollOffset(selectedIndex);
-    } else if (selectedIndex >= scrollOffset + MAX_VISIBLE_ROWS) {
-      setScrollOffset(selectedIndex - MAX_VISIBLE_ROWS + 1);
+    if (studentListIndex < studentListScrollOffset) {
+      setStudentListScrollOffset(studentListIndex);
+    } else if (studentListIndex >= studentListScrollOffset + MAX_VISIBLE_ROWS) {
+      setStudentListScrollOffset(studentListIndex - MAX_VISIBLE_ROWS + 1);
     }
-  }, [selectedIndex, scrollOffset]);
+  }, [studentListIndex, studentListScrollOffset, setStudentListScrollOffset]);
 
   // Handle keyboard navigation
   useInput((input, key) => {
     if (key.upArrow) {
-      setSelectedIndex((prev) => Math.max(0, prev - 1));
+      setStudentListIndex((prev) => Math.max(0, prev - 1));
     } else if (key.downArrow) {
-      setSelectedIndex((prev) => Math.min(students.length - 1, prev + 1));
+      setStudentListIndex((prev) => Math.min(students.length - 1, prev + 1));
     } else if (key.return && students.length > 0) {
-      const selected = students[selectedIndex];
+      const selected = students[studentListIndex];
       if (selected) {
         setSelectedStudentId(selected.studentId);
         setState("student_detail");
@@ -133,6 +139,9 @@ export function StudentListView() {
           <Box width={15}>
             <Text bold>Total Score</Text>
           </Box>
+          <Box width={12}>
+            <Text bold>HW Score</Text>
+          </Box>
           <Box width={10}>
             <Text bold>Graded</Text>
           </Box>
@@ -150,10 +159,10 @@ export function StudentListView() {
             </Box>
           ) : (
             students
-              .slice(scrollOffset, scrollOffset + MAX_VISIBLE_ROWS)
+              .slice(studentListScrollOffset, studentListScrollOffset + MAX_VISIBLE_ROWS)
               .map((student, i) => {
-                const actualIndex = scrollOffset + i;
-                const isSelected = actualIndex === selectedIndex;
+                const actualIndex = studentListScrollOffset + i;
+                const isSelected = actualIndex === studentListIndex;
                 return (
                   <Box key={student.studentId}>
                     <Box width={3}>
@@ -172,6 +181,11 @@ export function StudentListView() {
                     <Box width={15}>
                       <Text color={isSelected ? "cyan" : undefined}>
                         {student.totalScore}/{student.totalPossible}
+                      </Text>
+                    </Box>
+                    <Box width={12}>
+                      <Text color={isSelected ? "cyan" : undefined}>
+                        {student.weightedScore}/{selectedHomework.totalPoints}
                       </Text>
                     </Box>
                     <Box width={10}>
