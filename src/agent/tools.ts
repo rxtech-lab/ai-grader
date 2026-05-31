@@ -568,6 +568,12 @@ export const deploySoliditySchema = z.object({
     .describe(
       "Optional array of constructor arguments to pass to the contract"
     ),
+  viaIR: z
+    .boolean()
+    .optional()
+    .describe(
+      "Enable IR-based code generator. Helps with 'Stack too deep' errors and can produce more optimized bytecode."
+    ),
 });
 
 // Execute function for deploySolidity tool
@@ -575,7 +581,7 @@ export async function executeDeploySolidity(
   params: z.infer<typeof deploySoliditySchema>,
   ctx: GradingContext
 ) {
-  const { code, user, constructorArgs, contractName } = params;
+  const { code, user, constructorArgs, contractName, viaIR } = params;
   const { db, studentId, questionIndex, homeworkId } = ctx;
 
   // Check if Anvil is running
@@ -595,7 +601,8 @@ export async function executeDeploySolidity(
         contractName,
         code,
         user as User,
-        constructorArgs
+        constructorArgs,
+        viaIR ?? false
       );
     // Save contract to database
     const savedContract = await saveContractByStudent(

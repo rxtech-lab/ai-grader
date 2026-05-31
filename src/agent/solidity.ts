@@ -93,7 +93,8 @@ function findImports(
  */
 function compileSolidity(
   code: string,
-  targetContractName: string | null = null
+  targetContractName: string | null = null,
+  viaIR: boolean = false
 ): {
   abi: any[];
   bytecode: string;
@@ -111,6 +112,7 @@ function compileSolidity(
       },
     },
     settings: {
+      viaIR,
       outputSelection: {
         "*": {
           "*": ["abi", "evm.bytecode.object"],
@@ -196,10 +198,11 @@ export async function compileAndDeploySolidity(
   contractName: string | null = null,
   code: string,
   user: User,
-  constructorArgs: any[] = []
+  constructorArgs: any[] = [],
+  viaIR: boolean = false
 ): Promise<{ contractAddress: string; abi: string }> {
   // Compile the contract
-  const { abi, bytecode } = compileSolidity(code, contractName);
+  const { abi, bytecode } = compileSolidity(code, contractName, viaIR);
 
   // Get wallet for the user
   const wallet = getWallet(user);

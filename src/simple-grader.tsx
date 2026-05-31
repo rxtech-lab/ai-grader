@@ -1,3 +1,4 @@
+import { useState, useMemo } from "react";
 import type { LanguageModel } from "ai";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { GraderFunction } from "./agent/grader";
@@ -12,6 +13,8 @@ import { ExportContent } from "./pages/ExportContent";
 import { UsageContent } from "./pages/UsageContent";
 import { useAppContext } from "./hooks/use-app-context";
 import { ModeSelector } from "./pages/ModeSelector";
+import { ModelSelector } from "./pages/ModelSelector";
+import { createModel } from "./models";
 import type { DB } from "./db";
 import type { Homework, Submission } from "./schema";
 
@@ -26,6 +29,8 @@ interface SimpleGraderProps {
   skipSandbox?: boolean;
   /** Initial mode for testing (skips mode selector) */
   initialMode?: AppMode;
+  /** Pre-selected model key (skips the TUI model picker) */
+  initialModelKey?: string;
   /** Initial homework for testing (skips input_spec state) */
   initialHomework?: Homework;
   /** Initial submissions for testing (skips input_folder state) */
@@ -33,14 +38,33 @@ interface SimpleGraderProps {
 }
 
 export function SimpleGrader({
-  model,
+  model: modelProp,
   db,
   grader,
   skipSandbox,
   initialMode,
+  initialModelKey,
   initialHomework,
   initialSubmissions,
 }: SimpleGraderProps) {
+  // Track the chosen model key. undefined => the TUI picker hasn't run yet.
+  const [modelKey, setModelKey] = useState<string | undefined>(initialModelKey);
+
+  // An explicit model prop (tests) or initialMode (tests) skips the picker.
+  const skipPicker = modelProp !== undefined || initialMode !== undefined;
+  const needsPicker = !skipPicker && modelKey === undefined;
+
+  const model = useMemo(
+    () => (modelProp !== undefined ? modelProp : modelKey ? createModel(modelKey) : undefined),
+    [modelProp, modelKey]
+  );
+
+  if (needsPicker) {
+    return (
+      <ModelSelector onSelect={setModelKey} initialKey={initialModelKey} />
+    );
+  }
+
   return (
     <QueryClientProvider client={queryClient}>
       <AppProvider db={db} skipSandbox={skipSandbox} initialMode={initialMode}>
