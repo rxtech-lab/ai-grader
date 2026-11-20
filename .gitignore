@@ -1,4 +1,4 @@
-# dependencies (bun install)
+# Local files from the previous Bun version
 node_modules
 
 # output
@@ -33,9 +33,8 @@ report.[0-9]_.[0-9]_.[0-9]_.[0-9]_.json
 # Finder (MacOS) folder config
 .DS_Store
 
-# Downloaded contracts (run bun generate:contracts to download)
+# Local submissions, credentials, databases and exports
 src/contracts/
-.env
 submissions
 *.pdf
 *.csv
@@ -44,7 +43,11 @@ submissions
 !*.test.ts
 *.db
 *.xlsx
-grader.*
+/ai-grader
+/grader
+*.db-shm
+*.db-wal
+*.db-journal
 grade.yaml
 grade-hw2.yaml
 grade-*.yaml

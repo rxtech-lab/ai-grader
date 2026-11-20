@@ -6,11 +6,11 @@
         "hooks": [
           {
             "type": "command",
-            "command": "bun tsc --noEmit"
+            "command": "go vet ./..."
           },
           {
             "type": "command",
-            "command": "bun test"
+            "command": "go test ./..."
           }
         ]
       }
