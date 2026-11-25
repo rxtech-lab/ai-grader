@@ -22,13 +22,20 @@ as existing gradebooks, so those files and databases can be opened in place.
 
 | Table | Key columns | Purpose |
 | --- | --- | --- |
-| `students` | `student_id`, `name` | Roster of students |
-| `homeworks` | `id`, `title`, `description`, `total_points`, `spec` | One row per homework with the full rubric stored as JSON |
+| `students` | `student_id`, `name` | Original submission identities used by grade records |
+| `student_profiles` | Student ID, first and last name, display name, email | Imported profile shared across class memberships |
+| `homeworks` | `id`, `title`, `display_title`, `description`, `total_points`, `spec`, `is_deleted` | Full rubric, optional gradebook display name, and soft-delete flag. Existing gradebooks gain these columns on open with all records active. |
+| `workspace_specs` | Workspace directory, homework ID | Associates a rubric created in the terminal with its launch folder for the spec picker |
 | `questions` | `id`, `homework_id`, `index`, `title`, `possible_score` | Top-level questions, unique by homework and zero-based rubric position |
 | `graded_questions` | `id`, `student_id`, `question_id`, `score`, `feedback`, `graded_at` | One score and feedback entry per student and question |
 | `homework_feedback` | `id`, `homework_id`, `student_id`, `feedback` | Overall feedback, unique per student and homework |
 | `contracts` | `id`, `graded_question_id`, `address`, `abi` | Contract records retained for compatibility with existing gradebooks |
 | `usage` | `id`, `homework_id`, `student_id`, token counts, `total_cost_usd`, `model` | Usage for the saved run, unique per student and homework |
+| `group_submission_members` | Homework ID, student ID, submission key, filename, evidence | Links each individual grade to its shared hand-in and records how the agent identified the member. One credited member holds usage for the shared turn. |
+| `classes`, `class_members` | Class ID, member position, official name and optional student ID | Reusable CSV rosters in import order |
+| `class_offerings` | Class ID, course number, term, year | One roster per course number, term, and year |
+| `homework_classes`, `homework_roster_matches` | Homework ID, class ID, submission student ID, member position | Class selection and one-to-one matches for a homework. Grades keep their original student keys. |
+| `saved_exports` | ID, name, plan | Named export recipes containing the selected offerings, homework filters, and normalization rules |
 
 New grade placeholders start with a null `graded_at`. Each saved grade receives
 a timestamp, so a score of zero still counts toward completion. A student is
@@ -48,5 +55,7 @@ types in `internal/grader/types.go`.
   and usage in one transaction.
 - **`Homeworks` and `Records`** provide the data used by the review, export,
   and usage screens. `Records` also reports completion for automatic grading.
+- **`BuildExport`** reads a snapshot of the selected class gradebooks and
+  calculates virtual scores in the returned report. It leaves saved scores intact.
 - **`UpdateScore`** applies a manual edit within the question's point limit
   and records the grading timestamp.

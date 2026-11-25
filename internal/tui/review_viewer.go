@@ -1,0 +1,223 @@
+package tui
+
+import (
+	"context"
+	"fmt"
+	"maps"
+	"path/filepath"
+	"slices"
+	"strconv"
+
+	tea "github.com/charmbracelet/bubbletea"
+	"github.com/sirily11/ai-grader/internal/agent"
+	"github.com/sirily11/ai-grader/internal/grader"
+	"github.com/sirily11/ai-grader/internal/viewer"
+)
+
+// The browser session belongs to the batch and survives manual and auto advance.
+type reviewViewer struct {
+	server      *viewer.Server
+	note        string
+	interrupted string
+	reason      string
+}
+
+type viewerEditMsg struct {
+	server *viewer.Server
+	edit   viewer.Edit
+}
+
+func waitViewerEdit(s *viewer.Server) tea.Cmd {
+	return func() tea.Msg {
+		edit, ok := <-s.Edits
+		if !ok {
+			return nil
+		}
+		return viewerEditMsg{s, edit}
+	}
+}
+
+func (m *model) viewerStudents() []viewer.Student {
+	var students []viewer.Student
+	seen := map[string]bool{}
+	matched := map[int]bool{}
+	byID := map[string]grader.Record{}
+	groups := map[string][]grader.Record{}
+	for _, r := range m.records {
+		byID[r.Student.ID] = r
+		if r.GroupKey != "" {
+			groups[r.GroupKey] = append(groups[r.GroupKey], r)
+		}
+	}
+	add := func(pos int, r grader.Record) {
+		students = append(students, viewer.Student{ID: r.Student.ID, Name: studentLabel(r.Student), Submission: pos,
+			Evidence: r.MemberEvidence, Feedback: r.Feedback, Grades: slices.Clone(r.Grades)})
+		seen[r.Student.ID] = true
+		if index, ok := m.class.Matches[r.Student.ID]; ok {
+			matched[index] = true
+		}
+	}
+	for i, sub := range m.queue {
+		if m.hw.GroupWork {
+			members := groups[sub.GroupKey()]
+			if len(members) == 0 {
+				students = append(students, viewer.Student{ID: fmt.Sprintf("\x1egroup/%d", i), Name: filepath.Base(sub.Path), Submission: i})
+			}
+			for _, r := range members {
+				add(i, r)
+			}
+			continue
+		}
+		r, ok := byID[sub.Student.ID]
+		if !ok {
+			r.Student = sub.Student
+		}
+		add(i, r)
+	}
+	for _, r := range m.records {
+		if !seen[r.Student.ID] {
+			add(-1, r)
+		}
+	}
+	for i, member := range m.class.Members {
+		if !matched[i] && !seen[member.ID] {
+			students = append(students, viewer.Student{ID: fmt.Sprintf("\x1eroster/%d", i), Name: studentLabel(member), Submission: -1})
+		}
+	}
+	return students
+}
+
+func (m *model) viewerLive() viewer.Live {
+	live := viewer.Live{Submission: min(m.current, len(m.queue)-1), Phase: "ready", Drawings: maps.Clone(m.liveDrawings), Question: m.liveQuestion}
+	switch {
+	case m.isGrading():
+		live.Phase = "grading"
+		if m.busy == cancelGradingLabel {
+			live.Phase = "canceling"
+		}
+	case m.viewer.interrupted != "":
+		live.Phase, live.Detail = m.viewer.interrupted, m.viewer.reason
+	case m.page == review:
+		live.Phase = "review"
+	case m.page == finished:
+		live.Phase = "finished"
+	}
+	for i := range m.hw.Questions {
+		if g, ok := m.liveGrades[i]; ok {
+			live.Grades = append(live.Grades, g)
+		}
+	}
+	for _, e := range m.gradingLog {
+		line := viewer.Line{Kind: "status", Text: e.text}
+		switch e.kind {
+		case agent.EventReasoning:
+			line.Kind = "summary"
+		case agent.EventMessage:
+			line.Kind = "message"
+		case agent.EventAnnotation:
+			line.Kind = "mark"
+		case agent.EventGrade:
+			i, _ := strconv.Atoi(e.text)
+			if i < 0 || i >= len(m.hw.Questions) {
+				continue
+			}
+			q, g := m.hw.Questions[i], m.liveGrades[i]
+			line.Kind, line.Text = "grade", fmt.Sprintf("Q%d · %s · %g/%g", i+1, q.Title, g.Score, q.TotalPoints)
+			if g.Score < q.TotalPoints {
+				line.Kind = "deduction"
+				line.Text += " · " + g.LossLabel(q.TotalPoints) + "\n" + g.LossComment(q.TotalPoints)
+			}
+		}
+		live.Log = append(live.Log, line)
+	}
+	return live
+}
+
+func (m *model) publishViewer(refreshRoster bool) {
+	if s := m.viewer.server; s != nil {
+		var students []viewer.Student
+		if refreshRoster {
+			students = m.viewerStudents()
+		}
+		s.Publish(m.viewerLive(), students)
+	}
+}
+
+func (m *model) openReviewViewer() tea.Cmd {
+	var wait tea.Cmd
+	if m.viewer.server == nil {
+		files := make([][]string, len(m.queue))
+		for i, sub := range m.queue {
+			files[i] = sub.Files()
+		}
+		db, hwID := m.db, m.hw.GradebookID()
+		server, err := viewer.Start(m.ctx, viewer.Session{
+			Title: m.hw.GradebookTitle(), Homework: m.hw, Students: m.viewerStudents(), Submissions: files, Live: m.viewerLive(),
+			Save: func(ctx context.Context, studentID string, index int, score float64) error {
+				return db.UpdateScore(ctx, hwID, studentID, index, score)
+			},
+			SaveAnnotations: func(ctx context.Context, id string, i int, a grader.PDFAnnotations) error {
+				return db.UpdateAnnotations(ctx, hwID, id, i, a)
+			},
+		})
+		if err != nil {
+			m.viewer.note = "Could not open the grading page: " + err.Error()
+			return nil
+		}
+		m.viewer.server, wait = server, waitViewerEdit(server)
+	}
+	url := m.viewer.server.URL
+	m.viewer.note = "Review page open at " + url
+	if err := m.openBrowser(url); err != nil {
+		m.viewer.note = "Open " + url + " in your browser"
+	}
+	return wait
+}
+
+func (m *model) closeViewer() {
+	if m.viewer.server != nil {
+		m.viewer.server.Close()
+	}
+	m.viewer = reviewViewer{}
+}
+
+// applyViewerEdit mirrors a browser score change in the review and gradebook.
+func (m *model) applyViewerEdit(e viewer.Edit) {
+	g, ok := m.viewer.server.SavedGrade(e.StudentID, e.Index)
+	if !ok {
+		return
+	}
+	scoreChanged := false
+	set := func(grades []grader.Grade) {
+		for i := range grades {
+			if grades[i].Index == e.Index {
+				scoreChanged = scoreChanged || grades[i].Score != g.Score
+				grades[i] = g
+			}
+		}
+	}
+	if !m.hw.GroupWork && m.current < len(m.queue) && m.queue[m.current].Student.ID == e.StudentID {
+		set(m.result.Grades)
+	}
+	for i := range m.result.Members {
+		if m.result.Members[i].Student.ID == e.StudentID {
+			set(m.result.Members[i].Grades)
+		}
+	}
+	name := ""
+	for i := range m.records {
+		if m.records[i].Student.ID == e.StudentID {
+			set(m.records[i].Grades)
+			name = studentLabel(m.records[i].Student) + " · "
+		}
+	}
+	total := 0.0
+	if e.Index >= 0 && e.Index < len(m.hw.Questions) {
+		total = m.hw.Questions[e.Index].TotalPoints
+	}
+	if scoreChanged {
+		m.viewer.note = fmt.Sprintf("%sQ%d changed to %g/%g in the browser", name, e.Index+1, g.Score, total)
+	} else {
+		m.viewer.note = fmt.Sprintf("%sQ%d annotation updated in the browser", name, e.Index+1)
+	}
+}

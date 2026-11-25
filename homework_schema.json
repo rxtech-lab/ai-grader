@@ -12,6 +12,24 @@
     "description": {
       "type": "string"
     },
+    "groupWork": {
+      "type": "boolean",
+      "default": false,
+      "description": "Grade a shared hand-in once and record a rubric result for each evidenced group member."
+    },
+    "courseNumber": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Course number for the class offering, such as MSBD5017."
+    },
+    "term": {
+      "enum": ["Fall", "Spring", "Summer", "Winter"]
+    },
+    "year": {
+      "type": "integer",
+      "minimum": 1000,
+      "maximum": 9999
+    },
     "questions": {
       "type": "array",
       "items": {
@@ -30,6 +48,11 @@
     "totalPoints"
   ],
   "additionalProperties": false,
+  "dependentRequired": {
+    "courseNumber": ["term", "year"],
+    "term": ["courseNumber", "year"],
+    "year": ["courseNumber", "term"]
+  },
   "$defs": {
     "__schema0": {
       "type": "object",

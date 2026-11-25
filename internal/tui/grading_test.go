@@ -1,0 +1,299 @@
+package tui
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/http"
+	"strings"
+	"testing"
+	"time"
+
+	tea "github.com/charmbracelet/bubbletea"
+	"github.com/sirily11/ai-grader/internal/agent"
+	"github.com/sirily11/ai-grader/internal/grader"
+	"github.com/sirily11/ai-grader/internal/viewer"
+)
+
+type liveOutputProvider struct{ updates <-chan string }
+
+func TestActiveQuestionAndDeductionReasons(t *testing.T) {
+	m, _ := fixture(t)
+	m.hw.Questions = []grader.Question{{Title: "A", TotalPoints: 2}, {Title: "B", TotalPoints: 4}, {Title: "C", TotalPoints: 4}}
+	m.liveGrades = map[int]grader.Grade{}
+	m.liveDrawings = map[int]grader.PDFAnnotations{}
+	m.applyGradingUpdate(gradingUpdate{event: agent.Event{Kind: agent.EventQuestion, Grade: grader.Grade{Index: 2}}})
+	if board := m.scoreboard(42, 3); !strings.Contains(board, "Q3") || !strings.Contains(board, "Grading") || !strings.Contains(board, "0/3 graded") {
+		t.Fatal("offscreen active question was not visible", board)
+	}
+	zero, two := 0.0, 2.0
+	g := grader.Grade{Index: 2, Score: 2, Feedback: "The original question feedback.", Annotations: grader.PDFAnnotations{
+		{Part: "(a)", Deducted: &zero, Note: "Lengthy praise."},
+		{Part: "(b)(ii)", Deducted: &two, Note: "Units are missing."},
+	}}
+	m.applyGradingUpdate(gradingUpdate{event: agent.Event{Kind: agent.EventAnnotation, Grade: grader.Grade{Index: 2, Annotations: g.Annotations}}})
+	live := m.viewerLive()
+	if live.Question == nil || *live.Question != 2 || len(live.Grades) != 0 || !strings.Contains(live.Log[len(live.Log)-1].Text, "Units are missing.") {
+		t.Fatalf("live feedback before scoring: %+v", live)
+	}
+	m.applyGradingUpdate(gradingUpdate{event: agent.Event{Kind: agent.EventGrade, Grade: g}})
+	for _, s := range []string{strings.Join(m.gradingLines(76), "\n"), strings.Join(m.assessmentLines([]grader.Grade{g}, "", 76), "\n"), m.viewerLive().Log[2].Text} {
+		if !strings.Contains(s, "2 points deducted") || !strings.Contains(s, "(b)(ii)") || !strings.Contains(s, "Units are missing.") || strings.Contains(s, "Lengthy praise.") {
+			t.Fatal(s)
+		}
+	}
+	g.Score = 1
+	if g.LossComment(4) != g.Feedback {
+		t.Fatal("a partial allocation hid other reasons")
+	}
+}
+
+func (p liveOutputProvider) Grade(ctx context.Context, _ agent.Request, progress func(string)) (grader.Result, error) {
+	for {
+		select {
+		case <-ctx.Done():
+			return grader.Result{}, ctx.Err()
+		case text, ok := <-p.updates:
+			if !ok {
+				return grader.Result{Grades: []grader.Grade{{Index: 0, Score: 6, Feedback: "Reasoned answer."}}}, nil
+			}
+			progress(text)
+		}
+	}
+}
+
+func TestGradeFollowsLiveOutput(t *testing.T) {
+	m, _ := fixture(t)
+	ctx, cancel := context.WithTimeout(m.ctx, 5*time.Second)
+	defer cancel()
+	m.ctx = ctx
+	updates := make(chan string)
+	m.provider = liveOutputProvider{updates}
+	m.show(ready)
+	m.Update(tea.WindowSizeMsg{Width: 56, Height: 21})
+	batch := key(m, tea.KeyEnter)().(tea.BatchMsg)
+	completion := make(chan tea.Msg, 1)
+	workerDone := make(chan struct{})
+	go func() {
+		defer close(workerDone)
+		completion <- batch[0]()
+	}()
+	defer func() {
+		cancel()
+		<-workerDone
+	}()
+	wait := batch[1]
+	show := func(text string) string {
+		t.Helper()
+		select {
+		case updates <- text:
+		case <-ctx.Done():
+			t.Fatal("grading provider stopped reading progress")
+		}
+		if wait == nil {
+			t.Fatal("grading stopped listening for progress")
+		}
+		msg := wait()
+		if msg == nil {
+			t.Fatal("grading progress did not arrive")
+		}
+		_, wait = m.Update(msg)
+		if m.busy != gradingLabel || m.page != ready {
+			t.Fatalf("grading ended before the provider finished:\n%s", m.View())
+		}
+		return m.View()
+	}
+	assertDifferentRows := func(view, first, second string) {
+		t.Helper()
+		firstIndex, secondIndex := strings.Index(view, first), strings.Index(view, second)
+		if firstIndex < 0 || secondIndex <= firstIndex || !strings.Contains(view[firstIndex:secondIndex], "\n") {
+			t.Fatalf("expected %q above %q in:\n%s", first, second, view)
+		}
+	}
+	assertDifferentRows(show("First paragraph\nSecond paragraph"), "First paragraph", "Second paragraph")
+	assertDifferentRows(show("Wrapping starts "+strings.Repeat("word ", 12)+"wrapping ends"), "Wrapping starts", "wrapping ends")
+	var view string
+	for step := 1; step <= 24; step++ {
+		view = show(fmt.Sprintf("Progress %02d", step))
+	}
+	assertDifferentRows(view, "Progress 23", "Progress 24")
+	if strings.Contains(view, "Progress 01") {
+		t.Fatalf("the oldest update should scroll out of view:\n%s", view)
+	}
+	key(m, tea.KeyUp)
+	view = m.View()
+	if !strings.Contains(view, "Progress 23") || strings.Contains(view, "Progress 24") {
+		t.Fatalf("Up should move the viewport away from the latest update:\n%s", view)
+	}
+	view = show("Progress 25")
+	if !strings.Contains(view, "Progress 23") || strings.Contains(view, "Progress 24") || strings.Contains(view, "Progress 25") {
+		t.Fatalf("new progress should leave the scrolled viewport in place:\n%s", view)
+	}
+	key(m, tea.KeyEnd)
+	assertDifferentRows(m.View(), "Progress 24", "Progress 25")
+	assertDifferentRows(show("Progress 26"), "Progress 25", "Progress 26")
+	close(updates)
+	select {
+	case msg := <-completion:
+		m.Update(msg)
+	case <-ctx.Done():
+		t.Fatal("grading did not complete after the provider finished")
+	}
+	if m.page != review || !strings.Contains(m.View(), "Reasoned answer.") {
+		t.Fatalf("grading should finish in the review screen:\n%s", m.View())
+	}
+}
+
+type streamingProvider struct{ release chan struct{} }
+
+func (p streamingProvider) Grade(ctx context.Context, req agent.Request, progress func(string)) (grader.Result, error) {
+	progress("Grading submission")
+	req.Events(agent.Event{Kind: agent.EventReasoning, ItemID: "r1", Text: "Checking the "})
+	req.Events(agent.Event{Kind: agent.EventReasoning, ItemID: "r1", Text: "derivation"})
+	if err := req.Events(agent.Event{Kind: agent.EventGrade, Grade: grader.Grade{Index: 0, Score: 7, Feedback: "Mostly right."}}); err != nil {
+		return grader.Result{}, err
+	}
+	select {
+	case <-p.release:
+	case <-ctx.Done():
+		return grader.Result{}, ctx.Err()
+	}
+	return grader.Result{}, errors.New("provider stopped")
+}
+
+func TestGradeShowsAndPersistsLiveQuestionGrades(t *testing.T) {
+	m, _ := fixture(t)
+	release := make(chan struct{})
+	m.provider = streamingProvider{release}
+	m.show(ready)
+	m.Update(tea.WindowSizeMsg{Width: 120, Height: 30})
+	batch := key(m, tea.KeyEnter)().(tea.BatchMsg)
+	completion := make(chan tea.Msg, 1)
+	go func() { completion <- batch[0]() }()
+	wait := batch[1]
+	var url string
+	m.openBrowser = func(address string) error { url = address; return nil }
+	letter(m, "o")
+	defer m.closeViewer()
+	for i := 0; i < 4; i++ { // Status, two reasoning fragments, and the grade.
+		_, wait = m.Update(wait())
+	}
+	view := m.View()
+	snapshot := readViewer(t, url)
+	if snapshot.Live.Phase != "grading" || len(snapshot.Live.Grades) != 1 || snapshot.Live.Question == nil || *snapshot.Live.Question != 0 || snapshot.Live.Log[1].Text != "Checking the derivation" {
+		t.Fatalf("browser did not receive the active turn: %+v", snapshot.Live)
+	}
+	for _, want := range []string{"Live output", "Checking the derivation", "Recorded Q1 Question · 7/10", "1/1 graded"} {
+		if !strings.Contains(view, want) {
+			t.Fatalf("missing %q in:\n%s", want, view)
+		}
+	}
+	records, err := m.db.Records(m.ctx, m.hw.ID)
+	if err != nil || len(records) == 0 || records[0].Student.ID != "1" || len(records[0].Grades) != 1 || records[0].Grades[0].Score != 7 {
+		t.Fatalf("live grade was not saved: %+v %v", records, err)
+	}
+	close(release)
+	m.Update(<-completion)
+	if m.message != "provider stopped" {
+		t.Fatalf("expected provider error, got %q", m.message)
+	}
+	snapshot = readViewer(t, url)
+	if snapshot.Live.Phase != "error" || snapshot.Students[0].Grades[0].Score != 7 {
+		t.Fatalf("partial result lost after interruption: %+v", snapshot)
+	}
+}
+
+type browserSnapshot struct {
+	Live     viewer.Live
+	Students []viewer.Student
+}
+
+func readViewer(t *testing.T, url string) browserSnapshot {
+	t.Helper()
+	r, err := http.Get(url + "api/session")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer r.Body.Close()
+	var s browserSnapshot
+	if err := json.NewDecoder(r.Body).Decode(&s); err != nil {
+		t.Fatal(err)
+	}
+	return s
+}
+
+func TestGradePageArrowsBrowseQueueAndMoveBrowser(t *testing.T) {
+	m, provider := fixture(t)
+	m.queue[0].Path = "Alex_1_answer.pdf"
+	m.queue[0].AdditionalPaths = []string{"Alex_1_notes.txt"}
+	m.queue[1].Path = "Blair_2.pdf"
+	m.show(ready)
+	m.cursor = 1
+	var url string
+	m.openBrowser = func(address string) error { url = address; return nil }
+	letter(m, "o")
+	defer m.closeViewer()
+	key(m, tea.KeyLeft)
+	if m.current != 0 || m.cursor != 1 {
+		t.Fatal("left at the first student should keep the selected upload")
+	}
+	key(m, tea.KeyRight)
+	key(m, tea.KeyRight)
+	s := readViewer(t, url)
+	if m.current != 1 || m.page != ready || m.cursor != 0 || s.Live.Submission != 1 || s.Students[1].ID != "2" || m.skipped != 0 || m.saved != 0 || len(provider.calls) != 0 {
+		t.Fatalf("browsing triggered grading, skipped a student, or lost browser sync: %s %+v", m.View(), s)
+	}
+	batch := key(m, tea.KeyEnter)().(tea.BatchMsg)
+	key(m, tea.KeyLeft)
+	if m.current != 1 {
+		t.Fatal("moved away from an in-flight grade")
+	}
+	m.Update(batch[0]())
+	m.auto = true
+	oldTimer := m.timer
+	key(m, tea.KeyLeft)
+	m.Update(advanceMsg{id: oldTimer})
+	if m.current != 0 || m.page != ready || m.auto || m.saved != 1 || m.skipped != 0 || len(provider.calls) != 1 || provider.calls[0] != "2" {
+		t.Fatal(m.View(), provider.calls)
+	}
+	s = readViewer(t, url)
+	if s.Live.Submission != 0 || s.Live.Phase != "ready" || len(s.Live.Log) != 0 || s.Students[1].Grades[0].Score != 6 {
+		t.Fatalf("wrong student or stale activity after navigating back: %+v", s)
+	}
+	key(m, tea.KeyRight)
+	if !m.alreadyGraded() || !strings.Contains(m.View(), "already has grades") {
+		t.Fatal("lost the saved result when revisiting a student")
+	}
+}
+
+func TestReviewOpensBrowserViewerAndSyncsScoreEdits(t *testing.T) {
+	m, _ := fixture(t)
+	m.queue[0].Path = putFile(t, t.TempDir(), "Alex_1.pdf", "%PDF-1.4")
+	var opened string
+	m.openBrowser = func(url string) error { opened = url; return nil }
+	m.show(ready)
+	batch := key(m, tea.KeyEnter)().(tea.BatchMsg)
+	m.Update(batch[0]())
+	if m.page != review {
+		t.Fatal(m.View())
+	}
+	wait := letter(m, "o")
+	defer m.closeViewer()
+	if opened == "" || wait == nil || !strings.Contains(m.View(), "Review page open at") {
+		t.Fatalf("viewer not opened: %q\n%s", opened, m.View())
+	}
+	res, err := http.Post(opened+"api/score", "application/json", strings.NewReader(`{"studentId":"1","index":0,"score":9}`))
+	if err != nil || res.StatusCode != http.StatusOK {
+		t.Fatalf("save %v %v", res, err)
+	}
+	res.Body.Close()
+	m.Update(wait())
+	if m.result.Grades[0].Score != 9 || !strings.Contains(m.View(), "18.0 / 20") || !strings.Contains(m.View(), "Q1 changed to 9/10") {
+		t.Fatalf("review not updated:\n%s", m.View())
+	}
+	records, err := m.db.Records(m.ctx, m.hw.ID)
+	if err != nil || records[0].Grades[0].Score != 9 {
+		t.Fatalf("score not saved: %+v %v", records, err)
+	}
+}

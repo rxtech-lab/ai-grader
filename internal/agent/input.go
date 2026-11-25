@@ -1,11 +1,8 @@
 package agent
 
 import (
-	"archive/tar"
 	"archive/zip"
 	"bytes"
-	"compress/bzip2"
-	"compress/gzip"
 	"context"
 	"errors"
 	"fmt"
@@ -18,112 +15,47 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"github.com/sirily11/ai-grader/internal/grader"
+	handin "github.com/sirily11/ai-grader/internal/input"
 	"github.com/sirily11/ai-grader/internal/repository"
 )
 
 // Files are read into the request or rendered under generated filenames. Archive
 // paths are labels only, never paths to create on the local filesystem.
 const (
-	maxInputBytes = 48 << 20
+	maxInputBytes = handin.MaxArchiveBytes
 	maxTextBytes  = 1 << 20
 	maxPages      = 80
-	maxEntries    = 512
+	maxEntries    = handin.MaxArchiveEntries
 )
 
 type input struct {
-	Type string `json:"type"`
-	Text string `json:"text,omitempty"`
-	Path string `json:"path,omitempty"`
+	Type    string `json:"type"`
+	Text    string `json:"text,omitempty"`
+	Path    string `json:"path,omitempty"`
+	pdfFile string // Submission evidence only; never serialized into protocol inputs.
+	pdf     *pdfEvidence
 }
 
 type attachments struct {
 	ctx                                     context.Context
 	dir                                     string
+	label                                   string
 	parts                                   []input
 	unreadable                              []string
 	bytesLeft, textLeft, pagesLeft, entries int
 }
 
-func submissionInputs(ctx context.Context, name, dir string) ([]input, error) {
-	f, err := os.Open(name)
-	if err != nil {
-		return nil, err
-	}
-	defer f.Close()
-	info, err := f.Stat()
-	if err != nil {
-		return nil, err
-	}
-	if !info.Mode().IsRegular() || info.Size() > maxInputBytes {
-		return nil, fmt.Errorf("submission must be a regular file under %d MiB", maxInputBytes>>20)
-	}
-	a := attachments{ctx: ctx, dir: dir, bytesLeft: maxInputBytes, textLeft: maxTextBytes, pagesLeft: maxPages}
-	lower := strings.ToLower(name)
-	switch {
-	case strings.HasSuffix(lower, ".zip"):
-		z, e := zip.NewReader(f, info.Size())
-		if e != nil {
-			return nil, e
+func submissionInputs(ctx context.Context, files []string, dir string, references ...string) ([]input, error) {
+	a := attachments{ctx: ctx, dir: dir, label: "Submission file", bytesLeft: maxInputBytes, textLeft: maxTextBytes, pagesLeft: maxPages}
+	labels := grader.UploadLabels(files)
+	for i, name := range files {
+		if err := ctx.Err(); err != nil {
+			return nil, err
 		}
-		if len(z.File) > maxEntries {
-			return nil, fmt.Errorf("archive contains too many entries")
+		if err := a.readUpload(name, labels[i]); err != nil {
+			return nil, fmt.Errorf("%s: %w", filepath.Base(name), err)
 		}
-		for _, entry := range z.File {
-			if !entry.Mode().IsRegular() || ignoreEntry(entry.Name) {
-				continue
-			}
-			r, e := entry.Open()
-			if e != nil {
-				return nil, e
-			}
-			err = a.add(entry.Name, r)
-			r.Close()
-			if err != nil {
-				return nil, err
-			}
-		}
-	case strings.HasSuffix(lower, ".tar"), strings.HasSuffix(lower, ".tar.gz"), strings.HasSuffix(lower, ".tgz"), strings.HasSuffix(lower, ".tar.bz2"):
-		var r io.Reader = f
-		if strings.HasSuffix(lower, ".gz") || strings.HasSuffix(lower, ".tgz") {
-			g, e := gzip.NewReader(f)
-			if e != nil {
-				return nil, e
-			}
-			defer g.Close()
-			r = g
-		} else if strings.HasSuffix(lower, ".bz2") {
-			r = bzip2.NewReader(f)
-		}
-		// Bound discarded data too, including padding and ignored members.
-		limit := &io.LimitedReader{R: r, N: maxInputBytes + 1}
-		t := tar.NewReader(limit)
-		for {
-			h, e := t.Next()
-			if limit.N == 0 {
-				return nil, errors.New("expanded archive exceeds size limit")
-			}
-			if e == io.EOF {
-				break
-			}
-			if e != nil {
-				return nil, e
-			}
-			a.entries++
-			if a.entries > maxEntries {
-				return nil, errors.New("archive contains too many entries")
-			}
-			if h.Typeflag != tar.TypeReg || ignoreEntry(h.Name) {
-				continue
-			}
-			if err = a.add(h.Name, t); err != nil {
-				return nil, err
-			}
-		}
-	default:
-		err = a.add(filepath.Base(name), f)
-	}
-	if err != nil {
-		return nil, err
 	}
 	if len(a.parts) == 0 {
 		return nil, errors.New("submission has no readable content")
@@ -131,20 +63,74 @@ func submissionInputs(ctx context.Context, name, dir string) ([]input, error) {
 	if len(a.unreadable) > 0 {
 		a.parts = append(a.parts, input{Type: "text", Text: fmt.Sprintf("Binary files omitted from the submission evidence: %q", a.unreadable)})
 	}
+	a.label = "Instructor group reference"
+	for _, ref := range references {
+		if ref == "" {
+			continue
+		}
+		start := len(a.parts)
+		if err := a.readReference(ref); err != nil {
+			return nil, fmt.Errorf("read group reference: %w", err)
+		}
+		if start == len(a.parts) {
+			return nil, errors.New("group reference has no readable content")
+		}
+	}
 	return a.parts, nil
 }
 
-func ignoreEntry(name string) bool {
-	for _, part := range strings.Split(name, "/") {
-		switch part {
-		case "__MACOSX", ".git", "node_modules", ".DS_Store":
-			return true
-		}
-		if strings.HasPrefix(part, "._") {
-			return true
-		}
+func (a *attachments) readUpload(name, label string) error {
+	f, err := os.Open(name)
+	if err != nil {
+		return err
 	}
-	return false
+	defer f.Close()
+	return a.readFile(label, f)
+}
+
+func (a *attachments) readFile(name string, f *os.File) error {
+	info, err := f.Stat()
+	if err != nil {
+		return err
+	}
+	if !info.Mode().IsRegular() || info.Size() > maxInputBytes {
+		return fmt.Errorf("submission must be a regular file under %d MiB", maxInputBytes>>20)
+	}
+	lower := strings.ToLower(name)
+	switch {
+	case strings.HasSuffix(lower, ".zip"):
+		z, e := zip.NewReader(f, info.Size())
+		if e != nil {
+			return e
+		}
+		a.entries += len(z.File)
+		if a.entries > maxEntries {
+			return errors.New("submission contains too many archive entries")
+		}
+		for _, entry := range z.File {
+			if !entry.Mode().IsRegular() || handin.IgnoreArchiveEntry(entry.Name) {
+				continue
+			}
+			r, e := entry.Open()
+			if e != nil {
+				return e
+			}
+			err = a.add(name+"/"+entry.Name, r)
+			r.Close()
+			if err != nil {
+				return err
+			}
+		}
+	case handin.IsTar(lower):
+		var count int
+		count, err = handin.WalkTar(lower, f, maxEntries-a.entries, func(_ int, entry string, data io.Reader) error {
+			return a.add(name+"/"+entry, data)
+		})
+		a.entries += count
+	default:
+		err = a.add(name, f)
+	}
+	return err
 }
 
 func (a *attachments) add(name string, r io.Reader) error {
@@ -166,6 +152,9 @@ func (a *attachments) add(name string, r io.Reader) error {
 	case ".pdf", ".png", ".jpeg", ".jpg", ".webp":
 		return a.addImages(name, ext, data)
 	default:
+		if handin.IsDocument(name) {
+			return a.addDocument(name, data)
+		}
 		if !utf8.Valid(data) || bytes.IndexByte(data, 0) >= 0 {
 			a.unreadable = append(a.unreadable, name)
 			return nil
@@ -174,9 +163,30 @@ func (a *attachments) add(name string, r io.Reader) error {
 		if a.textLeft < 0 {
 			return errors.New("submission exceeds the 1 MiB text limit")
 		}
-		a.parts = append(a.parts, input{Type: "text", Text: fmt.Sprintf("Submission file %q:\n%s", name, data)})
+		a.parts = append(a.parts, input{Type: "text", Text: fmt.Sprintf("%s %q:\n%s", a.label, name, data)})
 		return nil
 	}
+}
+
+// addDocument sends office documents as extracted text plus their embedded
+// pictures, since screenshots in a report are often graded evidence.
+func (a *attachments) addDocument(name string, data []byte) error {
+	text, err := handin.DocumentText(a.ctx, name, data)
+	if err != nil || text == "" {
+		a.unreadable = append(a.unreadable, name)
+		return nil
+	}
+	a.textLeft -= len(text)
+	if a.textLeft < 0 {
+		return errors.New("submission exceeds the 1 MiB text limit")
+	}
+	a.parts = append(a.parts, input{Type: "text", Text: fmt.Sprintf("%s %q (text extracted from the document):\n%s", a.label, name, text)})
+	for _, img := range handin.DocumentImages(name, data, a.pagesLeft) {
+		if err := a.addImages(name+"/"+img.Name, img.Ext, img.Data); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func (a *attachments) addImages(label, ext string, data []byte) error {
@@ -189,10 +199,10 @@ func (a *attachments) addImages(label, ext string, data []byte) error {
 		return err
 	}
 	images := []string{name}
-	caption := fmt.Sprintf("Submission file %q, in page order:", label)
+	caption := fmt.Sprintf("%s %q, in page order:", a.label, label)
 	if ext == ".pdf" {
 		// Include one page past the available budget so excess pages fail visibly.
-		cmd := exec.CommandContext(a.ctx, "pdftoppm", "-f", "1", "-l", fmt.Sprint(a.pagesLeft+1), "-scale-to", "1600", "-jpeg", name, stem)
+		cmd := exec.CommandContext(a.ctx, "pdftoppm", "-cropbox", "-f", "1", "-l", fmt.Sprint(a.pagesLeft+1), "-scale-to", "1600", "-jpeg", name, stem)
 		if out, err := cmd.CombinedOutput(); err != nil {
 			return fmt.Errorf("render PDF %q with pdftoppm (Poppler): %w %s", label, err, strings.TrimSpace(string(out)))
 		}
@@ -222,7 +232,11 @@ func (a *attachments) addImages(label, ext string, data []byte) error {
 	if a.textLeft < 0 {
 		return errors.New("submission exceeds the 1 MiB text limit")
 	}
-	a.parts = append(a.parts, input{Type: "text", Text: caption})
+	part := input{Type: "text", Text: caption}
+	if ext == ".pdf" && a.label == "Submission file" {
+		part.pdfFile, part.pdf = label, &pdfEvidence{source: name, images: images, pages: map[int][]pdfWord{}}
+	}
+	a.parts = append(a.parts, part)
 	for _, img := range images {
 		a.parts = append(a.parts, input{Type: "localImage", Path: img})
 	}

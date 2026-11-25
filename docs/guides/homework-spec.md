@@ -9,6 +9,25 @@ description: How to write the homework spec that drives grading
 A homework specification can be YAML (`.yaml` or `.yml`) or JSON (`.json`).
 The grader validates required fields and point totals when it loads the file.
 
+From **Classes**, open the course, term, and year for your homework. Press
+**N** to create a rubric or **I** to import a YAML or JSON file into that
+offering. Choose a saved homework and select **Edit homework** to change its
+rubric. Choose **Questions** to add, edit, reorder, or remove a question. Each
+question has its own description, points, answer key, options, and subquestions.
+
+Press **Enter** to apply a single-line field, or **Ctrl+S** to apply
+multiline text. Choose **Save homework spec** or press **Ctrl+S** in an
+editor menu to save the whole draft. The editor shows the destination.
+The class editor saves the rubric in the gradebook. An imported rubric can
+then be edited in that offering. Questions with recorded grades retain their
+original rubric. In the legacy workspace, editing a file-backed rubric
+updates the YAML or JSON source.
+
+Choose **Grade submissions** from the homework's actions to grade using its
+offering. Reusing an `id`, such as `HW2`, in another offering creates a separate
+gradebook record. When importing a file, any course number, term, or year
+declared by the rubric must match the open class.
+
 For editor validation, reference the repository's
 [`homework_schema.json`](https://github.com/sirily11/ai-grader/blob/main/homework_schema.json).
 Add this directive to a YAML spec in the repository root and adjust the path
@@ -22,11 +41,22 @@ for a spec stored elsewhere.
 
 | Field | Type | Required | Description |
 | --- | --- | --- | --- |
-| `id` | string | yes | Unique homework id (becomes the `homeworks.id` primary key) |
+| `id` | string | yes | Homework ID, unique within its class offering |
 | `title` | string | yes | Display title |
 | `description` | string | yes | Description shown to the grader |
 | `totalPoints` | number | yes | Nonnegative point total the final grade is scaled to |
 | `questions` | array | yes | Ordered list with at least one top-level question |
+| `groupWork` | boolean | no | Set to `true` to grade one shared hand-in for all of its identified members. Defaults to `false`. |
+| `courseNumber` | string | with `term` and `year` | Course number matching the imported class, such as `MSBD5017` |
+| `term` | string | with `courseNumber` and `year` | Fall, Spring, Summer, or Winter |
+| `year` | integer | with `courseNumber` and `term` | Four-digit academic year |
+
+For group homework, use the description or individual questions to specify how
+documented contributions affect credit. After class selection you can supply a
+separate team list as a file or direct HTTPS download. For example, a CSV with
+`Team,Student ID,Name,Contribution` columns can identify teammates for a
+team-named ZIP. Membership and contribution evidence can also appear on PDF
+pages or in files inside the archive.
 
 ## Question fields
 
@@ -52,6 +82,9 @@ See [Grading Pipeline](../architecture/grading-pipeline.md).
 id: "homework-1"
 title: "Homework 1"
 description: "This is the first homework for the course."
+courseNumber: MSBD5017
+term: Fall
+year: 2027
 totalPoints: 10
 questions:
   - title: |
