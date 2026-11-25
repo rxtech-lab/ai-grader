@@ -38,7 +38,18 @@ type session struct {
 	threadID, turnID string
 	tools            map[string]gradingTool
 	progress         func(string)
+	events           func(Event) error
 	early            []rpcMessage
+	streams          map[string]*stream // Agent output items seen during this turn, by item ID.
+}
+
+// stream tracks one streamed item so final JSON answers stay out of the live
+// view and streamed commentary is not repeated when the item completes.
+type stream struct {
+	phase    string
+	prefix   string // Leading text, held until the item's kind is known.
+	hidden   bool
+	streamed bool
 }
 
 func (s *session) next() (rpcMessage, error) {
@@ -104,7 +115,9 @@ func (s *session) reply(m rpcMessage) error {
 	}
 	var output string
 	if err == nil {
-		s.progress(tool.label)
+		if tool.label != "" {
+			s.progress(tool.label)
+		}
 		output, err = tool.call(s.ctx, p.Arguments)
 	}
 	if err != nil {
@@ -113,9 +126,10 @@ func (s *session) reply(m rpcMessage) error {
 	return s.encode.Encode(map[string]any{"id": m.ID, "result": map[string]any{"success": err == nil, "contentItems": []map[string]string{{"type": "inputText", "text": output}}}})
 }
 
-type item struct{ Type, Phase, Text string }
+type item struct{ ID, Type, Phase, Text string }
 type turnEvent struct {
 	ThreadID, TurnID string
+	ItemID, Delta    string
 	Item             item
 	Turn             struct {
 		ID, Status string
@@ -127,7 +141,7 @@ type turnEvent struct {
 	}
 }
 
-func (s *session) result(hw grader.Homework) (grader.Result, error) {
+func (s *session) readOutput() (string, grader.Usage, error) {
 	var usage grader.Usage
 	var final string
 	for {
@@ -137,22 +151,23 @@ func (s *session) result(hw grader.Homework) (grader.Result, error) {
 			m = s.early[0]
 			s.early = s.early[1:]
 		} else if m, err = s.next(); err != nil {
-			return grader.Result{}, err
+			return "", usage, err
 		}
 		if m.ID != nil {
 			if err = s.reply(m); err != nil {
-				return grader.Result{}, err
+				return "", usage, err
 			}
 			continue
 		}
 		switch m.Method {
-		case "item/completed", "thread/tokenUsage/updated", "turn/completed":
+		case "item/completed", "thread/tokenUsage/updated", "turn/completed",
+			"item/started", "item/agentMessage/delta", "item/reasoning/summaryTextDelta", "item/reasoning/summaryPartAdded":
 		default:
 			continue
 		}
 		var p turnEvent
 		if err = json.Unmarshal(m.Params, &p); err != nil {
-			return grader.Result{}, fmt.Errorf("Codex %s: %w", m.Method, err)
+			return "", usage, fmt.Errorf("Codex %s: %w", m.Method, err)
 		}
 		if p.ThreadID != s.threadID {
 			continue
@@ -163,25 +178,40 @@ func (s *session) result(hw grader.Homework) (grader.Result, error) {
 			}
 			if p.Turn.Status != "completed" {
 				if p.Turn.Error != nil {
-					return grader.Result{}, fmt.Errorf("Codex turn %s: %s", p.Turn.Status, p.Turn.Error.Message)
+					return "", usage, fmt.Errorf("Codex turn %s: %s", p.Turn.Status, p.Turn.Error.Message)
 				}
-				return grader.Result{}, fmt.Errorf("Codex turn %s", p.Turn.Status)
+				return "", usage, fmt.Errorf("Codex turn %s", p.Turn.Status)
 			}
 			for _, item := range p.Turn.Items {
 				if item.Type == "agentMessage" && item.Phase != "commentary" {
 					final = item.Text
 				}
 			}
-			return parseResult(final, usage, hw)
+			return final, usage, nil
 		}
 		if p.TurnID != s.turnID {
 			continue
 		}
 		switch m.Method {
+		case "item/started":
+			if p.Item.Type == "agentMessage" {
+				s.stream(p.Item.ID).phase = p.Item.Phase
+			}
+		case "item/agentMessage/delta":
+			s.messageDelta(p.ItemID, p.Delta)
+		case "item/reasoning/summaryTextDelta":
+			s.emit(Event{Kind: EventReasoning, ItemID: p.ItemID, Text: p.Delta})
+		case "item/reasoning/summaryPartAdded":
+			s.emit(Event{Kind: EventReasoning, ItemID: p.ItemID, Text: "\n\n"})
 		case "item/completed":
 			if p.Item.Type == "agentMessage" {
 				if p.Item.Phase == "commentary" {
-					s.progress(p.Item.Text)
+					if st := s.streams[p.Item.ID]; st != nil && st.streamed {
+						break
+					}
+					if s.progress != nil {
+						s.progress(p.Item.Text)
+					}
 				} else {
 					final = p.Item.Text
 				}
@@ -193,35 +223,118 @@ func (s *session) result(hw grader.Homework) (grader.Result, error) {
 	}
 }
 
+func (s *session) stream(id string) *stream {
+	if s.streams == nil {
+		s.streams = make(map[string]*stream)
+	}
+	st := s.streams[id]
+	if st == nil {
+		st = new(stream)
+		s.streams[id] = st
+	}
+	return st
+}
+
+func (s *session) emit(e Event) {
+	if s.events != nil && e.Text != "" {
+		s.events(e)
+	}
+}
+
+// messageDelta streams commentary. Structured final answers are JSON, so an
+// item whose text opens with "{" or is marked final is summarized instead.
+func (s *session) messageDelta(id, delta string) {
+	st := s.stream(id)
+	if st.hidden || s.events == nil {
+		return
+	}
+	if !st.streamed {
+		st.prefix += delta
+		trimmed := strings.TrimSpace(st.prefix)
+		if trimmed == "" {
+			return
+		}
+		if st.phase == "final_answer" || strings.HasPrefix(trimmed, "{") || strings.HasPrefix(trimmed, "[") {
+			st.hidden = true
+			if s.progress != nil {
+				s.progress("Writing final grades")
+			}
+			return
+		}
+		st.streamed = true
+		delta, st.prefix = strings.TrimLeft(st.prefix, " \n"), ""
+	}
+	s.emit(Event{Kind: EventMessage, ItemID: id, Text: delta})
+}
+
 // Pointer fields distinguish a legitimate zero score or index from a missing one.
+type assessment struct {
+	Grades []struct {
+		Index       *int
+		Score       *float64
+		Feedback    *string
+		Annotations grader.PDFAnnotations
+	}
+	Feedback *string
+}
+
+func (a assessment) scores() ([]grader.Grade, error) {
+	if a.Feedback == nil {
+		return nil, errors.New("Codex omitted overall feedback")
+	}
+	var grades []grader.Grade
+	for _, g := range a.Grades {
+		if g.Index == nil || g.Score == nil || g.Feedback == nil {
+			return nil, errors.New("incomplete Codex question grade")
+		}
+		grades = append(grades, grader.Grade{Index: *g.Index, Score: *g.Score, Feedback: *g.Feedback, Annotations: g.Annotations})
+	}
+	sort.Slice(grades, func(i, j int) bool { return grades[i].Index < grades[j].Index })
+	return grades, nil
+}
+
 func parseResult(text string, usage grader.Usage, hw grader.Homework) (grader.Result, error) {
 	if strings.TrimSpace(text) == "" {
 		return grader.Result{}, errors.New("Codex completed without a grade")
 	}
 	var report struct {
-		Grades []struct {
-			Index    *int
-			Score    *float64
-			Feedback *string
+		assessment
+		Members []struct {
+			assessment
+			Student  grader.Student
+			Evidence string
 		}
-		Feedback *string
+		Unresolved *string
 	}
 	if err := json.Unmarshal([]byte(text), &report); err != nil {
 		return grader.Result{}, fmt.Errorf("invalid Codex grade: %w", err)
 	}
-	if report.Feedback == nil {
-		return grader.Result{}, errors.New("Codex omitted overall feedback")
-	}
-	result := grader.Result{Feedback: *report.Feedback, Usage: usage}
-	for _, g := range report.Grades {
-		if g.Index == nil || g.Score == nil || g.Feedback == nil {
-			return grader.Result{}, errors.New("incomplete Codex question grade")
+	result := grader.Result{Usage: usage}
+	if hw.GroupWork {
+		if report.Unresolved == nil {
+			return grader.Result{}, errors.New("Codex omitted the group membership check")
 		}
-		result.Grades = append(result.Grades, grader.Grade{Index: *g.Index, Score: *g.Score, Feedback: *g.Feedback})
+		if reason := strings.TrimSpace(*report.Unresolved); reason != "" {
+			return grader.Result{}, fmt.Errorf("clarify the group membership in the hand-in or group reference: %s", reason)
+		}
+		for _, member := range report.Members {
+			grades, err := member.scores()
+			if err != nil {
+				return grader.Result{}, err
+			}
+			member.Student.Name = strings.TrimSpace(member.Student.Name)
+			member.Student.ID = strings.TrimSpace(member.Student.ID)
+			result.Members = append(result.Members, grader.MemberResult{Student: member.Student, Evidence: member.Evidence, Grades: grades, Feedback: *member.Feedback})
+		}
+	} else {
+		grades, err := report.scores()
+		if err != nil {
+			return grader.Result{}, err
+		}
+		result.Grades, result.Feedback = grades, *report.Feedback
 	}
 	if err := result.Validate(hw); err != nil {
 		return grader.Result{}, fmt.Errorf("invalid Codex grade: %w", err)
 	}
-	sort.Slice(result.Grades, func(i, j int) bool { return result.Grades[i].Index < result.Grades[j].Index })
 	return result, nil
 }

@@ -37,6 +37,7 @@ report.[0-9]_.[0-9]_.[0-9]_.[0-9]_.json
 src/contracts/
 submissions
 *.pdf
+!internal/viewer/testdata/three-pages.pdf
 *.csv
 .grader-progress.json
 *.log

@@ -20,9 +20,13 @@ type Provider interface {
 ## Preparing a submission
 
 The app reads the YAML or JSON rubric, finds submissions, and registers
-students and their top-level question rows in the database. Before starting a
-turn, the Codex adapter in `internal/agent/codex.go` prepares the selected
-submission in a temporary directory. Text and source become inline inputs.
+students and their top-level question rows in the database. For individual
+homework, uploads with the same student ID form one submission. For group
+homework, team-named files are independent hand-ins. Multiple files from
+the same recognized class account and filename prefix travel together. Group
+members enter the gradebook when the shared turn identifies them. The Codex adapter prepares every file
+in that submission in a temporary directory before starting the grading turn.
+Each upload is labeled and the input limits apply across the group. Text and source become inline inputs.
 Images and ordered PDF page renders become image inputs. Supported archive
 formats supply their readable members as evidence.
 
@@ -44,6 +48,15 @@ appears once and every score falls within its question's point range.
 Subquestion scores contribute to the parent score. The store saves question
 scores, feedback, and usage in one transaction after a successful turn.
 
+With `groupWork: true`, the agent receives the optional class roster for
+identity matching and any instructor-supplied team reference. It assesses
+the shared submission once and returns membership evidence, question scores,
+and feedback for each member. The store verifies the identities against the
+selected class, saves every member together, and records usage for the turn
+once. An unresolved identity or a conflict with another saved group's grades
+leaves the previous results available. Regrading the same hand-in replaces
+its membership and scores, including withdrawing credit for removed members.
+
 The final score scales the sum of the question scores to the homework's point
 total. If the sum of the question maxima is zero, the final score is zero.
 
@@ -53,10 +66,9 @@ finalScore = (sumOfQuestionScores / sumOfPossibleScores) * homework.totalPoints
 
 ## Progress and usage
 
-The status line shows stages such as reading the submission, starting Codex,
-and grading. Completed commentary messages and tool activities can also
-update the status. The adapter collects token counts from the app-server and
-saves them with the model ID.
+The grading dialog follows new activity as the provider reports it, including
+stage updates, tool activity, and completed commentary messages. The adapter
+collects token counts from the app-server and saves them with the model ID.
 
 ## Resumability
 

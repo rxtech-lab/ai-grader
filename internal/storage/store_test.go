@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -21,14 +22,12 @@ func TestResumeRegradeAndLegacyRecords(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer legacy.Close()
-	for _, migration := range []string{"0000_oval_goblin_queen.sql", "0001_worthless_weapon_omega.sql"} {
-		data, err := os.ReadFile(filepath.Join("..", "..", "drizzle", migration))
-		if err != nil {
-			t.Fatal(err)
-		}
-		if _, err := legacy.ExecContext(ctx, string(data)); err != nil {
-			t.Fatal(err)
-		}
+	data, err := os.ReadFile(filepath.Join("testdata", "legacy.sql"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := legacy.ExecContext(ctx, string(data)); err != nil {
+		t.Fatal(err)
 	}
 	store, err := Open(ctx, path, "")
 	if err != nil {
@@ -65,6 +64,7 @@ INSERT INTO usage(homework_id,student_id,model,input_tokens,total_cost_usd) VALU
 	}
 	result := grader.Result{Grades: []grader.Grade{{Index: 0, Score: 0, Feedback: "Attempted"}, {Index: 1, Score: 6, Feedback: "Good"}}, Feedback: "Overall",
 		Usage: grader.Usage{Model: "codex", InputTokens: 20, OutputTokens: 10, CacheReadTokens: 5}}
+	result.Grades[0].Annotations = grader.PDFAnnotations{{File: "answer.pdf", Page: 2}}
 	if err := store.Save(ctx, hw, stu, result); err != nil {
 		t.Fatal(err)
 	}
@@ -80,6 +80,17 @@ INSERT INTO usage(homework_id,student_id,model,input_tokens,total_cost_usd) VALU
 	all, err = store.Records(ctx, "hw")
 	if err != nil || len(all) != 2 {
 		t.Fatalf("resume %v, %v", all, err)
+	}
+	if a := all[0].Grades[0].Annotations; len(a) != 1 || a[0] != result.Grades[0].Annotations[0] {
+		t.Fatalf("lost PDF citation in migrated gradebook: %+v", a)
+	}
+	note := grader.PDFAnnotation{File: "answer.pdf", Page: 3, Note: "Show your reasoning here."}
+	if err := store.UpdateAnnotations(ctx, hw.ID, stu.ID, 0, grader.PDFAnnotations{note}); err != nil {
+		t.Fatal(err)
+	}
+	studentRows, err := store.StudentRecords(ctx, hw.ID, stu.ID)
+	if err != nil || len(studentRows[0].Grades[0].Annotations) != 1 || studentRows[0].Grades[0].Annotations[0] != note {
+		t.Fatalf("manual annotation not saved: %+v, %v", studentRows, err)
 	}
 	if !all[0].Complete || all[0].Grades[1].Score != 7 || all[0].Grades[1].Feedback != "Good" || all[0].Feedback != "Overall" || all[0].Usage != result.Usage || all[1].Complete {
 		t.Fatalf("resume %v", all)
@@ -101,6 +112,58 @@ INSERT INTO usage(homework_id,student_id,model,input_tokens,total_cost_usd) VALU
 	all, err = store.Records(ctx, "hw")
 	if err != nil || all[0].Grades[1].Score != 7 || all[0].Feedback != "Overall" {
 		t.Fatalf("partial write %v %v", all, err)
+	}
+	class, err := store.CreateClass(ctx, "Class A", []grader.Student{{ID: "007", Name: "Sam Lee"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.LinkClass(ctx, hw.ID, class.ID, map[string]int{"007": 0}); err != nil {
+		t.Fatal(err)
+	}
+	book, err := store.Gradebook(ctx, hw.ID)
+	if err != nil || book.Records[0].Student.Name != "Sam Lee" || book.Records[0].Grades[1].Score != 7 || book.Records[0].Feedback != "Overall" || book.Class.Matches["007"] != 0 {
+		t.Fatalf("legacy roster association: %+v, %v", book, err)
+	}
+}
+
+func TestFailedBatchPreservesRubricRosterAndGrades(t *testing.T) {
+	ctx := context.Background()
+	s, err := Open(ctx, ":memory:", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	hw := grader.Homework{ID: "quiz", Title: "Quiz", Questions: []grader.Question{{Title: "Q", TotalPoints: 1}}}
+	member := grader.Student{ID: "001", Name: "Lee"}
+	class, err := s.CreateClass(ctx, "West", []grader.Student{member})
+	if err != nil {
+		t.Fatal(err)
+	}
+	batch := Batch{Homework: hw, ClassID: class.ID, Submissions: []grader.Submission{{Student: member}}, Matches: map[string]int{"001": 0}}
+	if err := s.PrepareBatch(ctx, batch); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.UpdateScore(ctx, hw.ID, "001", 0, 1); err != nil {
+		t.Fatal(err)
+	}
+	revised := hw
+	revised.Title = "Edited"
+	if err := s.UpdateHomework(ctx, hw, revised); err != nil {
+		t.Fatal(err)
+	}
+	batch.UseSavedSpec = true
+	if err := s.PrepareBatch(ctx, batch); err == nil {
+		t.Fatal("stale gradebook selection overwrote the edited rubric")
+	}
+	batch.Homework = revised
+	batch.Submissions = []grader.Submission{{Student: grader.Student{ID: "002", Name: "Same login"}}}
+	batch.Matches = map[string]int{"002": 0}
+	if err := s.PrepareBatch(ctx, batch); err == nil {
+		t.Fatal("two submissions claimed the same class member")
+	}
+	book, err := s.Gradebook(ctx, hw.ID)
+	if err != nil || len(book.Records) != 1 || book.Records[0].Grades[0].Score != 1 || book.Class.ID != class.ID || len(book.Class.Matches) != 1 {
+		t.Fatalf("partial batch persisted: %+v, %v", book, err)
 	}
 }
 
@@ -147,7 +210,7 @@ func TestRevisedRubricPreservesGradedPositions(t *testing.T) {
 		t.Fatal(err)
 	}
 	records, err := s.Records(ctx, hw.ID)
-	if err != nil || len(records) != 1 || len(records[0].Grades) != 1 || records[0].Grades[0] != g {
+	if err != nil || len(records) != 1 || len(records[0].Grades) != 1 || !reflect.DeepEqual(records[0].Grades[0], g) {
 		t.Fatalf("grade changed %v, %v", records, err)
 	}
 }
@@ -185,11 +248,49 @@ func TestLegacyPartialScoreIsVisibleButNotComplete(t *testing.T) {
 	if err := s.Prepare(ctx, hw, []grader.Submission{{Student: grader.Student{ID: "1", Name: "D"}}}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.db.Exec("UPDATE graded_questions SET score=2, feedback='partial',graded_at=NULL"); err != nil {
+	if _, err := s.db.Exec(`UPDATE graded_questions SET score=2, feedback='partial', graded_at=NULL,
+		pdf_annotation='{"file":"answers.pdf","page":2,"note":"Missing units."}'`); err != nil {
 		t.Fatal(err)
 	}
 	r, err := s.Records(ctx, hw.ID)
 	if err != nil || len(r) != 1 || len(r[0].Grades) != 1 || r[0].Grades[0].Score != 2 || r[0].Complete {
 		t.Fatalf("unexpected partial score %v %v", r, err)
+	}
+	marks := r[0].Grades[0].Annotations
+	if len(marks) != 1 || marks[0].Page != 2 || marks[0].Note != "Missing units." || marks[0].Bounds != nil {
+		t.Fatalf("legacy page comment changed: %+v", marks)
+	}
+}
+
+func TestSaveQuestionGradeKeepsLiveProgress(t *testing.T) {
+	ctx := context.Background()
+	s, err := Open(ctx, ":memory:", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	hw := grader.Homework{ID: "live", Title: "HW", TotalPoints: 10, Questions: []grader.Question{{Title: "A", TotalPoints: 4}, {Title: "B", TotalPoints: 6}}}
+	student := grader.Student{ID: "1", Name: "D"}
+	if err := s.CreateHomework(ctx, hw, t.TempDir()); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Prepare(ctx, hw, []grader.Submission{{Student: student}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SaveQuestionGrade(ctx, hw, student, grader.Grade{Index: 1, Score: 7}); err == nil {
+		t.Fatal("accepted a score above the question maximum")
+	}
+	if err := s.SaveQuestionGrade(ctx, hw, student, grader.Grade{Index: 1, Score: 5, Feedback: "Mostly right"}); err != nil {
+		t.Fatal(err)
+	}
+	r, err := s.Records(ctx, hw.ID)
+	if err != nil || len(r) != 1 || r[0].Complete || len(r[0].Grades) != 1 || !reflect.DeepEqual(r[0].Grades[0], grader.Grade{Index: 1, Score: 5, Feedback: "Mostly right"}) {
+		t.Fatalf("partial record %+v %v", r, err)
+	}
+	if err := s.SaveQuestionGrade(ctx, hw, student, grader.Grade{Index: 0, Score: 0, Feedback: "Missing"}); err != nil {
+		t.Fatal(err)
+	}
+	if r, err = s.Records(ctx, hw.ID); err != nil || !r[0].Complete {
+		t.Fatalf("all questions recorded but not complete %+v %v", r, err)
 	}
 }

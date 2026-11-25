@@ -50,7 +50,11 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 		return err
 	}
 	defer db.Close()
-	_, err = tea.NewProgram(tui.New(ctx, db, provider, model), tea.WithAltScreen(), tea.WithContext(ctx), tea.WithOutput(out)).Run()
+	program := tea.NewProgram(tui.New(ctx, db, provider, model), tea.WithAltScreen(), tea.WithContext(ctx), tea.WithOutput(out))
+	animate, stop := context.WithCancel(ctx)
+	defer stop()
+	go tui.Animate(animate, program.Send)
+	_, err = program.Run()
 	return err
 }
 

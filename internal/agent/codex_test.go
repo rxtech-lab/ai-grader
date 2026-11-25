@@ -34,8 +34,32 @@ fi
 read_line; require '"method":"config/read"'
 echo '{"id":2,"result":{"config":{"mcp_servers":{"user-server":{"command":"external","tool_timeout_sec":"","enabled":true}}}}}'
 read_line; require '"method":"thread/start"'; require '"sandbox":"read-only"'; require '"mcp_servers":{"user-server":{"enabled":false}}'; require '"ephemeral":true'; require '"model":"fixture-model"'
+if [ "$CASE" = group ]; then require 'shared group submission'; require 'contribution evidence'; fi
+if [ "$CASE" = live ]; then require '"name":"record_question_grade"'; else case "$line" in *record_question_grade*) echo 'unexpected grade tool' >&2; exit 1;; esac; fi
 echo '{"id":3,"result":{"thread":{"id":"th"},"model":"fixture-model"}}'
+if [ "$CASE" = group ]; then
+  read_line; require '"method":"turn/start"'; require 'Team Indigo.zip/report.md'; require 'Team Indigo wrote the report'; require 'Instructor group reference'; require 'teams.csv'; require 'Indigo,0042,Ada'; require 'classRoster'; require 'Blair'; require '"members"'; require '"unresolved"'
+  case "$line" in *example.test*) echo 'unexpected roster email' >&2; exit 1;; esac
+  echo '{"id":4,"result":{"turn":{"id":"tu"}}}'
+  echo '{"method":"thread/tokenUsage/updated","params":{"threadId":"th","turnId":"tu","tokenUsage":{"total":{"inputTokens":17,"outputTokens":5}}}}'
+  printf '%s\n' '{"method":"turn/completed","params":{"threadId":"th","turn":{"id":"tu","status":"completed","items":[{"type":"agentMessage","text":"{\"unresolved\":\"\",\"members\":[{\"student\":{\"name\":\"Ada\",\"studentId\":\"0042\"},\"evidence\":\"teams.csv row 2\",\"feedback\":\"Full contribution\",\"grades\":[{\"index\":0,\"score\":5,\"feedback\":\"Complete\"}]},{\"student\":{\"name\":\"Blair\",\"studentId\":\"\"},\"evidence\":\"report.md section 2\",\"feedback\":\"Partial contribution\",\"grades\":[{\"index\":0,\"score\":3,\"feedback\":\"Partial evidence\"}]}]}"}]}}}'
+  exit
+fi
+if [ "$CASE" = name ]; then
+  read_line; require '"method":"turn/start"'; require '"outputSchema"'; require 'section-a.csv'; require 'Algebra'
+  echo '{"id":4,"result":{"turn":{"id":"tu"}}}'
+  echo '{"method":"item/completed","params":{"threadId":"th","turnId":"tu","item":{"type":"agentMessage","phase":"commentary","text":"Naming the class"}}}'
+  echo '{"method":"turn/completed","params":{"threadId":"th","turn":{"id":"tu","status":"completed","items":[{"type":"agentMessage","text":"{\"name\":\"Algebra A\"}"}]}}}'
+  exit
+fi
+if [ "$CASE" = export ]; then
+  read_line; require '"method":"turn/start"'; require '"outputSchema"'; require 'MSBD5016'; require 'Homework 2'; require 'Keep the class'; require 'normalize HW2'
+  echo '{"id":4,"result":{"turn":{"id":"tu"}}}'
+  printf '%s\n' '{"method":"turn/completed","params":{"threadId":"th","turn":{"id":"tu","status":"completed","items":[{"type":"agentMessage","text":"{\"message\":\"HW2 will be out of 10.\",\"ready\":true,\"plan\":{\"classIds\":[4],\"rosterOnly\":false,\"homeworkIds\":[],\"normalize\":[{\"homeworkId\":\"fall-hw2\",\"max\":10}]}}"}]}}}'
+  exit
+fi
 read_line; require '"method":"turn/start"'; require '"outputSchema"'; require 'SUBMITTED ANSWER'
+if [ "$CASE" = success ]; then require 'APPENDIX EVIDENCE'; fi
 echo '{"method":"item/completed","params":{"threadId":"th","turnId":"tu","item":{"type":"agentMessage","phase":"commentary","text":"working"}}}'
 echo '{"id":4,"result":{"turn":{"id":"tu"}}}'
 if [ "$CASE" = wait ]; then
@@ -47,6 +71,20 @@ if [ "$CASE" = failed ]; then
   echo '{"method":"turn/completed","params":{"threadId":"th","turn":{"id":"tu","status":"failed","error":{"message":"authentication required"}}}}'
   exit
 fi
+if [ "$CASE" = live ]; then
+  echo '{"method":"item/started","params":{"threadId":"th","turnId":"tu","item":{"id":"m1","type":"agentMessage","phase":"commentary","text":""}}}'
+  echo '{"method":"item/agentMessage/delta","params":{"threadId":"th","turnId":"tu","itemId":"m1","delta":"Checking "}}'
+  echo '{"method":"item/agentMessage/delta","params":{"threadId":"th","turnId":"tu","itemId":"m1","delta":"Q1"}}'
+  echo '{"method":"item/completed","params":{"threadId":"th","turnId":"tu","item":{"id":"m1","type":"agentMessage","phase":"commentary","text":"Checking Q1"}}}'
+  echo '{"method":"item/reasoning/summaryTextDelta","params":{"threadId":"th","turnId":"tu","itemId":"r1","delta":"Comparing answers","summaryIndex":0}}'
+  echo '{"id":"g1","method":"item/tool/call","params":{"threadId":"th","turnId":"tu","tool":"record_question_grade","arguments":{"index":0,"score":4,"feedback":"Good"}}}'
+  read_line; require '"id":"g1"'; require '"success":true'
+  echo '{"id":"g2","method":"item/tool/call","params":{"threadId":"th","turnId":"tu","tool":"record_question_grade","arguments":{"index":0,"score":9,"feedback":"Too high"}}}'
+  read_line; require '"id":"g2"'; require '"success":false'; require 'between 0 and 5'
+  echo '{"method":"item/agentMessage/delta","params":{"threadId":"th","turnId":"tu","itemId":"m2","delta":"{\"feedback\":"}}'
+  echo '{"method":"turn/completed","params":{"threadId":"th","turn":{"id":"tu","status":"completed","items":[{"type":"agentMessage","text":"{\"feedback\":\"Overall\",\"grades\":[{\"index\":0,\"score\":4,\"feedback\":\"Good\"}]}"}]}}}'
+  exit
+fi
 echo '{"id":"ask1","method":"item/tool/call","params":{"threadId":"th","turnId":"tu","tool":"other-tool","arguments":{}}}'
 read_line; require '"id":"ask1"'; require '"success":false'
 echo '{"method":"thread/tokenUsage/updated","params":{"threadId":"th","turnId":"tu","tokenUsage":{"total":{"inputTokens":20,"outputTokens":4,"cachedInputTokens":3,"cacheWriteInputTokens":2}}}}'
@@ -55,6 +93,50 @@ echo '{"method":"item/completed","params":{"threadId":"th","turnId":"other","ite
 echo '{"method":"turn/completed","params":{"threadId":"other","turn":{"id":"tu","status":"failed"}}}'
 echo '{"method":"turn/completed","params":{"threadId":"th","turn":{"id":"tu","status":"completed","items":[]}}}'
 `
+
+func TestCodexGradeStreamsAndRecordsQuestionGrades(t *testing.T) {
+	dir := t.TempDir()
+	bin := filepath.Join(dir, "fake-codex")
+	path := filepath.Join(dir, "Name_Student.txt")
+	if err := os.WriteFile(bin, []byte(fixture), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte("SUBMITTED ANSWER"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("CASE", "live")
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	hw := grader.Homework{ID: "hw", Title: "Homework", Questions: []grader.Question{{Title: "Q", TotalPoints: 5}}, TotalPoints: 5}
+	var text, reasoning string
+	var grades []grader.Grade
+	var updates []string
+	req := Request{Homework: hw, Submission: grader.Submission{Path: path}, Model: "fixture-model", Events: func(e Event) error {
+		switch e.Kind {
+		case EventMessage:
+			text += e.Text
+		case EventReasoning:
+			reasoning += e.Text
+		case EventGrade:
+			grades = append(grades, e.Grade)
+		}
+		return nil
+	}}
+	result, err := (Codex{Binary: bin}).Grade(ctx, req, func(msg string) { updates = append(updates, msg) })
+	if err != nil || len(result.Grades) != 1 {
+		t.Fatalf("got %+v, %v", result, err)
+	}
+	if text != "Checking Q1" || reasoning != "Comparing answers" {
+		t.Fatalf("streamed %q, reasoning %q", text, reasoning)
+	}
+	if len(grades) != 1 || grades[0].Score != 4 || grades[0].Feedback != "Good" {
+		t.Fatalf("recorded grades %+v", grades)
+	}
+	joined := strings.Join(updates, "|")
+	if strings.Contains(joined, "Checking Q1") || !strings.Contains(joined, "Writing final grades") {
+		t.Fatalf("progress %q", joined)
+	}
+}
 
 func TestCodexGrade(t *testing.T) {
 	dir := t.TempDir()
@@ -66,6 +148,10 @@ func TestCodexGrade(t *testing.T) {
 	if err := os.WriteFile(path, []byte("SUBMITTED ANSWER"), 0600); err != nil {
 		t.Fatal(err)
 	}
+	appendix := filepath.Join(dir, "Name_Student_appendix.txt")
+	if err := os.WriteFile(appendix, []byte("APPENDIX EVIDENCE"), 0600); err != nil {
+		t.Fatal(err)
+	}
 	hw := grader.Homework{ID: "hw", Title: "Homework", Questions: []grader.Question{{Title: "Q", TotalPoints: 5}}, TotalPoints: 5}
 	for _, scenario := range []string{"success", "failed", "wait"} {
 		t.Run(scenario, func(t *testing.T) {
@@ -74,6 +160,9 @@ func TestCodexGrade(t *testing.T) {
 			defer cancel()
 			var updates []string
 			req := Request{Homework: hw, Submission: grader.Submission{Path: path}, Model: "fixture-model"}
+			if scenario == "success" {
+				req.Submission.AdditionalPaths = []string{appendix}
+			}
 			result, err := (Codex{Binary: bin}).Grade(ctx, req, func(msg string) {
 				updates = append(updates, msg)
 				if msg == "cancel now" {
@@ -114,6 +203,61 @@ func TestRejectUnusableReport(t *testing.T) {
 	}
 }
 
+func TestCodexGroupSubmission(t *testing.T) {
+	dir := t.TempDir()
+	bin := filepath.Join(dir, "codex")
+	if err := os.WriteFile(bin, []byte(fixture), 0700); err != nil {
+		t.Fatal(err)
+	}
+	ref := filepath.Join(dir, "teams.csv")
+	if err := os.WriteFile(ref, []byte("Team,ID,Name\nIndigo,0042,Ada"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	archive := filepath.Join(dir, "Team Indigo.zip")
+	writeZip(t, archive, "report.md", []byte("Team Indigo wrote the report. Blair completed section 2."))
+	t.Setenv("CASE", "group")
+	req := Request{
+		Homework:   grader.Homework{ID: "team", Title: "Project", GroupWork: true, Questions: []grader.Question{{Title: "Q", TotalPoints: 5}}},
+		Submission: grader.Submission{Path: archive}, Model: "fixture-model", GroupReference: ref,
+		ClassMembers: []grader.Student{{Name: "Ada", ID: "0042", Email: "ada@example.test"}, {Name: "Blair"}},
+	}
+	r, err := (Codex{Binary: bin}).Grade(context.Background(), req, nil)
+	if err != nil || len(r.Members) != 2 || r.Members[0].Student.ID != "0042" || r.Members[1].Grades[0].Score != 3 || r.Members[1].Evidence != "report.md section 2" || r.Usage.InputTokens != 17 {
+		t.Fatalf("group report %+v, %v", r, err)
+	}
+	member := `{"student":{"name":"Ada","studentId":"0042"},"evidence":"p. 1","grades":[{"index":0,"score":0,"feedback":"Incomplete"}],"feedback":"Overall"}`
+	for _, bad := range []string{
+		`{"unresolved":"conflicting team rosters","members":[` + member + `]}`,
+		`{"unresolved":"","members":[]}`,
+		`{"unresolved":"","members":[` + member + `,` + member + `]}`,
+		`{"unresolved":"","members":[` + strings.Replace(member, `"score":0,`, "", 1) + `]}`,
+	} {
+		if _, err := parseResult(bad, grader.Usage{}, req.Homework); err == nil {
+			t.Errorf("accepted %s", bad)
+		}
+	}
+}
+
+func writeZip(t *testing.T, name, entry string, data []byte) {
+	t.Helper()
+	f, err := os.Create(name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	z := zip.NewWriter(f)
+	w, err := z.Create(entry)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.Write(data); err != nil {
+		t.Fatal(err)
+	}
+	if err := z.Close(); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestCodexModelCatalog(t *testing.T) {
 	bin := filepath.Join(t.TempDir(), "codex")
 	if err := os.WriteFile(bin, []byte(fixture), 0700); err != nil {
@@ -123,6 +267,18 @@ func TestCodexModelCatalog(t *testing.T) {
 	models, err := (Codex{Binary: bin}).Models(context.Background())
 	if err != nil || len(models) != 2 || models[0] != (Model{"first", "First"}) || models[1] != (Model{"second", "Second"}) {
 		t.Fatalf("catalog %v, %v", models, err)
+	}
+}
+
+func TestCodexClassName(t *testing.T) {
+	bin := filepath.Join(t.TempDir(), "codex")
+	if err := os.WriteFile(bin, []byte(fixture), 0700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("CASE", "name")
+	name, err := (Codex{Binary: bin}).SuggestClassName(context.Background(), ClassNameRequest{Model: "fixture-model", Filename: "section-a.csv", ClassHint: "Algebra"})
+	if err != nil || name != "Algebra A" {
+		t.Fatalf("name %q, %v", name, err)
 	}
 }
 
@@ -151,7 +307,7 @@ func TestZipMemberNamesCannotCreateFiles(t *testing.T) {
 	if err = f.Close(); err != nil {
 		t.Fatal(err)
 	}
-	parts, err := submissionInputs(context.Background(), name, inputDir)
+	parts, err := submissionInputs(context.Background(), []string{name}, inputDir)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -190,19 +346,21 @@ func TestPDFBecomesOrderedImageInputs(t *testing.T) {
 	if err := os.WriteFile(path, []byte(pdf.String()), 0600); err != nil {
 		t.Fatal(err)
 	}
-	parts, err := submissionInputs(context.Background(), path, t.TempDir())
+	second := filepath.Join(t.TempDir(), "Second upload.zip")
+	writeZip(t, second, "group/Team members.pdf", []byte(pdf.String()))
+	parts, err := submissionInputs(context.Background(), []string{path, second}, t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(parts) != 3 || parts[0].Type != "text" {
+	if len(parts) != 6 || parts[0].Type != "text" || !strings.Contains(parts[3].Text, "Second upload.zip/group/Team members.pdf") || parts[1].Path == parts[4].Path {
 		t.Fatalf("unexpected inputs %+v", parts)
 	}
 	if _, err := exec.LookPath("pdfinfo"); err == nil && !strings.Contains(parts[0].Text, "github.com/school/project/tree/answer") {
 		t.Fatalf("missing repository link in %q", parts[0].Text)
 	}
-	for i, part := range parts[1:] {
+	for i, part := range []input{parts[1], parts[2], parts[4], parts[5]} {
 		info, err := os.Stat(part.Path)
-		if err != nil || info.Size() == 0 || part.Type != "localImage" || !strings.HasSuffix(part.Path, fmt.Sprintf("-%d.jpg", i+1)) {
+		if err != nil || info.Size() == 0 || part.Type != "localImage" || !strings.HasSuffix(part.Path, fmt.Sprintf("-%d.jpg", i%2+1)) {
 			t.Fatalf("page %d: %+v, %v", i+1, part, err)
 		}
 	}

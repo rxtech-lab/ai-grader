@@ -27,6 +27,11 @@ func (p *fixtureProvider) Grade(_ context.Context, req agent.Request, progress f
 
 func fixture(t *testing.T) (*model, *fixtureProvider) {
 	t.Helper()
+	workspace, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Chdir(workspace)
 	ctx := context.Background()
 	db, err := storage.Open(ctx, filepath.Join(t.TempDir(), "grades.db"), "")
 	if err != nil {
@@ -37,6 +42,9 @@ func fixture(t *testing.T) (*model, *fixtureProvider) {
 	m := New(ctx, db, p, "").(*model)
 	m.hw = grader.Homework{ID: "hw", Title: "Homework", TotalPoints: 20, Questions: []grader.Question{{Title: "Question", TotalPoints: 10}}}
 	m.queue = []grader.Submission{{Student: grader.Student{ID: "1", Name: "Alex"}}, {Student: grader.Student{ID: "2", Name: "Blair"}}}
+	if err := db.CreateHomework(ctx, m.hw, workspace); err != nil {
+		t.Fatal(err)
+	}
 	if err := db.Prepare(ctx, m.hw, m.queue); err != nil {
 		t.Fatal(err)
 	}
@@ -68,10 +76,16 @@ func TestModelPickerPassesSelectionToProvider(t *testing.T) {
 		t.Fatal(m.View())
 	}
 	key(m, tea.KeyDown)
-	key(m, tea.KeyEnter)
-	if m.page != specPath {
+	finishOps(t, m, key(m, tea.KeyEnter))
+	if m.page != specPicker {
 		t.Fatal(m.View())
 	}
+	key(m, tea.KeyEsc)
+	if m.page != models {
+		t.Fatal(m.View())
+	}
+	choose(t, m, "choice")
+	choose(t, m, "Homework")
 	m.show(ready)
 	batch := key(m, tea.KeyEnter)().(tea.BatchMsg)
 	m.Update(batch[0]())
@@ -79,9 +93,13 @@ func TestModelPickerPassesSelectionToProvider(t *testing.T) {
 		t.Fatalf("provider received %q: %s", p.model, m.View())
 	}
 	m = New(m.ctx, m.db, m.provider, "preset").(*model)
-	key(m, tea.KeyEnter)
-	if m.page != specPath || m.modelID != "preset" {
+	finishOps(t, m, key(m, tea.KeyEnter))
+	if m.page != specPicker || m.modelID != "preset" {
 		t.Fatal("CLI model did not bypass the picker")
+	}
+	key(m, tea.KeyEsc)
+	if m.page != home {
+		t.Fatal(m.View())
 	}
 }
 

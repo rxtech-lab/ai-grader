@@ -17,6 +17,10 @@ import (
 // Write uses the file extension to choose a format. Rename only after the full
 // export has been written so a failed export cannot truncate a previous one.
 func Write(path string, hw grader.Homework, records []grader.Record, gradedOnly bool) error {
+	return writeTable(path, makeTable(hw, records, gradedOnly))
+}
+
+func writeTable(path string, table [][]any) error {
 	ext := strings.ToLower(filepath.Ext(path))
 	if ext != ".csv" && ext != ".xlsx" {
 		return fmt.Errorf("choose a .csv or .xlsx filename")
@@ -26,7 +30,6 @@ func Write(path string, hw grader.Homework, records []grader.Record, gradedOnly 
 		return err
 	}
 	defer os.Remove(tmp.Name())
-	table := makeTable(hw, records, gradedOnly)
 	if ext == ".csv" {
 		err = writeCSV(tmp, table)
 	} else {
@@ -62,7 +65,7 @@ func makeTable(hw grader.Homework, records []grader.Record, gradedOnly bool) [][
 				scores[g.Index] = g.Score
 			}
 		}
-		row := []any{record.Student.ID, record.Student.Name}
+		row := []any{record.Student.DisplayID(), record.Student.Name}
 		var total float64
 		for i, q := range hw.Questions {
 			row = append(row, scores[i], q.TotalPoints)

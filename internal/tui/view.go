@@ -2,18 +2,13 @@ package tui
 
 import (
 	"fmt"
+	"path/filepath"
 	"strings"
 	"unicode"
 
 	"github.com/charmbracelet/lipgloss"
 	"github.com/charmbracelet/x/ansi"
 	"github.com/sirily11/ai-grader/internal/grader"
-)
-
-var (
-	heading  = lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("37"))
-	selected = lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("44"))
-	muted    = lipgloss.NewStyle().Foreground(lipgloss.AdaptiveColor{Light: "240", Dark: "248"})
 )
 
 // Rubrics, student names, provider output, and errors can all contain terminal controls.
@@ -41,6 +36,47 @@ func (m *model) items() []string {
 	switch m.page {
 	case home:
 		return modes
+	case classHome, classHomework, classHomeworkActions:
+		return m.courseItems()
+	case classCreateRoster:
+		return classCreateRosterItems
+	case manageStudent:
+		return m.studentManagementRows()
+	case specEdit, specQuestion, specQuestions, specOptions:
+		return m.rubricRows()
+	case ready:
+		for _, path := range m.queue[m.current].Files() {
+			rows = append(rows, filepath.Base(path))
+		}
+	case classes:
+		if m.classCanSkip() {
+			if m.hw.GroupWork {
+				rows = append(rows, "Use names from group evidence")
+			} else {
+				rows = append(rows, "Use submission names")
+			}
+		}
+		for _, c := range m.classChoices {
+			rows = append(rows, fmt.Sprintf("%s   ·   %d students", c.Label(), c.Size))
+		}
+		if m.classCanImport() {
+			rows = append(rows, "Import class CSV…")
+		}
+		return rows
+	case classTerm:
+		return termLabels(classTerms)
+	case classMembers:
+		for _, member := range m.chosenClass.Members {
+			rows = append(rows, studentLabel(member))
+		}
+	case matchStudent:
+		for _, i := range m.matchOptions() {
+			if i < 0 {
+				rows = append(rows, "Keep the recorded name")
+			} else {
+				rows = append(rows, studentLabel(m.chosenClass.Members[i]))
+			}
+		}
 	case models:
 		rows = append(rows, "Use configured default")
 		for _, model := range m.modelChoices {
@@ -50,9 +86,25 @@ func (m *model) items() []string {
 			}
 			rows = append(rows, label)
 		}
+	case specPicker:
+		for _, file := range m.catalog.specs {
+			source := file.Path
+			if source == "" {
+				source = "Gradebook"
+			}
+			if file.Homework.CourseNumber != "" {
+				source = homeworkOffering(file.Homework) + "   ·   " + source
+			}
+			rows = append(rows, fmt.Sprintf("%s   ·   %s   ·   %s", file.Homework.Title, file.Homework.ID, source))
+		}
+		return append(rows, "New homework spec…")
 	case homeworks:
 		for _, h := range m.assignments {
-			rows = append(rows, fmt.Sprintf("%s   ·   %s", h.Title, h.ID))
+			label := fmt.Sprintf("%s   ·   %s", h.GradebookTitle(), h.ID)
+			if h.CourseNumber != "" {
+				label += "   ·   " + homeworkOffering(h)
+			}
+			rows = append(rows, label)
 		}
 	case students:
 		for _, i := range m.filteredStudents() {
@@ -77,7 +129,7 @@ func (m *model) items() []string {
 			}
 			rows = append(rows, fmt.Sprintf("Q%d  %s   ·   %s", i+1, q.Title, score))
 		}
-		if m.records[m.studentIndex].Feedback != "" {
+		if r := m.records[m.studentIndex]; r.Feedback != "" || r.MemberEvidence != "" {
 			rows = append(rows, "Overall feedback")
 		}
 	case scope:
@@ -87,10 +139,13 @@ func (m *model) items() []string {
 				graded++
 			}
 		}
-		return []string{fmt.Sprintf("Graded students (%d)", graded), fmt.Sprintf("All students (%d)", len(m.records))}
+		return []string{fmt.Sprintf("Graded students (%d)", graded), fmt.Sprintf("All students (%d)", len(m.class.ExportRows(m.records, false)))}
 	case format:
 		return []string{"CSV (.csv)", "Excel (.xlsx)"}
 	case preview:
+		if m.cohort.exporting {
+			return reportRows(m.cohort.report)
+		}
 		for _, r := range m.exportRows() {
 			rows = append(rows, m.studentRow(r))
 		}
@@ -98,8 +153,14 @@ func (m *model) items() []string {
 		for _, r := range m.records {
 			if r.HasUsage {
 				u := r.Usage
-				rows = append(rows, fmt.Sprintf("%s  ·  %s  ·  %s    %d in / %d out", r.Student.Name, r.Student.ID, u.Model, u.InputTokens, u.OutputTokens))
+				rows = append(rows, fmt.Sprintf("%s  ·  %s    %d in / %d out", studentLabel(r.Student), u.Model, u.InputTokens, u.OutputTokens))
 			}
+		}
+	case cohortYear, cohortTerm, cohortClass, cohortGrades, studentDirectory, studentHistory:
+		return m.dataItems()
+	case exportChatSaved:
+		for _, saved := range m.chat.saved {
+			rows = append(rows, saved.Name)
 		}
 	}
 	return rows
@@ -110,161 +171,346 @@ func (m *model) list(empty string) string {
 	if len(rows) == 0 {
 		return muted.Render(empty)
 	}
-	h := m.listHeight()
-	start := max(0, m.cursor-h+1)
+	return m.listRows(rows, m.cursor, m.listHeight())
+}
+
+func (m *model) listRows(rows []string, cursor, h int) string {
+	start := max(0, cursor-h+1)
+	width := m.contentWidth()
 	var lines []string
 	for i := start; i < min(len(rows), start+h); i++ {
 		item := strings.ReplaceAll(clean(rows[i]), "\n", " ")
-		item = ansi.Truncate(item, max(4, m.contentWidth()-3), "…")
-		if i == m.cursor {
-			lines = append(lines, selected.Render("› "+item))
+		item = ansi.Truncate(item, max(4, width-4), "…")
+		if i == cursor {
+			pad := max(0, width-2-ansi.StringWidth(item)-2)
+			lines = append(lines, heading.Render("▌")+rowCursor.Render(" "+item+strings.Repeat(" ", pad)+" "))
 		} else {
-			lines = append(lines, "  "+item)
+			lines = append(lines, "  "+styleRow(item))
 		}
 	}
 	if len(rows) > h {
-		lines = append(lines, muted.Render(fmt.Sprintf("%d–%d of %d", start+1, min(start+h, len(rows)), len(rows))))
+		end := min(start+h, len(rows))
+		lines = append(lines, "", "  "+scrollbar(start, end, len(rows), width)+muted.Render(fmt.Sprintf("%d–%d of %d", start+1, end, len(rows))))
 	}
 	return strings.Join(lines, "\n")
 }
 
 func (m *model) detailLines() []string {
+	if m.page == review {
+		return m.reviewLines()
+	}
 	var content strings.Builder
 	switch m.page {
+	case specView:
+		fmt.Fprintf(&content, "Homework ID   %s\nTotal points  %g\n", m.hw.ID, m.hw.TotalPoints)
+		if m.hw.CourseNumber != "" {
+			fmt.Fprintf(&content, "Class   %s\n", homeworkOffering(m.hw))
+		}
+		if m.hw.GroupWork {
+			content.WriteString("Group work    On\n")
+		}
+		fmt.Fprintf(&content, "\n%s\n", m.hw.Description)
+		writeRubricQuestions(&content, m.hw.Questions, "Q")
 	case usageDetail:
 		r := m.records[m.studentIndex]
 		u := r.Usage
-		fmt.Fprintf(&content, "%s\n\nModel            %s\nInput tokens     %d\nOutput tokens    %d\nCache reads      %d\nCache writes     %d", r.Student.ID, u.Model, u.InputTokens, u.OutputTokens, u.CacheReadTokens, u.CacheCreationTokens)
+		if r.GroupFile != "" {
+			fmt.Fprintf(&content, "Shared submission   %s\n", r.GroupFile)
+		}
+		fmt.Fprintf(&content, "%s\n\nModel            %s\nInput tokens     %d\nOutput tokens    %d\nCache reads      %d\nCache writes     %d", r.Student.DisplayID(), u.Model, u.InputTokens, u.OutputTokens, u.CacheReadTokens, u.CacheCreationTokens)
 		if u.TotalCostUSD > 0 {
 			fmt.Fprintf(&content, "\nRecorded cost    $%.4f", u.TotalCostUSD)
 		}
 	case overallFeedback:
-		content.WriteString(m.records[m.studentIndex].Feedback)
+		r := m.records[m.studentIndex]
+		if r.GroupFile != "" {
+			fmt.Fprintf(&content, "Shared submission   %s\nMembership   %s\n\n", r.GroupFile, r.MemberEvidence)
+		}
+		content.WriteString(r.Feedback)
 	case detail:
 		q := m.hw.Questions[m.questionIndex]
-		g := m.grade()
-		fmt.Fprintf(&content, "%s\n\n", q.Description)
-		status := "Ungraded"
-		for _, grade := range m.records[m.studentIndex].Grades {
-			if grade.Index == m.questionIndex {
-				status = fmt.Sprintf("Score %g/%g", g.Score, q.TotalPoints)
-				break
+		for _, g := range m.records[m.studentIndex].Grades {
+			if g.Index == m.questionIndex {
+				width := m.contentWidth()
+				lines := []string{m.questionHeader(g, q, width)}
+				if g.Score < q.TotalPoints {
+					lines = append(lines, deductionLines(g, q.TotalPoints, width)...)
+				} else if g.Feedback != "" {
+					lines = append(lines, wrapLines(g.Feedback, width)...)
+				}
+				if q.Description != "" {
+					lines = append(lines, "", section("Rubric", width))
+					lines = append(lines, wrapLines(q.Description, width)...)
+				}
+				return lines
 			}
 		}
-		fmt.Fprintln(&content, status)
-		if g.Feedback != "" {
-			fmt.Fprintf(&content, "\n%s\n", g.Feedback)
-		}
-	case review:
-		result := m.result
-		_, _, final := totals(m.hw, result.Grades)
-		fmt.Fprintf(&content, "Final score %.1f/%g\n", final, m.hw.TotalPoints)
-		if result.Usage.Model != "" {
-			fmt.Fprintf(&content, "%s  ·  %s\n", result.Usage.Model, usageSummary(result.Usage))
-		}
-		if result.Feedback != "" {
-			fmt.Fprintf(&content, "\n%s\n", result.Feedback)
-		}
-		for _, g := range result.Grades {
-			q := m.hw.Questions[g.Index]
-			fmt.Fprintf(&content, "\nQ%d  %s   %g/%g\n%s\n", g.Index+1, q.Title, g.Score, q.TotalPoints, g.Feedback)
-		}
+		fmt.Fprintf(&content, "Ungraded\n\n%s", q.Description)
 	}
-	width := m.contentWidth()
-	if m.page == review {
-		width = m.dialogWidth() - 2
+	return strings.Split(strings.TrimSpace(ansi.Hardwrap(clean(content.String()), m.contentWidth(), true)), "\n")
+}
+
+func writeRubricQuestions(out *strings.Builder, questions []grader.Question, prefix string) {
+	for i, q := range questions {
+		number := fmt.Sprintf("%s%d", prefix, i+1)
+		fmt.Fprintf(out, "\n%s  %s   ·   %g points\n", number, q.Title, q.TotalPoints)
+		if q.Description != "" {
+			fmt.Fprintln(out, q.Description)
+		}
+		for j, option := range q.Options {
+			fmt.Fprintf(out, "  %d. %s\n", j+1, option)
+		}
+		if q.Answer != "" {
+			fmt.Fprintf(out, "Answer key   %s\n", q.Answer)
+		}
+		writeRubricQuestions(out, q.Questions, number+".")
 	}
-	return strings.Split(strings.TrimSpace(ansi.Hardwrap(clean(content.String()), width, true)), "\n")
 }
 
 func (m *model) details() string {
 	lines := m.detailLines()
-	start := min(m.scroll, max(0, len(lines)-m.listHeight()))
-	end := min(len(lines), start+m.listHeight())
+	start := min(m.scroll, max(0, len(lines)-m.detailHeight()))
+	end := min(len(lines), start+m.detailHeight())
 	body := strings.Join(lines[start:end], "\n")
-	if len(lines) > m.listHeight() {
-		body += muted.Render(fmt.Sprintf("\n%d–%d of %d lines", start+1, end, len(lines)))
+	if len(lines) > m.detailHeight() {
+		body += "\n\n" + scrollbar(start, end, len(lines), m.contentWidth()) + muted.Render(fmt.Sprintf("%d–%d of %d lines", start+1, end, len(lines)))
 	}
 	return body
+}
+
+// detailHeight leaves room for the browser-review note on the review screen.
+func (m *model) detailHeight() int {
+	if m.page == review && m.viewer.note != "" {
+		return max(1, m.listHeight()-2)
+	}
+	return m.listHeight()
 }
 
 func (m *model) dialogWidth() int { return max(8, min(74, m.width-8)) }
 
 func (m *model) dialog(title, body, help string) string {
-	style := lipgloss.NewStyle().Border(lipgloss.RoundedBorder()).BorderForeground(lipgloss.Color("37")).Padding(0, 1).Width(m.dialogWidth())
-	content := heading.Render(ansi.Truncate(clean(title), m.dialogWidth()-2, "…")) + "\n\n" + clean(body)
+	return m.dialogStyled(title, body, help, accentColor)
+}
+
+func (m *model) dialogStyled(title, body, help string, border lipgloss.TerminalColor) string {
+	inner := m.dialogWidth() - 2
+	style := lipgloss.NewStyle().Border(lipgloss.RoundedBorder()).BorderForeground(border).Padding(0, 1).Width(m.dialogWidth())
+	titleStyle := heading
+	if border == dangerColor {
+		titleStyle = danger
+	}
+	content := titleStyle.Render(ansi.Truncate(clean(title), inner, "…")) + "\n" + rule(inner)
+	if body = clean(body); strings.TrimSpace(body) != "" {
+		content += "\n\n" + body
+	}
 	if help != "" {
-		content += "\n\n" + muted.Render(help)
+		content += "\n\n" + styleHelp(help, inner)
 	}
 	return lipgloss.Place(max(10, m.width-2), max(5, m.height-2), lipgloss.Center, lipgloss.Center, style.Render(content))
 }
 
+// confirm renders a destructive confirmation dialog with a red accent.
+func (m *model) confirm(title, body, help string) string {
+	return m.dialogStyled(title, body, help, dangerColor)
+}
+
+// frame lays out a full screen: header bar, body, and a footer pinned to the bottom.
+func (m *model) frame(title, body, help string) string {
+	width := m.contentWidth()
+	brand := badge.Render("✎ Grader")
+	crumb := ansi.Truncate(styleTitle(clean(title)), max(4, width-lipgloss.Width(brand)-2), "…")
+	header := "  " + brand + "  " + crumb + "\n  " + rule(width)
+	content := lipgloss.NewStyle().PaddingLeft(2).Render(body)
+	footer := "  " + rule(width) + "\n" + lipgloss.NewStyle().PaddingLeft(2).Render(styleHelp(help, width))
+	view := "\n" + header + "\n\n" + content + "\n"
+	if gap := m.height - lipgloss.Height(view) - lipgloss.Height(footer) - 1; m.height > 0 && gap > 0 {
+		view += strings.Repeat("\n", gap)
+	}
+	return view + "\n" + footer
+}
+
 func (m *model) View() string {
 	if m.busy != "" {
-		body, help := "", ""
-		if m.busy == gradingLabel {
-			body = m.studentHeading()
-			if m.progress != "" {
-				body += "\n\n" + ansi.Truncate(strings.ReplaceAll(clean(m.progress), "\n", " "), min(68, m.contentWidth()), "…")
-			}
-			help = m.autoHelp() + "   Esc cancel"
+		switch m.busy {
+		case gradingLabel, cancelGradingLabel:
+			return m.gradingView()
+		case namingLabel:
+			return m.loadingView(m.busy, "Esc enter a name manually")
+		case exportPlanningLabel:
+			return m.loadingView(m.busy, "Esc cancel")
+		default:
+			return m.loadingView(m.busy, "")
 		}
-		return m.dialog(m.busy, body, help)
 	}
 	if m.message != "" {
-		return m.dialog("Grader", m.message, "Press any key to continue")
+		return m.messageView()
 	}
 	title, body, help := "", "", "↑/↓ select   Enter open   Esc back"
 	switch m.page {
 	case home:
 		title = "Simple Grader"
+		if m.course.enabled {
+			title = "Legacy workspace"
+		}
 		body = m.list("")
 		help = "↑/↓ select   Enter open   Q quit"
+	case classHome, classHomework, classHomeworkActions, classHomeworkImport:
+		title, body, help = m.courseView()
 	case models:
 		title = "Grade · Choose model"
 		body = m.list("")
+	case specPicker:
+		title = m.mode + " · Choose homework spec"
+		body = muted.Render(m.wrap(m.catalog.workspace)) + "\n\n"
+		if len(m.catalog.specs) == 0 {
+			body += "No homework specs in this folder.\n\n"
+		}
+		body += m.list("")
+		if m.mode == "Homework specs" {
+			help += "   O open a file"
+		}
 	case specPath:
-		title = "Grade · Homework file"
-		body = m.field.View()
-		help = "Enter load   Tab complete path   Esc back"
+		title = m.mode + " · Homework file"
+		body = m.pathView()
+		help = "Enter load   " + pathHelp + "   Ctrl+N create"
+	case specView:
+		title = "Homework spec · " + m.hw.Title
+		body = muted.Render(m.wrap(m.specLocation())) + "\n\n" + m.details()
+		help = "E edit   ↑/↓ scroll   Esc back"
+		if m.mode == "Grade" {
+			help = "Enter continue   " + help
+		}
+	case specEdit:
+		title = "Edit homework spec"
+		if m.rubric.creating {
+			title = "New homework spec"
+		}
+		body = muted.Render(m.wrap(m.specLocation())) + "\n\n" + m.list("")
+		help = "↑/↓ select   Enter edit   Ctrl+S save spec   Esc close"
+	case specQuestions:
+		title = "Questions · " + m.rubric.hw.Title
+		if len(m.rubric.path) > 0 {
+			title = "Subquestions · " + m.rubric.number()
+		}
+		body = m.list("")
+		help = "Enter edit   [/] move question   Ctrl+S save spec   Esc back"
+	case specQuestion:
+		title = "Edit " + m.rubric.number()
+		body = m.list("")
+		help = "↑/↓ select   Enter edit   Ctrl+S save spec   Esc questions"
+	case specOptions:
+		title = "Options · " + m.rubric.number()
+		body = m.list("")
+		help = "Enter edit   D delete option   Ctrl+S save spec   Esc back"
+	case specValue, specParagraph:
+		title = m.rubric.field
+		if len(m.rubric.path) > 0 {
+			title += " · " + m.rubric.number()
+		}
+		if m.page == specParagraph {
+			body, help = m.editor.View(), "Ctrl+S apply   Enter new line   Esc cancel"
+		} else {
+			body, help = m.field.View(), "Enter apply   Esc cancel"
+		}
+	case specDelete:
+		item := m.rubric.question().Title
+		if m.rubric.from == specOptions {
+			item = m.rubric.question().Options[m.rubric.option]
+		}
+		return m.confirm("Remove from rubric?", item, "Y remove   N keep")
+	case specDiscard:
+		return m.confirm("Discard rubric edits?", m.rubric.hw.Title, "Y discard   N keep editing")
+	case groupReferencePath:
+		title = "Grade · Group membership reference"
+		body = m.wrap("Leave blank to use the hand-in, or supply a team list or contribution log.") + "\n\n" + m.pathView()
+		help = "Enter continue   " + pathHelp
 	case folderPath:
 		title = "Grade · Submissions"
-		body = clean(m.hw.Title) + "\n\n" + m.field.View()
-		help = "Folder, file, or glob   Enter load   Tab complete path   Esc back"
+		body = clean(m.hw.Title)
+		if m.chosenClass.ID != 0 {
+			body += "   ·   " + clean(m.chosenClass.Name)
+		}
+		body += "\n\n" + m.pathView()
+		help = "Folder, file, or glob   Enter load   " + pathHelp
 	case ready:
 		title = "Grade · " + m.studentHeading()
 		body = "Ready to grade."
 		if m.alreadyGraded() {
 			body = "This submission already has grades. Grade it again?"
 		}
-		help = "Y grade   N skip   " + m.autoHelp() + "   Esc back"
+		if files := m.queue[m.current].Files(); len(files) > 1 {
+			body += fmt.Sprintf("\n\n%d uploads will be graded together\n", len(files)) + m.list("")
+		}
+		help = "←/→ prev/next   Y grade   N skip   O open in browser   " + m.autoHelp() + "   Esc back"
+		if m.viewer.note != "" {
+			body += "\n\n" + muted.Render(m.viewer.note)
+		}
+		if m.hw.GroupWork {
+			help += "   G group reference"
+		}
 	case review:
 		title = "Saved · " + m.studentHeading()
-		return m.dialog(title, m.details(), "Enter next   ↑/↓ scroll   "+m.autoHelp()+"   Esc back")
+		body = m.details()
+		help = "←/→ prev/next   Enter next   ↑/↓ scroll   O open in browser   " + m.autoHelp() + "   Esc back"
+		if m.viewer.note != "" {
+			body = success.Render("● ") + muted.Render(m.viewer.note) + "\n\n" + body
+		}
 	case finished:
 		title = "Grading complete"
 		body = fmt.Sprintf("%d graded   ·   %d skipped", m.saved, m.skipped)
+		if m.hw.GroupWork {
+			body = fmt.Sprintf("%d shared submissions graded   ·   %d skipped", m.saved, m.skipped)
+		}
 		help = "Enter return to menu"
+		if m.course.grading {
+			help = "Enter return to homework"
+		}
+		help += "   O open in browser"
+		if m.viewer.note != "" {
+			body += "\n\n" + muted.Render(m.viewer.note)
+		}
 	case homeworks:
 		title = m.mode + " · Choose homework"
-		body = m.list("No homework has been saved yet.")
+		body = m.list("No homework records.")
+		if m.canManageHomework() {
+			help += "   R rename   D delete"
+		}
+		switch m.mode {
+		case "View":
+			help += "   C class grades   S student history"
+		case "Export":
+			help += "   C class export   A export chat"
+		}
+	case renameHomework:
+		title = "Rename homework"
+		body = m.wrap("Homework ID   "+m.hw.ID) + "\n\n" + m.field.View()
+		help = "Enter save name   Esc cancel"
+	case confirmHomeworkDelete:
+		body = fmt.Sprintf("%s\nHomework ID   %s\n\nHide this homework from the gradebook? Its grades will be kept in the database.", m.hw.GradebookTitle(), m.hw.ID)
+		return m.confirm("Delete homework record?", body, "Y delete   Enter/N/Esc cancel")
 	case students:
-		title = "Grades · " + m.hw.Title
+		title = "Grades · " + m.hw.GradebookTitle()
 		body = m.list("No matching students.")
 		if m.editingSearch {
 			body += "\n\nSearch " + m.field.View()
 			help = "Type to filter   Enter finish   Esc close search"
 		} else {
-			help += "   / search"
+			help += "   / search   S homework spec"
+			if m.hw.CourseNumber == "" {
+				help += "   C class roster"
+			}
 			if m.search != "" {
 				body += "\n\nSearch  " + clean(m.search)
 			}
 		}
 	case questions:
 		r := m.records[m.studentIndex]
-		title = r.Student.Name + " · " + r.Student.ID
+		title = studentLabel(r.Student)
 		raw, possible, final := totals(m.hw, r.Grades)
 		body = fmt.Sprintf("Score %g/%g   ·   Final %.1f/%g\n\n", raw, possible, final, m.hw.TotalPoints) + m.list("No questions.")
+		if r.GroupFile != "" {
+			body = m.wrap("Shared submission   "+r.GroupFile) + "\n" + body
+		}
 	case overallFeedback:
 		title = "Overall feedback · " + m.records[m.studentIndex].Student.Name
 		body = m.details()
@@ -272,7 +518,10 @@ func (m *model) View() string {
 	case detail:
 		title = fmt.Sprintf("Q%d · %s", m.questionIndex+1, m.hw.Questions[m.questionIndex].Title)
 		body = m.details()
-		help = "E edit score   ↑/↓ scroll   Esc back"
+		help = "↑/↓ scroll   Esc back"
+		if !m.history.openedGrade {
+			help = "E edit score   " + help
+		}
 	case editScore:
 		title = fmt.Sprintf("Edit Q%d score", m.questionIndex+1)
 		body = fmt.Sprintf("Current %g/%g\n\n%s", m.grade().Score, m.hw.Questions[m.questionIndex].TotalPoints, m.field.View())
@@ -281,22 +530,85 @@ func (m *model) View() string {
 		return m.dialog("Confirm score change", fmt.Sprintf("%s · Q%d\nChange %g to %g?", m.records[m.studentIndex].Student.Name, m.questionIndex+1, m.grade().Score, m.draft.Score), "Y save   N edit   Esc back")
 	case scope:
 		title = "Export · Choose students"
-		body = clean(m.hw.Title) + "\n\n" + m.list("")
+		body = clean(m.hw.GradebookTitle())
+		if m.class.ID != 0 {
+			body += "   ·   " + clean(m.class.Name)
+		}
+		body += "\n\n" + m.list("")
+		if m.hw.CourseNumber == "" {
+			help += "   C class roster"
+		}
+	case classes:
+		title = "Classes"
+		if m.classBack == specEdit {
+			title = "Choose class · " + m.rubric.hw.GradebookTitle()
+		} else if m.classBack != home {
+			title = "Choose class · " + m.hw.GradebookTitle()
+		}
+		body = m.list("")
+	case rosterPath:
+		title = "Import class · CSV file"
+		body = m.wrap("Use Student ID, First Name, Last Name, and Email columns.") + "\n\n" + m.pathView()
+		help = "Enter import   " + pathHelp
+	case className:
+		title = "Name the class"
+		body = m.field.View()
+		switch m.classManagement.action {
+		case classManagementCreate:
+			title = "New class · Name"
+		case classManagementEdit:
+			title = "Edit class · Name"
+		default:
+			body = fmt.Sprintf("%s   ·   %d students\n\n%s", clean(m.rosterFile), len(m.imported.Members), m.field.View())
+		}
+		help = "Enter continue   Esc back"
+	case classNumber:
+		title, body, help = "Class · Course number", m.field.View(), "Enter choose term   Esc back"
+	case classTerm:
+		title, body = "Class · Academic term", m.list("")
+	case classYear:
+		title = "Class · Academic year"
+		body = m.wrap(string(m.classDraft.Term)+" · "+m.classDraft.CourseNumber) + "\n\n" + m.field.View()
+		help = "Enter save roster   Esc back"
+		switch m.classManagement.action {
+		case classManagementCreate:
+			help = "Enter choose roster   Esc back"
+		case classManagementEdit:
+			help = "Enter save class   Esc back"
+		}
+	case classCreateRoster:
+		title, body = "New class · Roster", m.list("")
+	case manageStudent:
+		title, body = "Edit student", m.list("")
+	case studentFirstName, studentLastName, studentEmail, studentID:
+		labels := map[screen]string{studentFirstName: "First name", studentLastName: "Last name", studentEmail: "Email", studentID: "Student ID"}
+		title, body, help = "Edit student · "+labels[m.page], m.field.View(), "Enter apply   Esc back"
+	case confirmStudentDelete:
+		return m.confirm("Delete student?", m.studentDeletionBody(), "Enter/N/Esc cancel   Y delete student")
+	case classMembers:
+		title = fmt.Sprintf("%s · %d students", m.chosenClass.Label(), m.chosenClass.Size)
+		body = m.list("No students.")
+		help = "↑/↓ scroll   Esc classes"
+	case matchStudent:
+		s := m.batch.unresolved[m.batch.step]
+		title = fmt.Sprintf("Match student · %d of %d", m.batch.step+1, len(m.batch.unresolved))
+		body = m.wrap(studentLabel(s)+"\nChoose the official name in "+m.chosenClass.Name+".") + "\n\n" + m.list("")
+		help = "↑/↓ select   Enter use this name   Esc back"
 	case format:
 		title = "Export · Choose format"
 		body = m.list("")
 	case preview:
-		title = "Export preview · " + m.hw.Title
+		title = "Export preview · " + m.exportTitle()
 		body = m.list("No students in this scope.")
 		help = "↑/↓ scroll   Enter choose location   Esc back"
 	case destination:
 		title = "Export · File path"
-		body = m.field.View()
-		help = "Enter export   Tab complete path   Esc back"
+		body = m.pathView()
+		help = "Enter export   " + pathHelp
 	case confirmReplace:
-		return m.dialog("Replace existing file?", m.field.Value(), "Y replace   N edit path   Esc back")
+		return m.confirm("Replace existing file?", m.field.Value(), "Y replace   N edit path   Esc back")
 	case usage:
-		title = "Usage · " + m.hw.Title
+		title = "Usage · " + m.hw.GradebookTitle()
 		var total grader.Usage
 		for _, r := range m.records {
 			u := r.Usage
@@ -312,12 +624,23 @@ func (m *model) View() string {
 		title = "Usage · " + m.records[m.studentIndex].Student.Name
 		body = m.details()
 		help = "↑/↓ scroll   Esc back"
+	case cohortYear, cohortTerm, cohortClass, cohortGrades, studentDirectory, studentHistory:
+		title, body, help = m.dataView(help)
+	case exportChat:
+		title, body, help = m.exportChatView()
+	case exportChatSave:
+		title, body, help = "Save virtual export", m.field.View(), "Enter save   Esc back"
+	case exportChatSaved:
+		title, body = "Saved virtual exports", m.list("No saved exports.")
 	}
-	return "\n  " + heading.Render(ansi.Truncate(clean(title), m.contentWidth(), "…")) + "\n\n" + lipgloss.NewStyle().PaddingLeft(2).Render(body) + "\n\n  " + muted.Render(m.wrap(help)) + "\n"
+	return m.frame(title, body, help)
 }
 
 func (m *model) studentHeading() string {
 	sub := m.queue[m.current]
+	if m.hw.GroupWork {
+		return fmt.Sprintf("%s   %d/%d", filepath.Base(sub.Path), m.current+1, len(m.queue))
+	}
 	return fmt.Sprintf("%s (%s)   %d/%d", sub.Student.Name, sub.Student.ID, m.current+1, len(m.queue))
 }
 

@@ -10,9 +10,39 @@ import (
 // Request carries everything a provider needs for one grading turn.
 // An empty Model selects the provider's configured default.
 type Request struct {
-	Homework   grader.Homework
-	Submission grader.Submission
-	Model      string
+	Homework       grader.Homework
+	Submission     grader.Submission
+	Model          string
+	ClassMembers   []grader.Student // Official identities, never a list of people to credit.
+	GroupReference string           // Optional instructor-selected file or HTTPS URL.
+	// Events optionally receives streamed agent output and per-question grades
+	// while the turn runs. It is called synchronously from the grading goroutine.
+	// An error for an EventGrade is reported back to the agent as a failed tool call.
+	Events func(Event) error
+}
+
+type EventKind int
+
+const (
+	// EventReasoning carries a fragment of the agent's reasoning summary.
+	EventReasoning EventKind = iota + 1
+	// EventMessage carries a fragment of the agent's progress commentary.
+	EventMessage
+	// EventGrade reports a question grade the agent recorded with its tool.
+	EventGrade
+	// EventAnnotation replaces the live PDF marks for Grade.Index before a score is decided.
+	EventAnnotation
+	// EventQuestion identifies the question being assessed before it has a score.
+	EventQuestion
+)
+
+// Event is one live update from a grading turn. Text fragments that share an
+// ItemID belong to the same streamed block.
+type Event struct {
+	Kind   EventKind
+	ItemID string
+	Text   string
+	Grade  grader.Grade
 }
 
 // Provider returns a complete grade or an error. Implementations honor the
@@ -28,4 +58,14 @@ type Model struct {
 // ModelCatalog is optional. Providers with a single model only need Grade.
 type ModelCatalog interface {
 	Models(context.Context) ([]Model, error)
+}
+
+type ClassNameRequest struct {
+	Model, Filename, ClassHint string
+}
+
+// ClassNamer suggests an editable label from the CSV's filename and class
+// metadata. Roster members are not needed for this operation.
+type ClassNamer interface {
+	SuggestClassName(context.Context, ClassNameRequest) (string, error)
 }

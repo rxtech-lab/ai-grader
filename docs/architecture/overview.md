@@ -31,18 +31,20 @@ in a local SQLite file or a Turso database.
 
 ## High-level flow
 
-1. The instructor selects **Grade** and chooses a Codex model, or supplies a
-   model through a flag or `GRADING_MODEL`.
-2. The app validates the rubric and discovers submissions from a PDF
-   directory, a glob, or a single file. It registers each student and
+1. The instructor opens a class by course number, term, and year, selects
+   a homework, and chooses **Grade submissions**. They select a Codex model
+   or supply one through a flag or `GRADING_MODEL`.
+2. The app reads the class rubric and discovers uploads from a directory,
+   a glob, or a single file. It groups uploads by student ID and
    prepares rows for top-level questions.
 3. For each selected submission, Codex receives the rubric and submission
    evidence. Depending on the inputs and configuration, it can inspect
    linked public repositories or run code checks in Docker.
 4. The TUI shows progress during the turn. The app validates the complete
    result and saves all question grades, overall feedback, and usage together.
-5. The instructor can resume grading, review scores and usage, or export
-   a CSV or Excel gradebook.
+5. The instructor can resume grading, view class and student grade history,
+   and export a CSV or Excel gradebook. Export chat can save report rules,
+   including score normalization, for reuse with the gradebook.
 
 See [Grading Pipeline](grading-pipeline.md) for the Codex turn and scoring
 flow, [Database Schema](database.md) for the data model, and

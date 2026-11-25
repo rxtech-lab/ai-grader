@@ -13,6 +13,7 @@ CREATE TABLE IF NOT EXISTS `graded_questions` (
 	`question_id` integer NOT NULL,
 	`score` real DEFAULT 0 NOT NULL,
 	`feedback` text DEFAULT '',
+	`pdf_annotation` text,
 	`graded_at` integer,
 	FOREIGN KEY (`student_id`) REFERENCES `students`(`student_id`) ON UPDATE no action ON DELETE cascade,
 	FOREIGN KEY (`question_id`) REFERENCES `questions`(`id`) ON UPDATE no action ON DELETE cascade
@@ -36,7 +37,15 @@ CREATE TABLE IF NOT EXISTS `homeworks` (
 	`description` text NOT NULL,
 	`total_points` real NOT NULL,
 	`spec` text NOT NULL,
+	`display_title` text,
+	`is_deleted` integer NOT NULL DEFAULT 0,
 	`created_at` integer DEFAULT (unixepoch()) NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS workspace_specs (
+	workspace TEXT NOT NULL,
+	homework_id TEXT NOT NULL REFERENCES homeworks(id) ON DELETE CASCADE,
+	PRIMARY KEY (workspace, homework_id)
 );
 
 CREATE TABLE IF NOT EXISTS `questions` (
@@ -70,3 +79,74 @@ CREATE TABLE IF NOT EXISTS `usage` (
 );
 
 CREATE UNIQUE INDEX IF NOT EXISTS `usage_student_homework` ON `usage` (`student_id`,`homework_id`);
+
+CREATE TABLE IF NOT EXISTS classes (
+	id INTEGER PRIMARY KEY,
+	name TEXT NOT NULL COLLATE NOCASE UNIQUE
+);
+
+CREATE TABLE IF NOT EXISTS class_offerings (
+	class_id INTEGER PRIMARY KEY REFERENCES classes(id) ON DELETE CASCADE,
+	course_number TEXT NOT NULL COLLATE NOCASE CHECK (course_number <> ''),
+	term TEXT NOT NULL CHECK (term IN ('Spring', 'Summer', 'Fall', 'Winter')),
+	year INTEGER NOT NULL CHECK (year BETWEEN 1000 AND 9999),
+	display_name TEXT NOT NULL,
+	UNIQUE (course_number, term, year)
+);
+
+CREATE TABLE IF NOT EXISTS student_profiles (
+	student_id TEXT PRIMARY KEY NOT NULL,
+	name TEXT NOT NULL,
+	first_name TEXT NOT NULL,
+	last_name TEXT NOT NULL,
+	email TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS student_id_redirects (
+	previous_id TEXT PRIMARY KEY NOT NULL,
+	student_id TEXT NOT NULL REFERENCES student_profiles(student_id) ON DELETE CASCADE
+);
+CREATE INDEX IF NOT EXISTS student_current_id ON student_id_redirects(student_id);
+
+CREATE TABLE IF NOT EXISTS class_members (
+	class_id INTEGER NOT NULL REFERENCES classes(id) ON DELETE CASCADE,
+	position INTEGER NOT NULL,
+	student_id TEXT NOT NULL,
+	name TEXT NOT NULL,
+	PRIMARY KEY (class_id, position)
+);
+CREATE UNIQUE INDEX IF NOT EXISTS class_member_student_id ON class_members(class_id, student_id) WHERE student_id <> '';
+
+CREATE TABLE IF NOT EXISTS homework_classes (
+	homework_id TEXT PRIMARY KEY REFERENCES homeworks(id) ON DELETE CASCADE,
+	class_id INTEGER NOT NULL REFERENCES classes(id),
+	UNIQUE (homework_id, class_id)
+);
+
+CREATE TABLE IF NOT EXISTS homework_roster_matches (
+	homework_id TEXT NOT NULL,
+	class_id INTEGER NOT NULL,
+	student_id TEXT NOT NULL REFERENCES students(student_id),
+	position INTEGER NOT NULL,
+	PRIMARY KEY (homework_id, student_id),
+	UNIQUE (homework_id, position),
+	FOREIGN KEY (homework_id, class_id) REFERENCES homework_classes(homework_id, class_id) ON DELETE CASCADE,
+	FOREIGN KEY (class_id, position) REFERENCES class_members(class_id, position)
+);
+CREATE INDEX IF NOT EXISTS class_student_matches ON homework_roster_matches(class_id, student_id);
+
+CREATE TABLE IF NOT EXISTS group_submission_members (
+	homework_id TEXT NOT NULL REFERENCES homeworks(id) ON DELETE CASCADE,
+	student_id TEXT NOT NULL REFERENCES students(student_id),
+	submission_key TEXT NOT NULL,
+	filename TEXT NOT NULL,
+	evidence TEXT NOT NULL,
+	PRIMARY KEY (homework_id, student_id)
+);
+CREATE INDEX IF NOT EXISTS group_submission_by_source ON group_submission_members(homework_id, submission_key);
+
+CREATE TABLE IF NOT EXISTS saved_exports (
+	id INTEGER PRIMARY KEY,
+	name TEXT NOT NULL COLLATE NOCASE UNIQUE,
+	plan TEXT NOT NULL
+);

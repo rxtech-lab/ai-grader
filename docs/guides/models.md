@@ -17,8 +17,9 @@ instead of the default `codex` on your path.
 
 ## Selecting a model
 
-Choose **Grade** to open the interactive model picker. Select a model or
-choose **Use configured default** to let Codex select the model. Pass
+Open a class and homework, then choose **Grade submissions** to open the
+interactive model picker. Select a model or choose **Use configured default**
+to let Codex select the model. Pass
 `--model` (or `-m`) or set `GRADING_MODEL` to skip the picker.
 
 ```sh
