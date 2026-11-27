@@ -13,6 +13,8 @@ go build -o grader .
 
 For grading and export chat, install the Codex CLI and sign in with `codex login`. The grader uses `codex app-server` over stdio. For PDFs, install Poppler so `pdftoppm` is on your path. Grade review, manual exports, and usage work independently of Codex. The former `bun start` and `bun run index.ts` commands also launch the Go app.
 
+If Poppler cannot read a PDF's page catalog, the grader can use a local Node.js or Bun installation to recover a temporary copy for grading and browser review.
+
 | Option | Behavior |
 | --- | --- |
 | `--list-models` | Print the models reported by the installed Codex app-server and exit. |
@@ -46,6 +48,8 @@ questions:
 Enter a submissions directory to find hand-ins recursively, a glob such as `./submissions/**/*.zip`, or a single file. Name each upload `Name_StudentID.ext` or `Name_StudentID_suffix.ext`. Files with the same student ID appear together in the grading queue. For example, `Lee_0017_proposal.pdf` and `Lee_0017_homework.pdf` go into one grading turn and produce one gradebook row. PDFs retain their page order and diagrams. Text, source files, PNG, JPEG, WebP, ZIP, and tar archives are also supported.
 
 Press **Y** to grade, **N** to skip, or **Shift+Tab** to toggle automatic grading. Auto mode skips completed students, including those awarded zero. During grading, the activity pane follows new output. Use **↑/↓** or **PgUp/PgDn** to review earlier lines, **End** to resume following, or **Esc** to cancel. Individual question grades are saved as they arrive. Group grades are saved together after membership is resolved.
+
+If grading fails, press **N** in the error dialog to skip that submission. Skipping resumes automatic grading if it was on. Press **Enter** to stay on the submission in manual mode.
 
 Use **← / →** on the terminal’s grading prompt or saved result to move to the previous or next submission. Press **O** from the grading queue, live grading screen, or saved result to open the batch in your browser. The page follows the terminal’s current submission and streams question scores, feedback, and activity. Use the browser’s student picker or **← / →** to browse independently. **Follow TUI** returns to the active student and question.
 

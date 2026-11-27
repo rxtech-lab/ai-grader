@@ -41,11 +41,6 @@ var script []byte
 //go:embed annotations.js
 var annotationScript []byte
 
-// Bundled pdf-lib 1.17.1 (MIT), loaded only when downloading an annotated copy.
-//
-//go:embed third_party/pdf-lib/pdf-lib.min.js
-var pdfLib []byte
-
 // Student is one graded identity shown in the viewer. Group hand-ins list
 // each member separately because members can receive different scores.
 type Student struct {
@@ -187,7 +182,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		w.Write(annotationScript)
 	case rest == "pdf-lib.min.js" && r.Method == http.MethodGet:
 		w.Header().Set("Content-Type", "text/javascript; charset=utf-8")
-		w.Write(pdfLib)
+		io.WriteString(w, input.PDFLib)
 	case rest == "api/session" && r.Method == http.MethodGet:
 		s.writeSession(w)
 	case rest == "api/events" && r.Method == http.MethodGet:

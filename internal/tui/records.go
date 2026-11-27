@@ -101,12 +101,12 @@ func (m *model) selectRecord() tea.Cmd {
 			m.show(detail)
 		}
 	case confirmScore:
-		db, hwID, stuID, g := m.db, m.hw.GradebookID(), m.records[m.studentIndex].Student.ID, m.draft
+		db, hw, stuID, g := m.db, m.hw, m.records[m.studentIndex].Student.ID, m.draft
 		return perform(m, "Saving score…", func(ctx context.Context) ([]grader.Record, error) {
-			if err := db.UpdateScore(ctx, hwID, stuID, g.Index, g.Score); err != nil {
+			if err := db.UpdateScoreForHomework(ctx, hw, stuID, g.Index, g.Score); err != nil {
 				return nil, err
 			}
-			return db.Records(ctx, hwID)
+			return db.Records(ctx, hw.GradebookID())
 		}, func(m *model, records []grader.Record) tea.Cmd {
 			m.records = records
 			for i, record := range records {

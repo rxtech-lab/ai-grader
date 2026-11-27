@@ -2,6 +2,7 @@ package tui
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"math"
 	"reflect"
@@ -115,14 +116,15 @@ func (m *model) specLocation() string {
 }
 
 type rubricDraft struct {
-	creating       bool
-	saveAfterClass bool
-	hw             grader.Homework
-	path           []int // Index at each level, starting with a top-level question.
-	field          string
-	from           screen
-	row            int
-	option         int
+	creating         bool
+	saveAfterClass   bool
+	hw               grader.Homework
+	path             []int // Index at each level, starting with a top-level question.
+	field            string
+	from             screen
+	row              int
+	option           int
+	conflictQuestion int
 }
 
 func (m *model) newSpec() tea.Cmd {
@@ -465,15 +467,20 @@ func (m *model) backInSpec() tea.Cmd {
 		if r.from == specOptions {
 			m.cursor = r.option
 		}
-	case specDiscard, specValue, specParagraph:
+	case specDiscard, specValue, specParagraph, specConflict:
 		m.closeProperty()
+	case specCopy, specReplace:
+		replacing := m.page == specReplace
+		m.show(specConflict)
+		if replacing {
+			m.cursor = 1
+		}
 	}
 	return nil
 }
 
 func (m *model) saveSpec() tea.Cmd {
-	file, hw, db, creating := m.spec, m.rubric.hw, m.db, m.rubric.creating
-	workspace := m.catalog.workspace
+	hw, creating := m.rubric.hw, m.rubric.creating
 	if err := hw.Validate(); err != nil {
 		m.message = err.Error()
 		return nil
@@ -482,26 +489,76 @@ func (m *model) saveSpec() tea.Cmd {
 		m.rubric.saveAfterClass = true
 		return m.pickClass(specEdit)
 	}
-	if reflect.DeepEqual(hw, file.Homework) {
+	if reflect.DeepEqual(hw, m.spec.Homework) {
 		return m.closeSpecEditor()
 	}
-	return perform(m, "Saving homework spec…", func(ctx context.Context) (input.HomeworkFile, error) {
+	mode := updateRubric
+	if creating {
+		mode = createRubric
+	}
+	return m.persistSpec(hw, mode, "Homework spec saved.")
+}
+
+func (m *model) saveSpecCopy(id string) tea.Cmd {
+	if id == "" || id == m.spec.Homework.ID {
+		m.message, m.messageKind = "Enter a different homework ID.", errorMessage
+		return nil
+	}
+	hw := m.rubric.hw
+	hw.ID, hw.RecordID, hw.DisplayTitle = id, "", ""
+	return m.persistSpec(hw, createRubric, fmt.Sprintf("Revised homework saved as %s.", id))
+}
+
+type rubricSaveMode int
+
+const (
+	updateRubric rubricSaveMode = iota
+	createRubric
+	replaceRubric
+)
+
+func (m *model) persistSpec(hw grader.Homework, mode rubricSaveMode, notice string) tea.Cmd {
+	type saveResult struct {
+		file     input.HomeworkFile
+		conflict *storage.GradedQuestionConflict
+	}
+	file, db, workspace := m.spec, m.db, m.catalog.workspace
+	return perform(m, "Saving homework spec…", func(ctx context.Context) (saveResult, error) {
 		if file.Path != "" {
-			return file.Save(hw)
+			saved, err := file.Save(hw)
+			return saveResult{file: saved}, err
 		}
-		if creating {
+		if mode == createRubric {
 			if workspace == "" {
 				var err error
 				workspace, err = currentWorkspace()
 				if err != nil {
-					return input.HomeworkFile{}, err
+					return saveResult{}, err
 				}
 			}
-			return input.HomeworkFile{Homework: hw}, db.CreateHomework(ctx, hw, workspace)
+			resolved, err := db.ResolveHomeworkClass(ctx, hw)
+			if err != nil {
+				return saveResult{}, err
+			}
+			return saveResult{file: input.HomeworkFile{Homework: resolved}}, db.CreateHomework(ctx, resolved, workspace)
 		}
-		return input.HomeworkFile{Homework: hw}, db.UpdateHomework(ctx, file.Homework, hw)
-	}, func(m *model, file input.HomeworkFile) tea.Cmd {
-		m.spec, m.hw = file, file.Homework
+		saved := saveResult{file: input.HomeworkFile{Homework: hw}}
+		if mode == replaceRubric {
+			return saved, db.ReplaceHomework(ctx, file.Homework, hw)
+		}
+		err := db.UpdateHomework(ctx, file.Homework, hw)
+		if errors.As(err, &saved.conflict) {
+			return saved, nil
+		}
+		return saved, err
+	}, func(m *model, saved saveResult) tea.Cmd {
+		if saved.conflict != nil {
+			m.rubric.from, m.rubric.row = m.page, m.cursor
+			m.rubric.conflictQuestion = saved.conflict.Number
+			m.show(specConflict)
+			return nil
+		}
+		m.spec, m.hw = saved.file, saved.file.Homework
 		m.rubric.creating = false
 		if m.specBack == classHomework || m.specBack == classHomeworkActions {
 			m.specBack = classHomeworkActions
@@ -509,7 +566,7 @@ func (m *model) saveSpec() tea.Cmd {
 		} else {
 			m.show(specView)
 		}
-		m.message = "Homework spec saved."
+		m.message = notice
 		return nil
 	})
 }

@@ -130,12 +130,18 @@ func copyMember(w io.Writer, f file) error {
 	return err
 }
 
-func (p *pageRenderer) pageCount(ctx context.Context, src string) (int, error) {
+func (p *pageRenderer) recoveredPDF(n int) string {
+	return filepath.Join(p.dir, fmt.Sprintf("file-%d-recovered.pdf", n))
+}
+
+func (p *pageRenderer) pageCount(ctx context.Context, n int, src string) (int, error) {
 	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
 	defer cancel()
-	out, err := exec.CommandContext(ctx, "pdfinfo", src).Output()
+	_, out, err := input.RunPoppler(ctx, src, p.recoveredPDF(n), func(path string) *exec.Cmd {
+		return exec.CommandContext(ctx, "pdfinfo", path)
+	})
 	if err != nil {
-		return 0, fmt.Errorf("pdfinfo: %w", err)
+		return 0, fmt.Errorf("pdfinfo: %w %s", err, strings.TrimSpace(string(out)))
 	}
 	m := pagesLine.FindSubmatch(out)
 	if m == nil {
@@ -153,8 +159,11 @@ func (p *pageRenderer) page(ctx context.Context, n int, src string, page int) (s
 	}
 	ctx, cancel := context.WithTimeout(ctx, 60*time.Second)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, "pdftoppm", "-cropbox", "-f", strconv.Itoa(page), "-l", strconv.Itoa(page), "-r", renderDPI, "-png", "-singlefile", src, out)
-	if msg, err := cmd.CombinedOutput(); err != nil {
+	_, msg, err := input.RunPoppler(ctx, src, p.recoveredPDF(n), func(path string) *exec.Cmd {
+		return exec.CommandContext(ctx, "pdftoppm", "-cropbox", "-f", strconv.Itoa(page), "-l", strconv.Itoa(page), "-r", renderDPI, "-png", "-singlefile", path, out)
+	})
+	if err != nil {
+		os.Remove(out + ".png")
 		return "", fmt.Errorf("pdftoppm: %w %s", err, strings.TrimSpace(string(msg)))
 	}
 	return out + ".png", nil
@@ -174,7 +183,7 @@ func (s *Server) servePages(w http.ResponseWriter, r *http.Request, n int, rest 
 		return
 	}
 	if rest == "" {
-		count, err := s.pages.pageCount(r.Context(), src)
+		count, err := s.pages.pageCount(r.Context(), n, src)
 		if err != nil {
 			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
 			return

@@ -48,8 +48,13 @@ The store exposes homework, grading, and review methods using the domain
 types in `internal/grader/types.go`.
 
 - **`Prepare`** upserts the rubric and roster and seeds question rows while
-  preserving existing scores and feedback. If a revision changes or removes
-  a question with saved grading data, the app requires a new homework ID.
+  preserving existing scores and feedback. It accepts answer-key edits. If a
+  revision otherwise changes or removes a question with saved grading data,
+  preparation rejects the revision.
+- **`ReplaceHomework`** updates a saved rubric after the user confirms the
+  replacement. It clears grading data at changed question positions and
+  reconciles questions in the same transaction. When the grading mode stays the
+  same, it preserves grades at positions with no changes beyond the answer key.
 - **`Save`** validates a complete result, checks that the saved rubric still
   matches the grading request, and writes question grades, overall feedback,
   and usage in one transaction.

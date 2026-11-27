@@ -398,20 +398,25 @@ func (m *model) questionHeader(g grader.Grade, q grader.Question, width int) str
 
 // messageView shows a notice or failure as a full-screen state.
 func (m *model) messageView() string {
+	if m.messageKind == gradingErrorMessage {
+		skip := "N skip submission"
+		if m.auto && m.current+1 < len(m.queue) {
+			skip += " and resume auto grading"
+		}
+		return m.dialogStyled("Grading failed · "+m.studentHeading(), clean(m.message), skip+"   Enter return to submission", dangerColor)
+	}
 	const help = "Press any key to continue"
 	width := m.contentWidth()
 	icon, title, style := success.Render("✓"), "Done", heading
-	if m.messageErr {
+	crumb := "Notice"
+	if m.messageKind == errorMessage {
 		icon, title, style = danger.Render("✕"), "Something went wrong", danger
+		crumb = "Error"
 	}
 	text := min(width, 72)
 	lines := []string{icon + "  " + style.Render(title), rule(text), ""}
 	lines = append(lines, wrapLines(m.message, text)...)
 	block := lipgloss.NewStyle().Width(text).Render(strings.Join(lines, "\n"))
 	content := lipgloss.Place(width, m.bodyHeight(help), lipgloss.Center, lipgloss.Center, block)
-	crumb := "Notice"
-	if m.messageErr {
-		crumb = "Error"
-	}
 	return m.frame(crumb, content, help)
 }

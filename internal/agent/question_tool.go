@@ -17,7 +17,7 @@ const QuestionGradeTool = "record_question_grade"
 const beginQuestionTool = "begin_question"
 
 func beginQuestionSpec(n int) map[string]any {
-	return map[string]any{"name": beginQuestionTool,
+	return map[string]any{"type": "function", "name": beginQuestionTool,
 		"description": "Indicate which top-level question you are starting so the live views can follow.",
 		"inputSchema": map[string]any{"type": "object", "required": []string{"index"}, "additionalProperties": false,
 			"properties": map[string]any{"index": map[string]any{"type": "integer", "minimum": 0, "maximum": n - 1}}}}

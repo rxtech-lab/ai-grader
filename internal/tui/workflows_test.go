@@ -121,10 +121,13 @@ func TestStoredSpecEditProtectsGradesAndPreparesAddedQuestions(t *testing.T) {
 	m.editor.SetValue("Different")
 	key(m, tea.KeyCtrlS)
 	finishOps(t, m, key(m, tea.KeyCtrlS))
-	if m.page != specQuestion || !strings.Contains(m.message, "stored grading data") {
+	if m.page != specConflict || !strings.Contains(m.View(), "Q1 has saved grading data") {
 		t.Fatal(m.View())
 	}
-	key(m, tea.KeyEnter)
+	key(m, tea.KeyEsc)
+	if m.page != specQuestion || m.rubric.question().Title != "Different" {
+		t.Fatal("canceling the save did not return to the edited question")
+	}
 	choose(t, m, "Title")
 	m.editor.SetValue("Question")
 	key(m, tea.KeyCtrlS)
@@ -154,6 +157,26 @@ func TestStoredSpecEditProtectsGradesAndPreparesAddedQuestions(t *testing.T) {
 	choose(t, m, "Revised")
 	if m.page != specView || m.hw.Questions[1].Title != "Added" {
 		t.Fatal(m.View())
+	}
+	letter(m, "e")
+	choose(t, m, "Questions")
+	choose(t, m, "1. Question")
+	choose(t, m, "Description")
+	m.editor.SetValue("Use the revised criteria.")
+	key(m, tea.KeyCtrlS)
+	finishOps(t, m, key(m, tea.KeyCtrlS))
+	choose(t, m, "Save as new homework")
+	if m.page != specCopy {
+		t.Fatal(m.View())
+	}
+	m.field.SetValue("hw-revised")
+	finishOps(t, m, key(m, tea.KeyEnter))
+	if m.page != specView || m.hw.GradebookID() != "hw-revised" || m.hw.ClassID != 0 || m.hw.Questions[0].Description != "Use the revised criteria." {
+		t.Fatal(m.View())
+	}
+	copyRecords, err := m.db.Records(m.ctx, m.hw.GradebookID())
+	if err != nil || len(copyRecords) != 0 {
+		t.Fatalf("copied homework should start without grades: %+v, %v", copyRecords, err)
 	}
 }
 

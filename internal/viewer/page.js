@@ -20,6 +20,7 @@ const ICONS = {
   person: "M12 12c2.21 0 4-1.79 4-4s-1.79-4-4-4-4 1.79-4 4 1.79 4 4 4zm0 2c-2.67 0-8 1.34-8 4v2h16v-2c0-2.66-5.33-4-8-4z",
   download: "M19 9h-4V3H9v6H5l7 7 7-7zM5 18v2h14v-2H5z",
   open: "M19 19H5V5h7V3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14c1.1 0 2-.9 2-2v-7h-2v7zM14 3v2h3.59l-9.83 9.83 1.41 1.41L19 6.41V10h2V3h-7z",
+  edit: "M3 17.25V21h3.75L17.81 9.94l-3.75-3.75L3 17.25zM20.71 7.04a1 1 0 0 0 0-1.41l-2.34-2.34a1 1 0 0 0-1.41 0l-1.83 1.83 3.75 3.75 1.83-1.83z",
 };
 const icon = (name) => {
   const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
@@ -184,21 +185,28 @@ function renderGrades(st, grades) {
   questions.forEach((q, i) => {
     const g = grades.find(g => g.index === i);
     const assessing = live && state.live.question === i && !g;
+    const editScoreButton = g && !live ? el("button", {class: "icon-button sm state", title: "Edit score", "aria-label": "Edit score for Q" + (i + 1),
+      onclick: () => editScore(st, q, g)}, icon("edit")) : null;
     const card = el("section", {class: "card", id: "question-" + i,"aria-current":assessing ? "step" : null},
       el("div", {class: "card-head"},
         el("span", {class: "avatar title-small"}, "Q" + (i + 1)),
         el("div", {class: "text"}, el("strong", {class: "title-medium"}, q.title),
-          el("div", {class: "body-small muted"}, g ? fmt(g.score) + " of " + fmt(q.totalPoints) + " points" : assessing ? "Grading now" : "Awaiting grade"))));
+          el("div", {class: "body-small muted"}, g ? fmt(g.score) + " of " + fmt(q.totalPoints) + " points" : assessing ? "Grading now" : "Awaiting grade")),
+        editScoreButton));
     const marked = markedQuestion(st, i);
     if (g) {
       card.append(progress(g.score, q.totalPoints));
       const lost = q.totalPoints - g.score;
       if (lost > 0) {
+        const feedback = deductionFeedback(g);
         const notes = (g.annotations || []).filter(a => a.deducted > 0 && a.note?.trim());
-        const explained = notes.length && Math.abs(notes.reduce((sum, a) => sum + a.deducted, 0) - lost) < 1e-8;
-        const reasons = explained ? notes.map(a => el("div", {}, el("b", {}, "−" + fmt(a.deducted) + (a.part ? " · " + a.part : "") + "  "), a.note)) : [g.feedback];
+        const markedLoss = notes.reduce((sum, a) => sum + a.deducted, 0);
+        const showNotes = notes.length && markedLoss <= lost + 1e-8 && (!feedback || Math.abs(markedLoss - lost) < 1e-8);
+        const comment = showNotes ? feedbackBeyondNotes(feedback, notes) : feedback;
+        const reasons = showNotes ? notes.map(a => el("div", {}, el("b", {}, deductionNoteLabel(a) + "  "), a.note.trim())) : [];
         card.append(el("div", {class:"loss-feedback body-medium feedback"},
-          el("strong", {}, fmt(lost) + (fmt(lost) === "1" ? " point deducted" : " points deducted")), ...reasons));
+          el("strong", {}, fmt(lost) + (fmt(lost) === "1" ? " point deducted" : " points deducted")),
+          comment ? el("div", {}, comment) : null, ...reasons));
       } else if (g.feedback && !/^full credit[.!]?$/i.test(g.feedback.trim())) {
         const id = "feedback-" + i;
         card.append(el("details", {id, open:expanded.has(id)}, el("summary", {class:"label-large"}, "Comment"),
@@ -206,15 +214,19 @@ function renderGrades(st, grades) {
       }
     }
     if (marked) {
-      const actions = el("div", {class: "card-actions"});
-      if (!live) actions.append(el("button", {class: "action state", onclick: () => editScore(st, q, g)}, "Edit score"));
-      addAnnotationActions(actions, st, q, marked, live);
-      if (actions.childElementCount) card.append(actions);
+      const id = "marks-" + i;
+      const links = annotationLinks(st, marked, id, expanded.has(id));
+      if (links) card.append(links);
     }
     if (q.description || q.answer) {
       const id = "rubric-" + i;
       card.append(el("details", {id, open: expanded.has(id)}, el("summary", {class: "label-large"}, "Rubric"),
         el("div", {class: "body-small feedback"}, [q.description, q.answer && "Answer key: " + q.answer].filter(Boolean).join("\n\n"))));
+    }
+    if (marked && !live) {
+      const actions = el("div", {class: "card-actions"});
+      addAnnotationActions(actions, st, q, marked);
+      if (actions.childElementCount) card.append(actions);
     }
     parts.push(card);
   });

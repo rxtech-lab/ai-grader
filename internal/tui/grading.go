@@ -125,11 +125,12 @@ func (m *model) startGrade() tea.Cmd {
 		return graded, nil
 	}, func(m *model, graded outcome) tea.Cmd {
 		if graded.err != nil {
-			m.auto = false
-			m.viewer.interrupted, m.viewer.reason = "canceled", ""
-			if !errors.Is(graded.err, context.Canceled) {
+			if errors.Is(graded.err, context.Canceled) {
+				m.auto = false
+				m.viewer.interrupted, m.viewer.reason = "canceled", ""
+			} else {
 				m.viewer.interrupted, m.viewer.reason = "error", graded.err.Error()
-				m.message, m.messageErr = graded.err.Error(), true
+				m.message, m.messageKind = graded.err.Error(), gradingErrorMessage
 			}
 			if len(graded.recorded) > 0 {
 				record := m.currentRecord()
@@ -292,6 +293,11 @@ func (m *model) alreadyGraded() bool {
 
 func (m *model) advance() tea.Cmd {
 	return m.selectSubmission(m.current + 1)
+}
+
+func (m *model) skipSubmission() tea.Cmd {
+	m.skipped++
+	return m.advance()
 }
 
 func (m *model) selectSubmission(index int) tea.Cmd {

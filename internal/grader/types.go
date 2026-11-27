@@ -128,14 +128,20 @@ type Grade struct {
 	Annotations PDFAnnotations `json:"annotations,omitempty"`
 }
 
-// LossComment uses the marked subparts when they explain the entire loss.
-// Question feedback also covers unmarked work, such as an omitted answer.
+// LossComment preserves question feedback and includes the itemized PDF notes
+// when they account for the loss or are the only available explanation.
 func (g Grade) LossComment(possible float64) string {
 	lost := possible - g.Score
+	feedback := strings.TrimSpace(g.Feedback)
+	if strings.EqualFold(strings.TrimRight(feedback, ".!"), "Full credit") {
+		feedback = ""
+	}
 	var marked float64
 	var reasons []string
+	shown := make(map[string]bool)
 	for _, mark := range g.Annotations {
-		if mark.Deducted == nil || *mark.Deducted <= 0 || strings.TrimSpace(mark.Note) == "" {
+		note := strings.TrimSpace(mark.Note)
+		if mark.Deducted == nil || *mark.Deducted <= 0 || note == "" {
 			continue
 		}
 		marked += *mark.Deducted
@@ -143,12 +149,23 @@ func (g Grade) LossComment(possible float64) string {
 		if mark.Part != "" {
 			label += " · " + mark.Part
 		}
-		reasons = append(reasons, label+"  "+mark.Note)
+		reason := label + "  " + note
+		reasons = append(reasons, reason)
+		shown[note], shown[reason] = true, true
 	}
-	if len(reasons) > 0 && math.Abs(marked-lost) < 1e-8 {
+	if len(reasons) == 0 || marked > lost+1e-8 || (feedback != "" && math.Abs(marked-lost) >= 1e-8) {
+		return feedback
+	}
+	if shown[feedback] {
 		return strings.Join(reasons, "\n")
 	}
-	return strings.TrimSpace(g.Feedback)
+	var extra []string
+	for _, line := range strings.Split(feedback, "\n") {
+		if line = strings.TrimSpace(line); line != "" && !shown[line] {
+			extra = append(extra, line)
+		}
+	}
+	return strings.Join(append(extra, reasons...), "\n")
 }
 
 func (g Grade) LossLabel(possible float64) string {
