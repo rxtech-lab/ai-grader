@@ -33,18 +33,69 @@ function markTitle(g, mark) {
   return markLabel(g, mark) + (points == null ? "" : points > 0 ? " · −" + fmt(points) + (points === 1 ? " pt" : " pts") : " · Full credit");
 }
 
-function addAnnotationActions(actions, st, q, g, live) {
+function deductionNoteLabel(mark) {
+  return "−" + fmt(mark.deducted) + (mark.part ? " · " + mark.part : "");
+}
+
+function deductionFeedback(g) {
+  const feedback = g.feedback?.trim() || "";
+  return /^full credit[.!]?$/i.test(feedback) ? "" : feedback;
+}
+
+function feedbackBeyondNotes(feedback, marks) {
+  const shown = new Set(marks.flatMap(mark => {
+    const note = mark.note.trim();
+    return [note, deductionNoteLabel(mark) + "  " + note];
+  }));
+  if (shown.has(feedback)) return "";
+  return feedback.split("\n").filter(line => !shown.has(line.trim())).join("\n").trim();
+}
+
+function markComment(g, mark) {
+  const note = mark.note?.trim();
+  if (!note) return g.feedback;
+  if (g.score == null || !(mark.deducted > 0)) return note;
+  const lost = state.homework.questions[g.index].totalPoints - g.score;
+  if (Math.abs(mark.deducted - lost) >= 1e-8 || markPoints(g, mark) == null) return note;
+  const feedback = feedbackBeyondNotes(deductionFeedback(g), [mark]);
+  return feedback ? feedback + "\n\n" + note : note;
+}
+
+// Long part labels often repeat a heading ("Rule — 2, identifier"); show it once.
+function sharedPartPrefix(parts) {
+  if (parts.length < 2 || parts.some(p => !p)) return "";
+  const first = parts[0], cut = first.indexOf(" — ");
+  if (cut < 0) return "";
+  const prefix = first.slice(0, cut + 3);
+  return parts.every(p => p.startsWith(prefix) && p.length > prefix.length) ? prefix : "";
+}
+
+// Compact, single-line rows that jump to each marked answer in the PDF.
+function annotationLinks(st, g, id, open) {
+  const pdfs = filesFor(st).filter(f => f.kind === "pdf");
+  const shown = (g.annotations || []).map((a, pos) => ({a, pos})).filter(({a}) => pdfs.some(f => f.key === a.file));
+  if (!shown.length) return null;
+  const prefix = sharedPartPrefix(shown.map(({a}) => a.part));
+  const rows = shown.map(({a, pos}) => {
+    const points = markPoints(g, a);
+    const label = a.part ? a.part.slice(prefix.length) : a.bounds ? "Marked answer" : "Page comment";
+    return el("button", {class: "mark-link state", title: markTitle(g, a) + " · " + a.file + " · Page " + a.page,
+      onclick: () => goToAnnotation(g, pos, true)},
+      el("span", {class: "mark-name body-medium"}, label),
+      points > 0 ? el("span", {class: "mark-loss body-small"}, "−" + fmt(points)) : null,
+      el("span", {class: "mark-page body-small"}, "p." + a.page));
+  });
+  const caption = (prefix ? prefix.slice(0, -3) : "Marked answers") + " · " + shown.length;
+  return el("details", {id, class: "mark-group", open: open || shown.length <= 3},
+    el("summary", {class: "label-large"}, caption), el("div", {class: "mark-links"}, ...rows));
+}
+
+function addAnnotationActions(actions, st, q, g) {
   const pdfs = filesFor(st).filter(f => f.kind === "pdf");
   if (!pdfs.length) return;
   const marks = g.annotations || [];
-  marks.forEach((a, pos) => {
-    if (!pdfs.some(f => f.key === a.file)) return;
-    const label = (a.part ? a.part + " · " : "") + (a.bounds ? "View answer" : "View page " + a.page);
-    actions.append(el("button", {class: "action state", title: markTitle(g, a), onclick: () => goToAnnotation(g, pos, true)}, label));
-  });
-  if (live) return;
-  if (marks.length === 1) actions.append(el("button", {class: "action state", onclick: () => editAnnotation(st, q, g, pdfs, 0)}, "Edit annotation"));
-  if (marks.length > 1) actions.append(el("button", {class: "action state", onclick: () => {
+  if (marks.length === 1) actions.append(el("button", {class: "text-action state", onclick: () => editAnnotation(st, q, g, pdfs, 0)}, "Edit annotation"));
+  if (marks.length > 1) actions.append(el("button", {class: "text-action state", onclick: () => {
     const dialog = byId("editor");
     const buttons = marks.map((a, pos) => el("button", {class: "action state", onclick: () => {
       dialog.close(); editAnnotation(st, q, g, pdfs, pos);
@@ -53,7 +104,7 @@ function addAnnotationActions(actions, st, q, g, live) {
       el("div", {class: "mark-list"}, ...buttons), el("button", {class: "action state", onclick: () => dialog.close()}, "Close"));
     dialog.showModal();
   }}, "Edit annotations"));
-  actions.append(el("button", {class: "action state", onclick: () => editAnnotation(st, q, g, pdfs, -1)}, marks.length ? "Add annotation" : "Annotate PDF"));
+  actions.append(el("button", {class: "text-action state", onclick: () => editAnnotation(st, q, g, pdfs, -1)}, marks.length ? "Add annotation" : "Annotate PDF"));
 }
 
 function positionBox(node, b) {
@@ -157,7 +208,7 @@ function showMarkPopover(anchor, notes) {
   popoverAnchor = anchor;
   anchor.setAttribute("aria-describedby", markPopover.id);
   markPopover.replaceChildren(...notes.map(({g,mark}) => {
-    const points = markPoints(g,mark), note = mark.note || g.feedback;
+    const points = markPoints(g,mark), note = markComment(g,mark);
     return el("div", {class:points > 0 ? "has-loss" : ""}, el("strong", {}, markTitle(g,mark)),
       points === 0 && /^full credit[.!]?$/i.test(note?.trim()) ? null : note);
   }));
@@ -200,7 +251,7 @@ function renderAnnotations() {
   for (const figure of pdfView.pages.children) {
     const number = Number(figure.dataset.page), group = byPage.get(number) || [];
     const paper = figure.querySelector(".paper");
-    const signature = JSON.stringify(group.map(({g,mark,position}) => [g.index,position,mark,markPoints(g,mark),mark.note || g.feedback]));
+    const signature = JSON.stringify(group.map(({g,mark,position}) => [g.index,position,mark,markPoints(g,mark),markComment(g,mark)]));
     if (paper.markSignature === signature || !paper.querySelector("img.page")) continue;
     paper.markSignature = signature;
     const previous = paper.querySelector(".answer-marks");
@@ -285,7 +336,7 @@ function pdfRect(page, bounds, slot) {
 async function downloadAnnotated(f) {
   const st = student();
   const notes = marksOnFile(st, f).map(({g, mark}) => ({page:mark.page, bounds:mark.bounds, credit:markPoints(g,mark)===0,
-    title:markTitle(g,mark), comment:mark.note || g.feedback || "No comment recorded."}));
+    title:markTitle(g,mark), comment:markComment(g,mark) || "No comment recorded."}));
   const button = pdfView.download;
   button.disabled = true;
   snackbar("Preparing annotated PDF…");

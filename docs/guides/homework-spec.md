@@ -19,9 +19,20 @@ Press **Enter** to apply a single-line field, or **Ctrl+S** to apply
 multiline text. Choose **Save homework spec** or press **Ctrl+S** in an
 editor menu to save the whole draft. The editor shows the destination.
 The class editor saves the rubric in the gradebook. An imported rubric can
-then be edited in that offering. Questions with recorded grades retain their
-original rubric. In the legacy workspace, editing a file-backed rubric
-updates the YAML or JSON source.
+then be edited in that offering. Answer-key edits apply to future grading and
+leave saved grades and feedback intact. For other changes to a question with
+recorded grades, the editor offers two ways to save the draft.
+
+- **Save as new homework** saves the draft under a new ID. The original homework
+  keeps its rubric and grades.
+- **Replace existing homework** keeps the current ID. After confirmation, the
+  grader clears grades for changed, moved, or removed questions and keeps grades
+  for questions that stay in the same position with no edits beyond the answer
+  key. Changing between individual and group grading during replacement clears
+  all grades.
+
+Press **Esc** in the save menu to return to the draft. In the legacy workspace,
+editing a file-backed rubric updates the YAML or JSON source.
 
 Choose **Grade submissions** from the homework's actions to grade using its
 offering. Reusing an `id`, such as `HW2`, in another offering creates a separate

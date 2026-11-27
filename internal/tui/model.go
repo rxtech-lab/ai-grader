@@ -36,6 +36,9 @@ const (
 	specParagraph
 	specDelete
 	specDiscard
+	specConflict
+	specCopy
+	specReplace
 	classes
 	rosterPath
 	className
@@ -89,6 +92,14 @@ const (
 
 var modes = []string{"Grade", "Export", "View", "Usage", "Homework specs", "Classes"}
 
+type messageKind int
+
+const (
+	noticeMessage messageKind = iota
+	errorMessage
+	gradingErrorMessage
+)
+
 type model struct {
 	ctx             context.Context
 	db              *storage.Store
@@ -104,6 +115,7 @@ type model struct {
 	search          string
 	editingSearch   bool
 	message         string
+	messageKind     messageKind
 
 	busy      string
 	cancel    context.CancelFunc
@@ -146,7 +158,6 @@ type model struct {
 	gradingStarted          time.Time
 	spinFrame               int // Spinner animation frame.
 	viewer                  reviewViewer
-	messageErr              bool // The pending message reports a failure.
 	openBrowser             func(string) error
 	cohort                  cohortNavigation
 	history                 studentNavigation
@@ -180,7 +191,7 @@ func (m *model) form(page screen, value, placeholder string) tea.Cmd {
 	m.field = textinput.New()
 	m.field.Prompt = "› "
 	m.field.Placeholder = placeholder
-	m.field.Width = max(4, min(m.width-9, 84))
+	m.field.Width = m.fieldWidth()
 	m.field.SetValue(value)
 	m.field.CursorEnd()
 	m.paths = pathDropdown{}
@@ -188,6 +199,13 @@ func (m *model) form(page screen, value, placeholder string) tea.Cmd {
 		m.updatePaths()
 	}
 	return m.field.Focus()
+}
+
+func (m *model) fieldWidth() int {
+	if m.page == specCopy {
+		return m.dialogWidth() - 4
+	}
+	return max(4, min(m.width-9, 84))
 }
 
 func (m *model) reset() {
@@ -216,7 +234,7 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch msg := msg.(type) {
 	case tea.WindowSizeMsg:
 		m.width, m.height = msg.Width, msg.Height
-		m.field.Width = max(4, min(m.width-9, 84))
+		m.field.Width = m.fieldWidth()
 		if m.page == specParagraph {
 			m.sizeEditor()
 		}
@@ -232,7 +250,7 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if msg.err != nil {
 			m.auto = false
 			if !errors.Is(msg.err, context.Canceled) {
-				m.message, m.messageErr = msg.err.Error(), true
+				m.message, m.messageKind = msg.err.Error(), errorMessage
 			}
 			break
 		}
@@ -297,7 +315,14 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m, nil
 		}
 		if m.message != "" {
-			m.message, m.messageErr = "", false
+			kind := m.messageKind
+			m.message, m.messageKind = "", noticeMessage
+			if kind == gradingErrorMessage {
+				if key == "n" || key == "N" {
+					return m, m.skipSubmission()
+				}
+				m.auto = false
+			}
 			return m, nil
 		}
 		if key == "esc" {
@@ -317,6 +342,15 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				return m, m.changeHomeworkRecord()
 			case "enter", "n", "N":
 				return m, m.back()
+			}
+			return m, nil
+		}
+		if m.page == specReplace {
+			switch key {
+			case "y", "Y":
+				return m, m.persistSpec(m.rubric.hw, replaceRubric, "Homework spec replaced.")
+			case "enter", "n", "N":
+				return m, m.backInSpec()
 			}
 			return m, nil
 		}
@@ -466,12 +500,14 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		case "n", "N":
 			switch m.page {
 			case ready:
-				m.skipped++
-				return m, m.advance()
+				return m, m.skipSubmission()
 			case confirmScore, confirmReplace, specDelete, specDiscard:
 				return m, m.back()
 			}
 		case "q":
+			if m.page == specConflict {
+				return m, m.backInSpec()
+			}
 			if m.isRubricMenu() {
 				return m, m.leaveSpecEditor()
 			}
@@ -503,7 +539,7 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 func (m *model) isForm() bool {
 	switch m.page {
-	case editScore, className, classNumber, classYear, specValue, renameHomework, exportChatSave, studentFirstName, studentLastName, studentEmail, studentID:
+	case editScore, className, classNumber, classYear, specValue, specCopy, renameHomework, exportChatSave, studentFirstName, studentLastName, studentEmail, studentID:
 		return true
 	}
 	return m.isPathForm()
@@ -565,6 +601,11 @@ func (m *model) selectItem(key string) tea.Cmd {
 		m.deleteSpecItem()
 	case specDiscard:
 		return m.closeSpecEditor()
+	case specConflict:
+		if m.cursor == 0 {
+			return m.form(specCopy, "", "New homework ID")
+		}
+		m.show(specReplace)
 	case classes:
 		return m.chooseClass()
 	case classTerm:
@@ -685,7 +726,7 @@ func (m *model) back() tea.Cmd {
 		default:
 			return m.listSpecs()
 		}
-	case specEdit, specQuestion, specQuestions, specOptions, specValue, specParagraph, specDelete, specDiscard:
+	case specEdit, specQuestion, specQuestions, specOptions, specValue, specParagraph, specDelete, specDiscard, specConflict, specCopy, specReplace:
 		return m.backInSpec()
 	case renameHomework, confirmHomeworkDelete:
 		return m.listHomework()
@@ -772,6 +813,8 @@ func (m *model) submit() tea.Cmd {
 		return m.changeHomeworkRecord()
 	case specValue:
 		return m.applySpecValue(m.field.Value())
+	case specCopy:
+		return m.saveSpecCopy(path)
 	case rosterPath:
 		return m.importRoster(path)
 	case classHomeworkImport:

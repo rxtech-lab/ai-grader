@@ -16,12 +16,16 @@ import (
 type fixtureProvider struct {
 	calls []string
 	model string
+	err   error
 }
 
 func (p *fixtureProvider) Grade(_ context.Context, req agent.Request, progress func(string)) (grader.Result, error) {
 	p.calls = append(p.calls, req.Submission.Student.ID)
 	p.model = req.Model
 	progress("Reading submission")
+	if p.err != nil {
+		return grader.Result{}, p.err
+	}
 	return grader.Result{Grades: []grader.Grade{{Index: 0, Score: 6, Feedback: "Reasoned answer."}}, Usage: grader.Usage{InputTokens: 10, Model: "fixture"}}, nil
 }
 

@@ -175,6 +175,28 @@
   #live-log .summary-line { font-style: italic; }
   #body { min-height: 0; }
   .card-actions, .dialog-actions { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+  .card-head .icon-button { width: 32px; height: 32px; margin: -2px -6px 0 0; }
+  .card-head .icon-button svg.icon { width: 18px; height: 18px; }
+
+  /* Disclosure rows (Comment, Rubric, marked answers) share one look. */
+  .card details > summary { list-style: none; display: flex; align-items: center; gap: 6px; cursor: pointer; color: var(--md-on-surface-variant); border-radius: 8px; padding: 2px 0; }
+  .card details > summary::-webkit-details-marker { display: none; }
+  .card details > summary::before { content: ""; width: 6px; height: 6px; border: solid currentColor; border-width: 0 2px 2px 0; transform: rotate(-45deg); margin: 0 4px 0 2px; transition: transform .15s var(--md-ease); }
+  .card details[open] > summary::before { transform: rotate(45deg); }
+  .card details > summary:hover { color: var(--md-on-surface); }
+  .card details > :not(summary) { margin-top: 8px; }
+
+  /* Marked answers: one compact line per mark instead of a wall of pills. */
+  .mark-links { display: flex; flex-direction: column; border: 1px solid var(--md-outline-variant); border-radius: 10px; overflow: hidden; }
+  .mark-link { display: flex; align-items: center; gap: 8px; width: 100%; min-height: 36px; padding: 6px 12px; border: 0; background: transparent; color: var(--md-on-surface); text-align: left; }
+  .mark-link + .mark-link { border-top: 1px solid var(--md-outline-variant); }
+  .mark-name { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .mark-loss { color: var(--md-warn); font-weight: 600; font-variant-numeric: tabular-nums; }
+  .mark-page { color: var(--md-on-surface-variant); font-variant-numeric: tabular-nums; min-width: 28px; text-align: right; }
+
+  /* Low-emphasis card footer actions. */
+  .card .card-actions { gap: 4px; margin: 0 -8px -6px; padding-top: 8px; border-top: 1px solid var(--md-outline-variant); }
+  .text-action { border: 0; background: transparent; color: var(--md-primary); border-radius: 16px; padding: 6px 10px; font-size: 13px; font-weight: 500; }
   dialog { width: min(420px, calc(100vw - 32px)); max-height: 85vh; background: var(--md-surface-low); color: var(--md-on-surface); border: 0; border-radius: 20px; box-shadow: var(--md-shadow-3); padding: 24px; }
   dialog::backdrop { background: rgb(0 20 16 / .45); }
   dialog h2 { margin: 0; }

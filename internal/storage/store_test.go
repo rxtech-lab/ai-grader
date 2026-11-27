@@ -215,6 +215,89 @@ func TestRevisedRubricPreservesGradedPositions(t *testing.T) {
 	}
 }
 
+func TestReplaceHomeworkResetsOnlyChangedGrades(t *testing.T) {
+	ctx := context.Background()
+	s, err := Open(ctx, ":memory:", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	student := grader.Student{ID: "1", Name: "Sam"}
+	hw := grader.Homework{ID: "quiz", Title: "Quiz", TotalPoints: 3, Questions: []grader.Question{
+		{Title: "A", TotalPoints: 1},
+		{Title: "B", TotalPoints: 1, Questions: []grader.Question{{Title: "Part 1", TotalPoints: 1, Answer: "Old key"}}},
+		{Title: "C", TotalPoints: 1},
+	}}
+	if err := s.Prepare(ctx, hw, []grader.Submission{{Student: student}}); err != nil {
+		t.Fatal(err)
+	}
+	result := grader.Result{Grades: []grader.Grade{
+		{Index: 0, Score: 0, Feedback: "Old answer", Annotations: grader.PDFAnnotations{{File: "answer.pdf", Page: 1}}},
+		{Index: 1, Score: 1, Feedback: "Keep this mark"},
+		{Index: 2, Score: 1, Feedback: "Removed question"},
+	}, Feedback: "Overall feedback", Usage: grader.Usage{Model: "test", InputTokens: 8}}
+	if err := s.Save(ctx, hw, student, result); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.db.Exec(`INSERT INTO contracts(graded_question_id,address,abi) SELECT id,'address','[]' FROM graded_questions`); err != nil {
+		t.Fatal(err)
+	}
+	invalid := hw
+	invalid.Questions = nil
+	if err := s.ReplaceHomework(ctx, hw, invalid); err == nil {
+		t.Fatal("replaced a homework with an invalid rubric")
+	}
+	records, err := s.Records(ctx, hw.ID)
+	if err != nil || len(records) != 1 || !records[0].Complete || len(records[0].Grades) != 3 || records[0].Feedback != result.Feedback {
+		t.Fatalf("invalid replacement changed grades: %+v, %v", records, err)
+	}
+
+	corrected := hw
+	corrected.Questions = append([]grader.Question(nil), hw.Questions...)
+	corrected.Questions[0].Answer = "First answer"
+	corrected.Questions[1].Questions = []grader.Question{{Title: "Part 1", TotalPoints: 1, Answer: "Corrected key"}}
+	if err := s.UpdateHomework(ctx, hw, corrected); err != nil {
+		t.Fatalf("answer key edit could not be saved in place: %v", err)
+	}
+	updated, err := s.Homeworks(ctx)
+	if err != nil || len(updated) != 1 || !reflect.DeepEqual(updated[0].Questions, corrected.Questions) {
+		t.Fatalf("corrected answer keys were not saved: %+v, %v", updated, err)
+	}
+	after, err := s.Records(ctx, hw.ID)
+	if err != nil || !reflect.DeepEqual(records, after) {
+		t.Fatalf("answer key edits changed grading data: %+v, %v", after, err)
+	}
+	hw = corrected
+
+	revised := hw
+	revised.Questions = []grader.Question{{Title: "A", Description: "New answer", TotalPoints: 1}, hw.Questions[1]}
+	if err := s.ReplaceHomework(ctx, hw, revised); err != nil {
+		t.Fatal(err)
+	}
+	records, err = s.Records(ctx, hw.ID)
+	if err != nil || len(records) != 1 || records[0].Complete || records[0].Feedback != "" ||
+		!records[0].HasUsage || records[0].Usage != result.Usage || !reflect.DeepEqual(records[0].Grades, result.Grades[1:2]) {
+		t.Fatalf("replacement reset the wrong record data: %+v, %v", records, err)
+	}
+	var contractIndex int
+	if err := s.db.QueryRow(`SELECT q."index" FROM contracts c JOIN graded_questions g ON g.id=c.graded_question_id
+		JOIN questions q ON q.id=g.question_id WHERE (SELECT count(*) FROM contracts)=1`).Scan(&contractIndex); err != nil || contractIndex != 1 {
+		t.Fatalf("unexpected retained contracts at question index %d: %v", contractIndex, err)
+	}
+	if err := s.ReplaceHomework(ctx, hw, revised); err == nil {
+		t.Fatal("accepted a stale replacement")
+	}
+	if err := s.UpdateScoreForHomework(ctx, hw, student.ID, 1, 0); err == nil {
+		t.Fatal("accepted a score edit from an older rubric")
+	}
+	if err := s.UpdateAnnotationsForHomework(ctx, hw, student.ID, 1, nil); err == nil {
+		t.Fatal("accepted an annotation edit from an older rubric")
+	}
+	if err := s.SaveQuestionGrade(ctx, revised, student, grader.Grade{Index: 0, Score: 1}); err != nil {
+		t.Fatalf("changed question is unavailable for regrading: %v", err)
+	}
+}
+
 func TestCredentialsDoNotAppearInURLErrors(t *testing.T) {
 	for _, path := range []string{"libsql://mal%formed.example?jwt=secret", "https://alice:secret@db.example", "https://db.example/?jwt=secret"} {
 		_, err := Open(context.Background(), path, "secret")

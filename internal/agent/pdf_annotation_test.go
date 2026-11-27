@@ -1,15 +1,63 @@
 package agent
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"math"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"testing"
 
 	"github.com/sirily11/ai-grader/internal/grader"
 )
+
+func TestPDFCatalogRecoveryPreservesGradingEvidence(t *testing.T) {
+	for _, bin := range []string{"pdftoppm", "pdftotext"} {
+		if _, err := exec.LookPath(bin); err != nil {
+			t.Skip("Poppler not installed")
+		}
+	}
+	if _, node := exec.LookPath("node"); node != nil {
+		if _, bun := exec.LookPath("bun"); bun != nil {
+			t.Skip("PDF recovery needs Node.js or Bun")
+		}
+	}
+	data, err := os.ReadFile(filepath.Join("..", "viewer", "testdata", "three-pages.pdf"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The xref and catalog agree on generation 1. The trailer still points to 0.
+	data = bytes.Replace(data, []byte("1 0 obj"), []byte("1 1 obj"), 1)
+	data = bytes.Replace(data, []byte("0000000009 00000 n"), []byte("0000000009 00001 n"), 1)
+	path := filepath.Join(t.TempDir(), "student.pdf")
+	if err := os.WriteFile(path, data, 0600); err != nil {
+		t.Fatal(err)
+	}
+	parts, err := submissionInputs(t.Context(), []string{path}, t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(parts) != 4 || parts[0].pdfFile != "student.pdf" || parts[0].pdf == nil || len(parts[0].pdf.images) != 3 {
+		t.Fatalf("expected three pages labeled with the original filename, got %+v", parts)
+	}
+	mark := grader.PDFAnnotation{File: "student.pdf", Page: 3, Note: "Reviewed.", Quote: "student answer"}
+	if err := (pdfSources{"student.pdf": parts[0].pdf}).locate(t.Context(), &mark); err != nil {
+		t.Fatalf("locate original answer on recovered page: %v", err)
+	}
+	if original, err := os.ReadFile(path); err != nil || !bytes.Equal(original, data) {
+		t.Fatal("the original submission changed")
+	}
+
+	// A missing catalog must still fail before any evidence is sent for grading.
+	if err := os.WriteFile(path, bytes.Replace(data, []byte("/Type /Catalog"), []byte("/Type /Unknown"), 1), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if parts, err := submissionInputs(t.Context(), []string{path}, t.TempDir()); err == nil || len(parts) != 0 {
+		t.Fatal("accepted a submission without a recoverable catalog")
+	}
+}
 
 func TestQuestionToolDrawsIndependentSubpartMarks(t *testing.T) {
 	for _, bin := range []string{"pdftoppm", "pdftotext"} {

@@ -202,10 +202,13 @@ func (a *attachments) addImages(label, ext string, data []byte) error {
 	caption := fmt.Sprintf("%s %q, in page order:", a.label, label)
 	if ext == ".pdf" {
 		// Include one page past the available budget so excess pages fail visibly.
-		cmd := exec.CommandContext(a.ctx, "pdftoppm", "-cropbox", "-f", "1", "-l", fmt.Sprint(a.pagesLeft+1), "-scale-to", "1600", "-jpeg", name, stem)
-		if out, err := cmd.CombinedOutput(); err != nil {
+		source, out, err := handin.RunPoppler(a.ctx, name, stem+"-recovered.pdf", func(src string) *exec.Cmd {
+			return exec.CommandContext(a.ctx, "pdftoppm", "-cropbox", "-f", "1", "-l", fmt.Sprint(a.pagesLeft+1), "-scale-to", "1600", "-jpeg", src, stem)
+		})
+		if err != nil {
 			return fmt.Errorf("render PDF %q with pdftoppm (Poppler): %w %s", label, err, strings.TrimSpace(string(out)))
 		}
+		name = source // Links and annotation coordinates must use the same pages.
 		// pdftoppm zero-pads page numbers to the same width.
 		entries, err := os.ReadDir(a.dir)
 		if err != nil {

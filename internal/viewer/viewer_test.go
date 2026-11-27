@@ -3,10 +3,12 @@ package viewer
 import (
 	"archive/tar"
 	"archive/zip"
+	"bytes"
 	"compress/gzip"
 	"context"
 	"encoding/json"
 	"errors"
+	"image/png"
 	"io"
 	"net/http"
 	"os"
@@ -18,6 +20,54 @@ import (
 
 	"github.com/sirily11/ai-grader/internal/grader"
 )
+
+func TestViewerRendersPDFWithStaleCatalog(t *testing.T) {
+	for _, bin := range []string{"pdftoppm", "pdfinfo"} {
+		if _, err := exec.LookPath(bin); err != nil {
+			t.Skip("Poppler not installed")
+		}
+	}
+	if _, node := exec.LookPath("node"); node != nil {
+		if _, bun := exec.LookPath("bun"); bun != nil {
+			t.Skip("PDF recovery needs Node.js or Bun")
+		}
+	}
+	src, err := os.ReadFile(filepath.Join("testdata", "three-pages.pdf"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	src = bytes.Replace(src, []byte("/Root 1 0 R"), []byte("/Root 1 1 R"), 1)
+	path := filepath.Join(t.TempDir(), "submission.pdf")
+	if err := os.WriteFile(path, src, 0600); err != nil {
+		t.Fatal(err)
+	}
+	pages, err := newPageRenderer()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pages.close()
+	// A direct page request can arrive before the browser requests the count.
+	image, err := pages.page(t.Context(), 0, path, 3)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rendered, err := os.ReadFile(image)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := png.DecodeConfig(bytes.NewReader(rendered)); err != nil {
+		t.Fatal(err)
+	}
+	server := &Server{files: listFiles([]string{path}), pages: pages}
+	mark := &grader.PDFAnnotation{File: "submission.pdf", Page: 3}
+	if err := server.checkPage(t.Context(), 0, mark); err != nil {
+		t.Fatal(err)
+	}
+	mark.Page++
+	if err := server.checkPage(t.Context(), 0, mark); err == nil {
+		t.Fatal("accepted an annotation past the recovered final page")
+	}
+}
 
 func TestViewerServesFilesAndSavesScores(t *testing.T) {
 	dir := t.TempDir()

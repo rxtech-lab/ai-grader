@@ -39,13 +39,30 @@ func TestActiveQuestionAndDeductionReasons(t *testing.T) {
 	}
 	m.applyGradingUpdate(gradingUpdate{event: agent.Event{Kind: agent.EventGrade, Grade: g}})
 	for _, s := range []string{strings.Join(m.gradingLines(76), "\n"), strings.Join(m.assessmentLines([]grader.Grade{g}, "", 76), "\n"), m.viewerLive().Log[2].Text} {
-		if !strings.Contains(s, "2 points deducted") || !strings.Contains(s, "(b)(ii)") || !strings.Contains(s, "Units are missing.") || strings.Contains(s, "Lengthy praise.") {
+		if !strings.Contains(s, "2 points deducted") || !strings.Contains(s, "(b)(ii)") || !strings.Contains(s, "Units are missing.") || !strings.Contains(s, g.Feedback) || strings.Contains(s, "Lengthy praise.") {
 			t.Fatal(s)
 		}
 	}
 	g.Score = 1
 	if g.LossComment(4) != g.Feedback {
 		t.Fatal("a partial allocation hid other reasons")
+	}
+}
+
+func TestLossCommentPreservesBTCPurchaseReason(t *testing.T) {
+	const note = "The screenshot shows a wallet balance. Provide a matching purchase receipt, wallet history entry, or transaction ID."
+	const reason = "The wallet balance does not verify the BTC purchase."
+	const breakdown = "−1.5 · 1.2 Transactions and Supporting Evidence — BTC purchase  " + note
+	loss := 1.5
+	g := grader.Grade{Score: 8.5, Feedback: note + "\n" + reason, Annotations: grader.PDFAnnotations{
+		{Part: "1.2 Transactions and Supporting Evidence — BTC purchase", Deducted: &loss, Note: note},
+	}}
+	if got, want := g.LossComment(10), reason+"\n"+breakdown; got != want {
+		t.Fatalf("deduction comment = %q, want %q", got, want)
+	}
+	g.Score, g.Feedback = 8, ""
+	if got := g.LossComment(10); got != breakdown {
+		t.Fatalf("deduction comment with only a partial annotation = %q, want %q", got, breakdown)
 	}
 }
 
@@ -164,6 +181,10 @@ func (p streamingProvider) Grade(ctx context.Context, req agent.Request, progres
 
 func TestGradeShowsAndPersistsLiveQuestionGrades(t *testing.T) {
 	m, _ := fixture(t)
+	m.hw.Questions = append(m.hw.Questions, grader.Question{Title: "Second question", TotalPoints: 10})
+	if err := m.db.Prepare(m.ctx, m.hw, m.queue); err != nil {
+		t.Fatal(err)
+	}
 	release := make(chan struct{})
 	m.provider = streamingProvider{release}
 	m.show(ready)
@@ -184,7 +205,7 @@ func TestGradeShowsAndPersistsLiveQuestionGrades(t *testing.T) {
 	if snapshot.Live.Phase != "grading" || len(snapshot.Live.Grades) != 1 || snapshot.Live.Question == nil || *snapshot.Live.Question != 0 || snapshot.Live.Log[1].Text != "Checking the derivation" {
 		t.Fatalf("browser did not receive the active turn: %+v", snapshot.Live)
 	}
-	for _, want := range []string{"Live output", "Checking the derivation", "Recorded Q1 Question · 7/10", "1/1 graded"} {
+	for _, want := range []string{"Live output", "Checking the derivation", "Recorded Q1 Question · 7/10", "1/2 graded"} {
 		if !strings.Contains(view, want) {
 			t.Fatalf("missing %q in:\n%s", want, view)
 		}
@@ -201,6 +222,73 @@ func TestGradeShowsAndPersistsLiveQuestionGrades(t *testing.T) {
 	snapshot = readViewer(t, url)
 	if snapshot.Live.Phase != "error" || snapshot.Students[0].Grades[0].Score != 7 {
 		t.Fatalf("partial result lost after interruption: %+v", snapshot)
+	}
+	if cmd := letter(m, "n"); cmd != nil || m.current != 1 || m.page != ready || m.skipped != 1 || m.saved != 0 {
+		t.Fatalf("manual skip did not move to the next submission: %s", m.View())
+	}
+	snapshot = readViewer(t, url)
+	if snapshot.Live.Phase != "ready" || snapshot.Live.Submission != 1 || len(snapshot.Live.Grades) != 0 {
+		t.Fatalf("viewer did not follow the skip: %+v", snapshot.Live)
+	}
+	records, err = m.db.StudentRecords(m.ctx, m.hw.ID, "1")
+	if err != nil || len(records) != 1 || records[0].Complete || len(records[0].Grades) != 1 || records[0].Grades[0].Score != 7 {
+		t.Fatalf("skip changed the partial grade: %+v, %v", records, err)
+	}
+}
+
+func TestSkipGradingErrorResumesAuto(t *testing.T) {
+	m, p := fixture(t)
+	p.err = errors.New("unreadable submission")
+	m.show(ready)
+	batch := key(m, tea.KeyShiftTab)().(tea.BatchMsg)
+	if _, cmd := m.Update(batch[0]()); cmd != nil || m.current != 0 || m.skipped != 0 {
+		t.Fatal("advanced before the instructor chose to skip")
+	}
+	view := m.View()
+	for _, want := range []string{"Grading failed", "Alex (1)", "unreadable submission", "N skip submission and resume auto grading"} {
+		if !strings.Contains(view, want) {
+			t.Fatalf("missing %q in %s", want, view)
+		}
+	}
+	p.err = nil
+	cmd := letter(m, "N")
+	if cmd == nil || m.message != "" || m.current != 1 || m.skipped != 1 || m.busy != gradingLabel {
+		t.Fatalf("skip did not resume grading: %s", m.View())
+	}
+	batch = cmd().(tea.BatchMsg)
+	m.Update(batch[0]())
+	if m.page != review || m.saved != 1 || strings.Join(p.calls, ",") != "1,2" {
+		t.Fatalf("unexpected grading sequence: %v, %s", p.calls, m.View())
+	}
+	records, err := m.db.StudentRecords(m.ctx, m.hw.ID, "1")
+	if err != nil || len(records) != 1 || records[0].Complete || len(records[0].Grades) != 0 {
+		t.Fatalf("skip created grades for the failed student: %+v, %v", records, err)
+	}
+}
+
+func TestGradingErrorCanStayOrSkipLastSubmission(t *testing.T) {
+	m, p := fixture(t)
+	p.err = errors.New("unreadable submission")
+	m.selectSubmission(len(m.queue) - 1)
+	batch := key(m, tea.KeyShiftTab)().(tea.BatchMsg)
+	m.Update(batch[0]())
+	key(m, tea.KeyEnter)
+	if m.auto || m.page != ready || m.current != 1 || m.message != "" || m.skipped != 0 {
+		t.Fatalf("dismissal should stay at the manual grading prompt: %s", m.View())
+	}
+
+	// An unrelated error on the same screen must still just dismiss with N.
+	m.message, m.messageKind = "Another operation failed", errorMessage
+	letter(m, "N")
+	if m.current != 1 || m.skipped != 0 || m.message != "" {
+		t.Fatal("unrelated error skipped a student")
+	}
+
+	batch = letter(m, "y")().(tea.BatchMsg)
+	m.Update(batch[0]())
+	letter(m, "n")
+	if m.page != finished || m.current != len(m.queue) || m.skipped != 1 || m.saved != 0 || !strings.Contains(m.View(), "1 skipped") {
+		t.Fatalf("wrong summary after skipping the final submission: %s", m.View())
 	}
 }
 

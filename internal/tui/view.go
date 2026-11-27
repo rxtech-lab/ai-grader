@@ -44,6 +44,8 @@ func (m *model) items() []string {
 		return m.studentManagementRows()
 	case specEdit, specQuestion, specQuestions, specOptions:
 		return m.rubricRows()
+	case specConflict:
+		return []string{"Save as new homework", "Replace existing homework"}
 	case ready:
 		for _, path := range m.queue[m.current].Files() {
 			rows = append(rows, filepath.Base(path))
@@ -171,12 +173,11 @@ func (m *model) list(empty string) string {
 	if len(rows) == 0 {
 		return muted.Render(empty)
 	}
-	return m.listRows(rows, m.cursor, m.listHeight())
+	return listRows(rows, m.cursor, m.listHeight(), m.contentWidth())
 }
 
-func (m *model) listRows(rows []string, cursor, h int) string {
+func listRows(rows []string, cursor, h, width int) string {
 	start := max(0, cursor-h+1)
-	width := m.contentWidth()
 	var lines []string
 	for i := start; i < min(len(rows), start+h); i++ {
 		item := strings.ReplaceAll(clean(rows[i]), "\n", " ")
@@ -289,7 +290,7 @@ func (m *model) detailHeight() int {
 func (m *model) dialogWidth() int { return max(8, min(74, m.width-8)) }
 
 func (m *model) dialog(title, body, help string) string {
-	return m.dialogStyled(title, body, help, accentColor)
+	return m.dialogStyled(title, clean(body), help, accentColor)
 }
 
 func (m *model) dialogStyled(title, body, help string, border lipgloss.TerminalColor) string {
@@ -300,7 +301,7 @@ func (m *model) dialogStyled(title, body, help string, border lipgloss.TerminalC
 		titleStyle = danger
 	}
 	content := titleStyle.Render(ansi.Truncate(clean(title), inner, "…")) + "\n" + rule(inner)
-	if body = clean(body); strings.TrimSpace(body) != "" {
+	if strings.TrimSpace(body) != "" {
 		content += "\n\n" + body
 	}
 	if help != "" {
@@ -311,7 +312,7 @@ func (m *model) dialogStyled(title, body, help string, border lipgloss.TerminalC
 
 // confirm renders a destructive confirmation dialog with a red accent.
 func (m *model) confirm(title, body, help string) string {
-	return m.dialogStyled(title, body, help, dangerColor)
+	return m.dialogStyled(title, clean(body), help, dangerColor)
 }
 
 // frame lays out a full screen: header bar, body, and a footer pinned to the bottom.
@@ -420,6 +421,21 @@ func (m *model) View() string {
 		return m.confirm("Remove from rubric?", item, "Y remove   N keep")
 	case specDiscard:
 		return m.confirm("Discard rubric edits?", m.rubric.hw.Title, "Y discard   N keep editing")
+	case specConflict:
+		width := m.dialogWidth() - 2
+		message := fmt.Sprintf("Q%d has saved grading data. Choose where to save the revised rubric.", m.rubric.conflictQuestion)
+		body := strings.Join(wrapLines(message, width), "\n") + "\n\n" + listRows(m.items(), m.cursor, 2, width)
+		return m.dialogStyled("Save revised homework", body, "↑/↓ select   Enter continue   Esc keep editing", accentColor)
+	case specCopy:
+		message := "Enter a new homework ID. The original homework keeps its grades."
+		body := strings.Join(wrapLines(message, m.dialogWidth()-2), "\n") + "\n\n" + m.field.View()
+		return m.dialogStyled("Save revised homework as new", body, "Enter save   Esc back", accentColor)
+	case specReplace:
+		message := fmt.Sprintf("Replace %s and keep its homework ID? Grades and feedback for changed, moved, or removed questions will be cleared, along with affected students' overall feedback. Unchanged questions keep their grades. Editing only a question's answer key also keeps its grades.", m.spec.Homework.ID)
+		if m.spec.Homework.GroupWork != m.rubric.hw.GroupWork {
+			message = fmt.Sprintf("Replace %s and keep its homework ID? Changing the grading mode clears all grades, feedback, usage, and saved group memberships for this homework.", m.spec.Homework.ID)
+		}
+		return m.confirm("Replace existing homework?", strings.Join(wrapLines(message, m.dialogWidth()-2), "\n"), "Y replace   N or Esc back")
 	case groupReferencePath:
 		title = "Grade · Group membership reference"
 		body = m.wrap("Leave blank to use the hand-in, or supply a team list or contribution log.") + "\n\n" + m.pathView()

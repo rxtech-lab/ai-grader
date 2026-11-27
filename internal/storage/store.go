@@ -13,6 +13,7 @@ import (
 	"math"
 	"net/url"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -171,6 +172,16 @@ func (s *Store) Prepare(ctx context.Context, hw grader.Homework, submissions []g
 }
 
 func (s *Store) UpdateHomework(ctx context.Context, previous, revised grader.Homework) error {
+	return s.updateHomework(ctx, previous, revised, false)
+}
+
+// ReplaceHomework saves a revised rubric under the same homework ID and
+// resets marks for changed question positions, excluding answer-key-only edits.
+func (s *Store) ReplaceHomework(ctx context.Context, previous, revised grader.Homework) error {
+	return s.updateHomework(ctx, previous, revised, true)
+}
+
+func (s *Store) updateHomework(ctx context.Context, previous, revised grader.Homework, replace bool) error {
 	if previous.ID != revised.ID {
 		return errors.New("keep the ID of a saved homework")
 	}
@@ -184,6 +195,11 @@ func (s *Store) UpdateHomework(ctx context.Context, previous, revised grader.Hom
 		}
 		if revised.GradebookID() != previous.GradebookID() || previous.ClassID != 0 && revised.ClassID != previous.ClassID {
 			return errors.New("keep the class of a saved homework")
+		}
+		if replace {
+			if err := resetRevisedGrades(ctx, tx, revised, previous.GroupWork != revised.GroupWork); err != nil {
+				return err
+			}
 		}
 		return prepare(ctx, tx, revised, nil)
 	})
@@ -273,47 +289,126 @@ func prepare(ctx context.Context, tx *sql.Tx, hw grader.Homework, submissions []
 	return err
 }
 
+// GradedQuestionConflict identifies a one-based question number whose saved
+// grades prevent an in-place rubric change.
+type GradedQuestionConflict struct {
+	Number int
+}
+
+func (e *GradedQuestionConflict) Error() string {
+	return fmt.Sprintf("Q%d has stored grading data; use a new homework ID for the revised rubric", e.Number)
+}
+
 // The old schema identifies questions by position. Updating a graded position
 // in place would silently move its score to another question, while deleting it
 // would cascade into both grades and contract records. Check before changing it.
 func protectGradedQuestions(ctx context.Context, tx *sql.Tx, hw grader.Homework) error {
+	changes, err := gradedQuestionChanges(ctx, tx, hw)
+	if err != nil {
+		return err
+	}
+	if len(changes) != 0 {
+		return &GradedQuestionConflict{Number: changes[0] + 1}
+	}
+	return nil
+}
+
+const savedMark = `(g.graded_at IS NOT NULL OR g.score<>0 OR coalesce(g.feedback,'')<>'' OR
+	coalesce(g.pdf_annotation,'')<>'' OR EXISTS (SELECT 1 FROM contracts c WHERE c.graded_question_id=g.id))`
+
+func gradedQuestionChanges(ctx context.Context, tx *sql.Tx, hw grader.Homework) ([]int, error) {
 	rows, err := tx.QueryContext(ctx, `SELECT q."index", q.title, q.possible_score,
 		json_extract(h.spec, '$.questions[' || q."index" || ']')
 		FROM questions q JOIN homeworks h ON h.id=q.homework_id
 		WHERE q.homework_id=? AND EXISTS (
-			SELECT 1 FROM graded_questions g WHERE g.question_id=q.id AND
-			(g.graded_at IS NOT NULL OR g.score<>0 OR coalesce(g.feedback,'')<>'' OR
-			 EXISTS (SELECT 1 FROM contracts c WHERE c.graded_question_id=g.id))
-		)`, hw.GradebookID())
+			SELECT 1 FROM graded_questions g WHERE g.question_id=q.id AND `+savedMark+`
+		) ORDER BY q."index"`, hw.GradebookID())
 	if err != nil {
-		return err
+		return nil, err
 	}
 	defer rows.Close()
+	var changes []int
 	for rows.Next() {
 		var index int
 		var title string
 		var points float64
 		var raw sql.NullString
 		if err := rows.Scan(&index, &title, &points, &raw); err != nil {
-			return err
+			return nil, err
 		}
-		conflict := fmt.Errorf("Q%d has stored grading data; use a new homework ID for the revised rubric", index+1)
 		if index < 0 || index >= len(hw.Questions) || !raw.Valid {
-			return conflict
+			changes = append(changes, index)
+			continue
 		}
 		q := hw.Questions[index]
 		if q.Title != title || q.TotalPoints != points {
-			return conflict
+			changes = append(changes, index)
+			continue
 		}
 		var old grader.Question
 		if err := json.Unmarshal([]byte(raw.String), &old); err != nil {
-			return err
+			return nil, err
 		}
-		if !equalJSON(old, q) {
-			return conflict
+		if !equalJSON(questionWithoutAnswers(old), questionWithoutAnswers(q)) {
+			changes = append(changes, index)
 		}
 	}
-	return rows.Err()
+	return changes, rows.Err()
+}
+
+// Answer keys guide future grading. Updating them leaves recorded grades intact.
+func questionWithoutAnswers(q grader.Question) grader.Question {
+	q.Answer = ""
+	q.Questions = slices.Clone(q.Questions)
+	for i := range q.Questions {
+		q.Questions[i] = questionWithoutAnswers(q.Questions[i])
+	}
+	return q
+}
+
+func resetRevisedGrades(ctx context.Context, tx *sql.Tx, hw grader.Homework, modeChanged bool) error {
+	hwID := hw.GradebookID()
+	var changes []int
+	if modeChanged {
+		// Some legacy students are represented only by saved feedback or usage.
+		// Give them placeholders before clearing those results.
+		if _, err := tx.ExecContext(ctx, `WITH enrolled AS (`+homeworkStudents+`)
+			INSERT INTO graded_questions(student_id,question_id)
+			SELECT enrolled.student_id,q.id FROM enrolled CROSS JOIN questions q WHERE q.homework_id=?
+			ON CONFLICT(student_id,question_id) DO NOTHING`, hwID, hwID, hwID, hwID); err != nil {
+			return err
+		}
+		for _, query := range []string{
+			`DELETE FROM group_submission_members WHERE homework_id=?`,
+			`DELETE FROM usage WHERE homework_id=?`,
+		} {
+			if _, err := tx.ExecContext(ctx, query, hwID); err != nil {
+				return err
+			}
+		}
+	} else {
+		var err error
+		changes, err = gradedQuestionChanges(ctx, tx, hw)
+		if err != nil || len(changes) == 0 {
+			return err
+		}
+	}
+	indices, err := json.Marshal(changes)
+	if err != nil {
+		return err
+	}
+	const targets = `FROM graded_questions g JOIN questions q ON q.id=g.question_id
+		WHERE q.homework_id=? AND (? OR q."index" IN (SELECT value FROM json_each(?)))`
+	if _, err := tx.ExecContext(ctx, `DELETE FROM homework_feedback WHERE homework_id=? AND
+		(? OR student_id IN (SELECT g.student_id `+targets+` AND `+savedMark+`))`, hwID, modeChanged, hwID, modeChanged, string(indices)); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, `DELETE FROM contracts WHERE graded_question_id IN (SELECT g.id `+targets+`)`, hwID, modeChanged, string(indices)); err != nil {
+		return err
+	}
+	_, err = tx.ExecContext(ctx, `UPDATE graded_questions SET score=0,feedback='',pdf_annotation=NULL,graded_at=NULL
+		WHERE id IN (SELECT g.id `+targets+`)`, hwID, modeChanged, string(indices))
+	return err
 }
 
 // Canonical serialization treats optional empty slices the same as absent ones
@@ -582,10 +677,26 @@ func readRecords(ctx context.Context, db reader, hwID, studentID string) (result
 
 func (s *Store) UpdateScore(ctx context.Context, hwID, studentID string, index int, score float64) (err error) {
 	defer s.redact(&err)
+	return updateScore(ctx, s.db.ExecContext, hwID, studentID, index, score)
+}
+
+// UpdateScoreForHomework rejects edits made against an older rubric.
+func (s *Store) UpdateScoreForHomework(ctx context.Context, hw grader.Homework, studentID string, index int, score float64) error {
+	return s.transaction(ctx, func(tx *sql.Tx) error {
+		if err := checkCurrentHomework(ctx, tx, hw); err != nil {
+			return err
+		}
+		return updateScore(ctx, tx.ExecContext, hw.GradebookID(), studentID, index, score)
+	})
+}
+
+type gradeExec func(context.Context, string, ...any) (sql.Result, error)
+
+func updateScore(ctx context.Context, exec gradeExec, hwID, studentID string, index int, score float64) error {
 	if math.IsNaN(score) || math.IsInf(score, 0) || score < 0 {
 		return errors.New("invalid score")
 	}
-	result, err := s.db.ExecContext(ctx, `UPDATE graded_questions SET score=?,graded_at=unixepoch()
+	result, err := exec(ctx, `UPDATE graded_questions SET score=?,graded_at=unixepoch()
 		WHERE student_id=? AND question_id IN (SELECT q.id FROM questions q JOIN homeworks h ON h.id=q.homework_id
 			WHERE h.id=? AND h.is_deleted=0 AND q."index"=? AND q.possible_score>=?)`,
 		score, studentID, hwID, index, score)
@@ -604,11 +715,25 @@ func (s *Store) UpdateScore(ctx context.Context, hwID, studentID string, index i
 
 func (s *Store) UpdateAnnotations(ctx context.Context, hwID, studentID string, index int, annotations grader.PDFAnnotations) (err error) {
 	defer s.redact(&err)
+	return updateAnnotations(ctx, s.db.ExecContext, hwID, studentID, index, annotations)
+}
+
+// UpdateAnnotationsForHomework rejects edits made against an older rubric.
+func (s *Store) UpdateAnnotationsForHomework(ctx context.Context, hw grader.Homework, studentID string, index int, annotations grader.PDFAnnotations) error {
+	return s.transaction(ctx, func(tx *sql.Tx) error {
+		if err := checkCurrentHomework(ctx, tx, hw); err != nil {
+			return err
+		}
+		return updateAnnotations(ctx, tx.ExecContext, hw.GradebookID(), studentID, index, annotations)
+	})
+}
+
+func updateAnnotations(ctx context.Context, exec gradeExec, hwID, studentID string, index int, annotations grader.PDFAnnotations) error {
 	data, err := json.Marshal(annotations)
 	if err != nil {
 		return err
 	}
-	row, err := s.db.ExecContext(ctx, `UPDATE graded_questions AS g SET pdf_annotation=nullif(?,'null')
+	row, err := exec(ctx, `UPDATE graded_questions AS g SET pdf_annotation=nullif(?,'null')
 		WHERE g.student_id=? AND (g.graded_at IS NOT NULL OR g.score<>0 OR coalesce(g.feedback,'')<>'')
 		AND g.question_id IN (SELECT q.id FROM questions q JOIN homeworks h ON h.id=q.homework_id
 		WHERE h.id=? AND h.is_deleted=0 AND q."index"=?)`, string(data), studentID, hwID, index)

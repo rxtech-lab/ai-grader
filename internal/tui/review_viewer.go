@@ -150,14 +150,14 @@ func (m *model) openReviewViewer() tea.Cmd {
 		for i, sub := range m.queue {
 			files[i] = sub.Files()
 		}
-		db, hwID := m.db, m.hw.GradebookID()
+		db, hw := m.db, m.hw
 		server, err := viewer.Start(m.ctx, viewer.Session{
 			Title: m.hw.GradebookTitle(), Homework: m.hw, Students: m.viewerStudents(), Submissions: files, Live: m.viewerLive(),
 			Save: func(ctx context.Context, studentID string, index int, score float64) error {
-				return db.UpdateScore(ctx, hwID, studentID, index, score)
+				return db.UpdateScoreForHomework(ctx, hw, studentID, index, score)
 			},
 			SaveAnnotations: func(ctx context.Context, id string, i int, a grader.PDFAnnotations) error {
-				return db.UpdateAnnotations(ctx, hwID, id, i, a)
+				return db.UpdateAnnotationsForHomework(ctx, hw, id, i, a)
 			},
 		})
 		if err != nil {

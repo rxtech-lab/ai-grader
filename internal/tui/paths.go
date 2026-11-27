@@ -134,7 +134,7 @@ func (m *model) pathKey(key string) (bool, tea.Cmd) {
 func (m *model) pathView() string {
 	body := m.field.View()
 	if len(m.paths.matches) > 0 {
-		body += "\n" + m.listRows(m.paths.matches, m.paths.selected, min(7, m.listHeight()))
+		body += "\n" + listRows(m.paths.matches, m.paths.selected, min(7, m.listHeight()), m.contentWidth())
 	}
 	return body
 }

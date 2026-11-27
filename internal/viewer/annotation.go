@@ -38,7 +38,7 @@ func (s *Server) checkPage(ctx context.Context, submission int, a *grader.PDFAnn
 		if err != nil {
 			return err
 		}
-		count, err := s.pages.pageCount(ctx, src)
+		count, err := s.pages.pageCount(ctx, i, src)
 		if err != nil {
 			return err
 		}
