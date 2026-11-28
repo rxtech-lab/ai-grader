@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"sync"
 	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -22,9 +23,10 @@ type Settings struct {
 	Port    int  `json:"port"`
 }
 
-// Service runs one local HTTP listener for the lifetime of the terminal app.
-// The terminal event loop owns changes to the listener and its settings.
+// Service runs one local HTTP listener for the lifetime of the app.
+// A mutex serializes changes to the listener and its settings.
 type Service struct {
+	mu        sync.Mutex
 	db        *storage.Store
 	workspace string
 	path      string
@@ -59,11 +61,21 @@ func Open(db *storage.Store, workspace string) *Service {
 	return s
 }
 
-func (s *Service) Settings() Settings { return s.settings }
+func (s *Service) Settings() Settings {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.settings
+}
 
-func (s *Service) StartupError() error { return s.err }
+func (s *Service) StartupError() error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.err
+}
 
 func (s *Service) URL() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	if s.server == nil {
 		return ""
 	}
@@ -74,6 +86,8 @@ func validPort(port int) bool { return port >= 1 && port <= 65535 }
 
 // Apply keeps the previous listener active if binding or saving fails.
 func (s *Service) Apply(settings Settings) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	if !validPort(settings.Port) {
 		return errors.New("enter a port from 1 to 65535")
 	}
@@ -97,7 +111,7 @@ func (s *Service) Apply(settings Settings) error {
 		return fmt.Errorf("save MCP settings: %w", err)
 	}
 	if s.server != next {
-		s.Close()
+		s.close()
 	}
 	s.settings, s.server, s.err = settings, next, nil
 	if listener != nil {
@@ -108,6 +122,12 @@ func (s *Service) Apply(settings Settings) error {
 }
 
 func (s *Service) Close() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.close()
+}
+
+func (s *Service) close() {
 	if s.server != nil {
 		s.listener.Close()
 		s.server.Close()

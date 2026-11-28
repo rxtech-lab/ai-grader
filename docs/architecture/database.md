@@ -25,7 +25,7 @@ as existing gradebooks, so those files and databases can be opened in place.
 | `students` | `student_id`, `name` | Original submission identities used by grade records |
 | `student_profiles` | Student ID, first and last name, display name, email | Imported profile shared across class memberships |
 | `homeworks` | `id`, `title`, `display_title`, `description`, `total_points`, `spec`, `is_deleted` | Full rubric, optional gradebook display name, and soft-delete flag. Existing gradebooks gain these columns on open with all records active. |
-| `workspace_specs` | Workspace directory, homework ID | Associates a rubric created in the terminal with its launch folder for the spec picker |
+| `workspace_specs` | Workspace directory, homework ID | Associates a rubric created in the app with its launch folder for the spec picker |
 | `questions` | `id`, `homework_id`, `index`, `title`, `possible_score` | Top-level questions, unique by homework and zero-based rubric position |
 | `graded_questions` | `id`, `student_id`, `question_id`, `score`, `feedback`, `graded_at` | One score and feedback entry per student and question |
 | `homework_feedback` | `id`, `homework_id`, `student_id`, `feedback` | Overall feedback, unique per student and homework |

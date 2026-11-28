@@ -10,11 +10,12 @@ import (
 // Request carries everything a provider needs for one grading turn.
 // An empty Model selects the provider's configured default.
 type Request struct {
-	Homework       grader.Homework
-	Submission     grader.Submission
-	Model          string
-	ClassMembers   []grader.Student // Official identities, never a list of people to credit.
-	GroupReference string           // Optional instructor-selected file or HTTPS URL.
+	Homework           grader.Homework
+	Submission         grader.Submission
+	Model              string
+	ClassMembers       []grader.Student // Official identities, never a list of people to credit.
+	GroupReference     string           // Optional instructor-selected file or HTTPS URL.
+	RegradeInstruction string           // Optional instructor guidance for this run.
 	// Events optionally receives streamed agent output and per-question grades
 	// while the turn runs. It is called synchronously from the grading goroutine.
 	// An error for an EventGrade is reported back to the agent as a failed tool call.
@@ -34,6 +35,8 @@ const (
 	EventAnnotation
 	// EventQuestion identifies the question being assessed before it has a score.
 	EventQuestion
+	// EventTool reports that a chat agent called one of its tools.
+	EventTool
 )
 
 // Event is one live update from a grading turn. Text fragments that share an

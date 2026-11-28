@@ -1,14 +1,29 @@
 GO ?= go
+NPM ?= npm
 PYTHON ?= python3
 BIN ?= grader
 
-.PHONY: build run test vet check docs-check
+.PHONY: build ui ui-deps run dev test vet check docs-check
 
-build:
+# Build the web UI, then embed it in a single Go binary.
+build: ui
 	$(GO) build -o "$(BIN)" .
 
-run:
-	$(GO) run . $(ARGS)
+ui: ui-deps
+	cd ui && $(NPM) run build
+	touch ui/dist/.gitkeep
+
+ui-deps:
+	@if [ ! -d ui/node_modules ]; then cd ui && $(NPM) ci; fi
+
+run: build
+	./$(BIN) $(ARGS)
+
+# Go API on :7420 plus the Vite dev server with hot reload on :5173.
+dev: ui-deps
+	@trap 'kill 0' INT TERM EXIT; \
+	$(GO) run . --no-open $(ARGS) & \
+	cd ui && $(NPM) run dev
 
 test:
 	$(GO) test ./...

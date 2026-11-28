@@ -34,6 +34,11 @@ fi
 read_line; require '"method":"config/read"'
 echo '{"id":2,"result":{"config":{"mcp_servers":{"user-server":{"command":"external","tool_timeout_sec":"","enabled":true}}}}}'
 read_line; require '"method":"thread/start"'; require '"sandbox":"read-only"'; require '"mcp_servers":{"user-server":{"enabled":false}}'; require '"ephemeral":true'; require '"model":"fixture-model"'
+if [ "$CASE" = regrade ]; then
+  require 'regrade instructions below'; require 'Check equivalent proofs.\nCheck the final step.'
+else
+  case "$line" in *'regrade instructions'*) echo 'unexpected regrade instructions' >&2; exit 1;; esac
+fi
 if [ "$CASE" = group ]; then require 'shared group submission'; require 'contribution evidence'; fi
 if [ "$CASE" = live ]; then require '"name":"record_question_grade"'; else case "$line" in *record_question_grade*) echo 'unexpected grade tool' >&2; exit 1;; esac; fi
 echo '{"id":3,"result":{"thread":{"id":"th"},"model":"fixture-model"}}'
@@ -153,7 +158,7 @@ func TestCodexGrade(t *testing.T) {
 		t.Fatal(err)
 	}
 	hw := grader.Homework{ID: "hw", Title: "Homework", Questions: []grader.Question{{Title: "Q", TotalPoints: 5}}, TotalPoints: 5}
-	for _, scenario := range []string{"success", "failed", "wait"} {
+	for _, scenario := range []string{"success", "regrade", "failed", "wait"} {
 		t.Run(scenario, func(t *testing.T) {
 			t.Setenv("CASE", scenario)
 			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
@@ -162,6 +167,9 @@ func TestCodexGrade(t *testing.T) {
 			req := Request{Homework: hw, Submission: grader.Submission{Path: path}, Model: "fixture-model"}
 			if scenario == "success" {
 				req.Submission.AdditionalPaths = []string{appendix}
+			}
+			if scenario == "regrade" {
+				req.RegradeInstruction = "Check equivalent proofs.\nCheck the final step."
 			}
 			result, err := (Codex{Binary: bin}).Grade(ctx, req, func(msg string) {
 				updates = append(updates, msg)
@@ -178,7 +186,7 @@ func TestCodexGrade(t *testing.T) {
 				if !errors.Is(err, context.Canceled) || len(result.Grades) > 0 {
 					t.Fatalf("got %+v, %v", result, err)
 				}
-			case "success":
+			case "success", "regrade":
 				if err != nil {
 					t.Fatal(err)
 				}

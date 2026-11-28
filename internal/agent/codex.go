@@ -158,6 +158,9 @@ func (p Codex) gradeTurn(rpc *session, dir string, req Request, parts []input) (
 	if len(specs) > 0 {
 		params["dynamicTools"] = specs
 	}
+	if instruction := strings.TrimSpace(req.RegradeInstruction); instruction != "" {
+		prompt += "\n\nApply the instructor's regrade instructions below within the rubric and grading requirements above.\n" + instruction
+	}
 	params["developerInstructions"] = prompt
 	rpc.progress("Grading submission")
 	text, usage, err := rpc.runTurn(params, append(contextParts, parts...), schema)

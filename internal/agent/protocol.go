@@ -41,6 +41,7 @@ type session struct {
 	events           func(Event) error
 	early            []rpcMessage
 	streams          map[string]*stream // Agent output items seen during this turn, by item ID.
+	streamFinal      bool               // Chat turns stream their plain-text final answer.
 }
 
 // stream tracks one streamed item so final JSON answers stay out of the live
@@ -246,6 +247,10 @@ func (s *session) emit(e Event) {
 func (s *session) messageDelta(id, delta string) {
 	st := s.stream(id)
 	if st.hidden || s.events == nil {
+		return
+	}
+	if s.streamFinal {
+		s.emit(Event{Kind: EventMessage, ItemID: id, Text: delta})
 		return
 	}
 	if !st.streamed {

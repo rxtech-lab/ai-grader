@@ -8,7 +8,7 @@ description: Reference for the local gradebook MCP server and Codex grading tool
 
 ## Gradebook MCP
 
-From **Classes**, press **M** to open **MCP Settings**, **P** to set the port, and **Enter** to enable the server. Press **C** to copy the connection URL. The server is disabled by default. Grader stores the enabled setting and port in `.grader-mcp.json` in the launch directory. If a new port is in use, the current listener stays active.
+Open **Settings** (gear icon) to enable the server, set the port, and copy the connection URL. The server is disabled by default. Grader stores the enabled setting and port in `.grader-mcp.json` in the launch directory. If a new port is in use, the current listener stays active.
 
 Use a local MCP client with the Streamable HTTP URL shown on screen. This `mcpServers` configuration uses the default port.
 
