@@ -9,33 +9,30 @@ description: How to write the homework spec that drives grading
 A homework specification can be YAML (`.yaml` or `.yml`) or JSON (`.json`).
 The grader validates required fields and point totals when it loads the file.
 
-From **Classes**, open the course, term, and year for your homework. Press
-**N** to create a rubric or **I** to import a YAML or JSON file into that
-offering. Choose a saved homework and select **Edit homework** to change its
-rubric. Choose **Questions** to add, edit, reorder, or remove a question. Each
-question has its own description, points, answer key, options, and subquestions.
-
-Press **Enter** to apply a single-line field, or **Ctrl+S** to apply
-multiline text. Choose **Save homework spec** or press **Ctrl+S** in an
-editor menu to save the whole draft. The editor shows the destination.
-The class editor saves the rubric in the gradebook. An imported rubric can
+From **Classes**, open the course, term, and year for your homework. Choose
+**New homework** to create a rubric or **Import rubric** to load a YAML or
+JSON file into that offering. To change a saved rubric, choose **Edit rubric**
+from the homework card's menu or the homework's menu. Add, edit, reorder, or
+remove questions; each has its own prompt, points, answer key, choices, and
+subquestions. **Load from file** replaces the draft with a YAML or JSON
+rubric. Choose **Save** to save the whole draft.
+The editor saves the rubric in the gradebook. An imported rubric can
 then be edited in that offering. Answer-key edits apply to future grading and
 leave saved grades and feedback intact. For other changes to a question with
 recorded grades, the editor offers two ways to save the draft.
 
-- **Save as new homework** saves the draft under a new ID. The original homework
+- **Save as new ID** saves the draft under a new ID. The original homework
   keeps its rubric and grades.
-- **Replace existing homework** keeps the current ID. After confirmation, the
+- **Replace and reset** keeps the current ID. After confirmation, the
   grader clears grades for changed, moved, or removed questions and keeps grades
   for questions that stay in the same position with no edits beyond the answer
   key. Changing between individual and group grading during replacement clears
   all grades.
 
-Press **Esc** in the save menu to return to the draft. In the legacy workspace,
-editing a file-backed rubric updates the YAML or JSON source.
+Choose **Cancel** to return to the draft. **Save as copy** saves the draft
+under a new ID at any time.
 
-Choose **Grade submissions** from the homework's actions to grade using its
-offering. Reusing an `id`, such as `HW2`, in another offering creates a separate
+Open the homework to grade it using its offering. Reusing an `id`, such as `HW2`, in another offering creates a separate
 gradebook record. When importing a file, any course number, term, or year
 declared by the rubric must match the open class.
 

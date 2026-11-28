@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/url"
 	"os"
 	"os/exec"
 	"path"
@@ -35,6 +36,47 @@ var documentExts = map[string]bool{
 // extracted with DocumentText.
 func IsDocument(name string) bool {
 	return documentExts[strings.ToLower(path.Ext(name))]
+}
+
+// DocumentPDF exports an Office file to a PDF inside a temporary directory
+// owned by the caller. A fresh profile isolates the headless process from any
+// running LibreOffice instance.
+func DocumentPDF(ctx context.Context, src, name, dir string) (string, error) {
+	office := officeBinary()
+	if office == "" {
+		return "", errors.New("Install LibreOffice to preview the original document layout")
+	}
+	// Archived documents are extracted with a generic extension. Give the
+	// converter the actual extension and keep its sidecars away from uploads.
+	staged := filepath.Join(dir, "submission"+strings.ToLower(path.Ext(name)))
+	in, err := os.Open(src)
+	if err != nil {
+		return "", err
+	}
+	defer in.Close()
+	out, err := os.OpenFile(staged, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
+	if err != nil {
+		return "", err
+	}
+	_, err = io.Copy(out, in)
+	if err := errors.Join(err, out.Close()); err != nil {
+		return "", err
+	}
+	profilePath := filepath.ToSlash(filepath.Join(dir, "profile"))
+	if !strings.HasPrefix(profilePath, "/") {
+		profilePath = "/" + profilePath
+	}
+	profile := url.URL{Scheme: "file", Path: profilePath}
+	cmd := exec.CommandContext(ctx, office, "-env:UserInstallation="+profile.String(),
+		"--headless", "--convert-to", "pdf", "--outdir", dir, staged)
+	if err := cmd.Run(); err != nil {
+		return "", fmt.Errorf("LibreOffice conversion failed: %w", err)
+	}
+	pdf := filepath.Join(dir, "submission.pdf")
+	if info, err := os.Stat(pdf); err != nil || info.Size() == 0 {
+		return "", errors.New("LibreOffice could not export this document to PDF")
+	}
+	return pdf, nil
 }
 
 // DocumentText extracts readable text from Word, PowerPoint, Excel,

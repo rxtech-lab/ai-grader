@@ -3,7 +3,9 @@ node_modules
 
 # output
 out
-dist
+/dist
+ui/dist/*
+!ui/dist/.gitkeep
 *.tgz
 
 # code coverage
@@ -53,3 +55,6 @@ submissions
 grade.yaml
 grade-hw2.yaml
 grade-*.yaml
+
+# Web UI preferences saved in the launch directory
+.grader-web.json

@@ -3,6 +3,7 @@ package viewer
 import (
 	"archive/zip"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -19,7 +20,7 @@ import (
 	"github.com/sirily11/ai-grader/internal/input"
 )
 
-// pageRenderer turns PDF pages into PNG images with poppler, so the review
+// pageRenderer turns PDF and Office pages into PNG images with Poppler, so the review
 // page does not depend on the browser's built-in PDF viewer. Rendered pages
 // are cached in a temporary directory for the life of the server.
 type pageRenderer struct {
@@ -55,7 +56,7 @@ func (p *pageRenderer) lock(name string) func() {
 }
 
 // source caches each viewed archive member under a generated path.
-func (p *pageRenderer) source(n int, f file) (string, error) {
+func (p *pageRenderer) source(n int, f File) (string, error) {
 	if f.entry < 0 {
 		return f.path, nil
 	}
@@ -80,7 +81,7 @@ func (p *pageRenderer) source(n int, f file) (string, error) {
 	return out, os.Rename(tmp, out)
 }
 
-func copyMember(w io.Writer, f file) error {
+func copyMember(w io.Writer, f File) error {
 	missing := errors.New("archive member unavailable")
 	if input.IsTar(f.path) {
 		src, err := os.Open(f.path)
@@ -134,12 +135,35 @@ func (p *pageRenderer) recoveredPDF(n int) string {
 	return filepath.Join(p.dir, fmt.Sprintf("file-%d-recovered.pdf", n))
 }
 
+func (p *pageRenderer) documentPDF(ctx context.Context, n int, f File, src string) (string, error) {
+	out := filepath.Join(p.dir, fmt.Sprintf("file-%d-document.pdf", n))
+	defer p.lock(out)()
+	if _, err := os.Stat(out); err == nil {
+		return out, nil
+	}
+	dir, err := os.MkdirTemp(p.dir, "office-*")
+	if err != nil {
+		return "", err
+	}
+	defer os.RemoveAll(dir)
+	ctx, cancel := context.WithTimeout(ctx, 45*time.Second)
+	defer cancel()
+	pdf, err := input.DocumentPDF(ctx, src, f.Name, dir)
+	if err != nil {
+		return "", err
+	}
+	return out, os.Rename(pdf, out)
+}
+
 func (p *pageRenderer) pageCount(ctx context.Context, n int, src string) (int, error) {
 	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
 	defer cancel()
 	_, out, err := input.RunPoppler(ctx, src, p.recoveredPDF(n), func(path string) *exec.Cmd {
 		return exec.CommandContext(ctx, "pdfinfo", path)
 	})
+	if errors.Is(err, exec.ErrNotFound) {
+		return 0, errors.New("Install Poppler (pdfinfo and pdftoppm) to preview pages")
+	}
 	if err != nil {
 		return 0, fmt.Errorf("pdfinfo: %w %s", err, strings.TrimSpace(string(out)))
 	}
@@ -171,19 +195,35 @@ func (p *pageRenderer) page(ctx context.Context, n int, src string, page int) (s
 
 // servePages answers files/{n}/pages with the page count and
 // files/{n}/pages/{p} with a rendered page image.
-func (s *Server) servePages(w http.ResponseWriter, r *http.Request, n int, rest string) {
-	f := s.files[n]
-	if f.Kind != "pdf" {
+func (fs *Files) servePages(w http.ResponseWriter, r *http.Request, n int, rest string) {
+	f := fs.files[n]
+	if f.Kind != "pdf" && f.Kind != "document" {
 		http.NotFound(w, r)
 		return
 	}
-	src, err := s.pages.source(n, f)
+	var page int
+	if rest != "" {
+		var err error
+		page, err = strconv.Atoi(rest)
+		if err != nil || page < 1 || page > 2000 {
+			http.NotFound(w, r)
+			return
+		}
+	}
+	src, err := fs.pages.source(n, f)
 	if err != nil {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
 		return
 	}
+	if f.Kind == "document" {
+		src, err = fs.pages.documentPDF(r.Context(), n, f, src)
+		if err != nil {
+			writeJSON(w, http.StatusUnprocessableEntity, map[string]string{"error": err.Error()})
+			return
+		}
+	}
 	if rest == "" {
-		count, err := s.pages.pageCount(r.Context(), n, src)
+		count, err := fs.pages.pageCount(r.Context(), n, src)
 		if err != nil {
 			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
 			return
@@ -191,12 +231,7 @@ func (s *Server) servePages(w http.ResponseWriter, r *http.Request, n int, rest 
 		writeJSON(w, http.StatusOK, map[string]int{"pages": count})
 		return
 	}
-	page, err := strconv.Atoi(rest)
-	if err != nil || page < 1 || page > 2000 {
-		http.NotFound(w, r)
-		return
-	}
-	png, err := s.pages.page(r.Context(), n, src, page)
+	png, err := fs.pages.page(r.Context(), n, src, page)
 	if err != nil {
 		http.Error(w, "could not render page", http.StatusInternalServerError)
 		return
@@ -204,4 +239,10 @@ func (s *Server) servePages(w http.ResponseWriter, r *http.Request, n int, rest 
 	w.Header().Set("Content-Type", "image/png")
 	w.Header().Set("Cache-Control", "private, max-age=3600")
 	http.ServeFile(w, r, png)
+}
+
+func writeJSON(w http.ResponseWriter, status int, v any) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(status)
+	json.NewEncoder(w).Encode(v)
 }

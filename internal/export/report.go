@@ -3,6 +3,7 @@ package export
 import (
 	"errors"
 	"fmt"
+	"io"
 	"math"
 
 	"github.com/sirily11/ai-grader/internal/grader"
@@ -111,6 +112,18 @@ type Report struct {
 
 func WriteReport(path string, report Report) error {
 	return writeTable(path, makeReportTable(report))
+}
+
+// StreamReport writes a report in the same layout used for file exports.
+func StreamReport(w io.Writer, format string, report Report) error {
+	switch format {
+	case "csv":
+		return writeCSV(w, makeReportTable(report))
+	case "xlsx":
+		return writeWorkbook(w, makeReportTable(report))
+	default:
+		return fmt.Errorf("unknown report format %q", format)
+	}
 }
 
 func makeReportTable(report Report) [][]any {

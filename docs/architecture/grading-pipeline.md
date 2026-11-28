@@ -6,7 +6,7 @@ description: How the grader prepares submissions, runs Codex turns, and saves sc
 
 # Grading Pipeline
 
-The Bubble Tea grading screen calls the `agent.Provider` interface in
+The web server's grading queue (`internal/web/session.go`) calls the `agent.Provider` interface in
 `internal/agent/provider.go`. A provider receives the homework rubric, one
 submission, and the model ID. It reports progress through a callback and
 returns a complete grading result or an error.
@@ -74,11 +74,11 @@ collects token counts from the app-server and saves them with the model ID.
 
 Automatic grading skips students with a recorded grade for every top-level
 question, including students who received zero. Reopen the same rubric and
-submission set to continue. Press **Esc** to cancel a grade in progress.
+submission set to continue. Choose **Stop all**, or the stop button on a row, to cancel grading in progress.
 A failed or canceled regrade preserves the previously saved result.
 
 ## Testing
 
 `internal/agent/codex_test.go` uses a fixture app-server to exercise the
-protocol without a live model. `internal/tui/model_test.go` injects a fixture
-provider to exercise model selection, automatic grading, review, and export.
+protocol without a live model. `internal/web/web_test.go` injects a fixture
+provider to exercise parallel grading, score and mark edits, and export.

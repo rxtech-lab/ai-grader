@@ -49,11 +49,15 @@ const exportPlanSchema = `{
 			}}
 	}}`
 
-func (p Codex) PlanExport(ctx context.Context, req ExportRequest) (reply ExportReply, err error) {
+func (req ExportRequest) prompt() ([]byte, error) {
 	if len(req.Messages) == 0 || strings.TrimSpace(req.Messages[len(req.Messages)-1].Text) == "" {
-		return reply, errors.New("enter a request for the export")
+		return nil, errors.New("enter a request for the export")
 	}
-	prompt, err := json.Marshal(req)
+	return json.Marshal(req)
+}
+
+func (p Codex) PlanExport(ctx context.Context, req ExportRequest) (reply ExportReply, err error) {
+	prompt, err := req.prompt()
 	if err != nil {
 		return reply, err
 	}
@@ -89,16 +93,16 @@ func parseExportReply(text string, catalog export.Catalog) (ExportReply, error) 
 	}
 	message := strings.TrimSpace(response.Message)
 	if message == "" {
-		return ExportReply{}, errors.New("Codex returned an empty export reply")
+		return ExportReply{}, errors.New("the agent returned an empty export reply")
 	}
 	if !response.Ready {
 		return ExportReply{Message: message}, nil
 	}
 	if response.Plan == nil {
-		return ExportReply{}, errors.New("Codex returned no export plan")
+		return ExportReply{}, errors.New("the agent returned no export plan")
 	}
 	if err := response.Plan.Validate(catalog); err != nil {
-		return ExportReply{}, fmt.Errorf("Codex returned an invalid export plan: %w", err)
+		return ExportReply{}, fmt.Errorf("the agent returned an invalid export plan: %w", err)
 	}
 	return ExportReply{Message: message, Plan: response.Plan}, nil
 }

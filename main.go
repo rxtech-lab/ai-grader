@@ -1,4 +1,4 @@
-// Command grader runs the interactive homework grading terminal.
+// Command grader serves the homework grading app in the browser.
 package main
 
 import (
@@ -7,17 +7,22 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"net"
+	"net/http"
 	"os"
+	"os/exec"
 	"os/signal"
 	"path/filepath"
 	"syscall"
+	"time"
 
-	tea "github.com/charmbracelet/bubbletea"
 	"github.com/joho/godotenv"
 	"github.com/sirily11/ai-grader/internal/agent"
 	"github.com/sirily11/ai-grader/internal/gradebookmcp"
 	"github.com/sirily11/ai-grader/internal/storage"
-	"github.com/sirily11/ai-grader/internal/tui"
+	"github.com/sirily11/ai-grader/internal/viewer"
+	"github.com/sirily11/ai-grader/internal/web"
+	"github.com/sirily11/ai-grader/ui"
 )
 
 func run(ctx context.Context, args []string, out io.Writer) error {
@@ -28,12 +33,16 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 	flags := flag.NewFlagSet("grader", flag.ContinueOnError)
 	flags.SetOutput(out)
 	model := os.Getenv("GRADING_MODEL")
-	flags.StringVar(&model, "model", model, "Codex model ID (skips the interactive picker)")
+	flags.StringVar(&model, "model", model, "Codex model ID (defaults to the saved choice or the Codex default)")
 	flags.StringVar(&model, "m", model, "shorthand for --model")
 	list := flags.Bool("list-models", false, "list grading models from Codex app-server")
 	dbPath := flags.String("db", "", "SQLite file or Turso URL (defaults to TURSO_DATABASE_URL or grader.db)")
 	binary := flags.String("codex", "codex", "Codex CLI executable")
+	claudeBinary := flags.String("claude", "claude", "Claude Code CLI executable for assistant and export chat")
 	runCode := flags.Bool("run-code", false, "enable code checks in local Docker containers")
+	addr := flags.String("addr", "127.0.0.1:7420", "loopback address for the web interface")
+	noOpen := flags.Bool("no-open", false, "do not open the browser")
+	concurrency := flags.Int("concurrency", 0, "submissions graded in parallel (defaults to the saved choice or 3)")
 	if err := flags.Parse(args); err != nil {
 		return err
 	}
@@ -43,6 +52,13 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 	provider := agent.Codex{Binary: *binary, RunCode: *runCode}
 	if *list {
 		return printModels(ctx, out, provider)
+	}
+	host, _, err := net.SplitHostPort(*addr)
+	if err != nil {
+		return fmt.Errorf("invalid --addr: %w", err)
+	}
+	if ip := net.ParseIP(host); host != "localhost" && (ip == nil || !ip.IsLoopback()) {
+		return errors.New("--addr must be a loopback address such as 127.0.0.1:7420")
 	}
 	if *dbPath == "" {
 		*dbPath = os.Getenv("TURSO_DATABASE_URL")
@@ -62,12 +78,39 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 	}
 	mcpService := gradebookmcp.Open(db, workspace)
 	defer mcpService.Close()
-	program := tea.NewProgram(tui.New(ctx, db, provider, model, mcpService), tea.WithAltScreen(), tea.WithContext(ctx), tea.WithOutput(out))
-	animate, stop := context.WithCancel(ctx)
-	defer stop()
-	go tui.Animate(animate, program.Send)
-	_, err = program.Run()
-	return err
+
+	var claude agent.Chatter
+	if path, err := exec.LookPath(*claudeBinary); err == nil {
+		if path, err = filepath.Abs(path); err == nil {
+			claude = agent.Claude{Binary: path}
+		}
+	}
+	app := web.New(ctx, web.Options{DB: db, Provider: provider, Claude: claude, MCP: mcpService, Workspace: workspace,
+		Model: model, RunCode: *runCode, Concurrency: *concurrency, UI: ui.FS()})
+	defer app.Close()
+	listener, err := net.Listen("tcp", *addr)
+	if err != nil {
+		return fmt.Errorf("start web interface: %w", err)
+	}
+	server := &http.Server{Handler: app.Handler(), ReadHeaderTimeout: 10 * time.Second}
+	url := "http://" + listener.Addr().String() + "/"
+	fmt.Fprintf(out, "AI Grader is running at %s\nPress Ctrl+C to stop.\n", url)
+	if !*noOpen {
+		if err := viewer.OpenBrowser(url); err != nil {
+			fmt.Fprintln(out, "Open the address above in your browser.")
+		}
+	}
+	errs := make(chan error, 1)
+	go func() { errs <- server.Serve(listener) }()
+	select {
+	case err := <-errs:
+		return err
+	case <-ctx.Done():
+	}
+	shutdown, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	server.Shutdown(shutdown)
+	return nil
 }
 
 func printModels(ctx context.Context, out io.Writer, provider agent.Provider) error {
