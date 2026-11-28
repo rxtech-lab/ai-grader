@@ -1,6 +1,5 @@
 import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState, type PointerEvent, type ReactNode, type RefObject } from "react";
 import { Box, Fab, IconButton, Paper, Portal, Tooltip } from "@mui/material";
-import type { Theme } from "@mui/material/styles";
 import AutoAwesomeRounded from "@mui/icons-material/AutoAwesomeRounded";
 import KeyboardArrowDownRounded from "@mui/icons-material/KeyboardArrowDownRounded";
 import OpenInFullRounded from "@mui/icons-material/OpenInFullRounded";
@@ -12,15 +11,16 @@ const AssistantLauncher = createContext<() => void>(() => {});
 export const useOpenAssistant = () => useContext(AssistantLauncher);
 
 const launcherSize = 48;
-const launcherClearance = (theme: Theme) => `calc(${launcherSize}px + ${theme.spacing(1)})`;
+const windowGap = 8;
 const launcherPositionKey = "grader.assistant.launcherPosition";
-const windowPositionKey = "grader.assistant.windowPosition";
+const windowOffsetKey = "grader.assistant.windowOffset";
+const legacyWindowPositionKey = "grader.assistant.windowPosition";
 type Position = { x: number; y: number };
 
-function loadPosition(key: string): Position | undefined {
+function loadPosition(key: string, normalized = true): Position | undefined {
   try {
     const { x, y } = JSON.parse(sessionStorage.getItem(key) || "{}");
-    if (Number.isFinite(x) && Number.isFinite(y) && x >= 0 && x <= 1 && y >= 0 && y <= 1) return { x, y };
+    if (Number.isFinite(x) && Number.isFinite(y) && (!normalized || (x >= 0 && x <= 1 && y >= 0 && y <= 1))) return { x, y };
   } catch { /* Use the default position when the saved position is unavailable. */ }
 }
 
@@ -43,14 +43,28 @@ function positionStyle({ x, y }: Position) {
   return { left: `${x * 100}%`, top: `${y * 100}%`, transform: `translate(${-x * 100}%, ${-y * 100}%)` };
 }
 
-function applyWindowPosition(panel: HTMLDivElement, position: Position | undefined) {
-  Object.assign(panel.style, position
-    ? { ...positionStyle(position), right: "auto", bottom: "auto" }
-    : { left: "", top: "", transform: "", right: "", bottom: "" });
+function clampWindowPosition(bounds: DOMRect, size: WindowSize, left: number, top: number): Position {
+  return {
+    x: Math.max(bounds.left, Math.min(left, bounds.right - size.width)),
+    y: Math.max(bounds.top, Math.min(top, bounds.bottom - size.height)),
+  };
 }
 
-function AssistantButton({ launcher, open, onToggle }: {
+function dockedWindowPosition(bounds: DOMRect, button: DOMRect, size: WindowSize): Position {
+  const above = button.top - bounds.top - windowGap;
+  const below = bounds.bottom - button.bottom - windowGap;
+  const left = button.left - bounds.left - windowGap;
+  const right = bounds.right - button.right - windowGap;
+  if (size.height > above && size.height > below && size.width <= Math.max(left, right)) {
+    return { x: left >= right ? button.left - windowGap - size.width : button.right + windowGap, y: button.top };
+  }
+  const placeAbove = size.height <= above || above >= below;
+  return { x: button.right - size.width, y: placeAbove ? button.top - windowGap - size.height : button.bottom + windowGap };
+}
+
+function AssistantButton({ launcher, reposition, open, onToggle }: {
   launcher: RefObject<HTMLButtonElement | null>;
+  reposition: RefObject<(() => void) | null>;
   open: boolean;
   onToggle: (button: HTMLButtonElement) => void;
 }) {
@@ -59,6 +73,8 @@ function AssistantButton({ launcher, open, onToggle }: {
   const drag = useRef<{ pointerId: number; startX: number; startY: number; offsetX: number; offsetY: number; moved: boolean } | null>(null);
   const suppressClick = useRef(false);
   const label = open ? "Hide assistant" : "Open assistant";
+  const placement = preview ?? position;
+  useLayoutEffect(() => { reposition.current?.(); }, [placement, reposition]);
 
   const dragTo = (event: PointerEvent<HTMLButtonElement>) => {
     const start = drag.current;
@@ -109,7 +125,7 @@ function AssistantButton({ launcher, open, onToggle }: {
           if (event.detail !== 0 && suppressClick.current) return;
           onToggle(event.currentTarget);
         }}
-        style={positionStyle(preview ?? position)}
+        style={positionStyle(placement)}
         sx={{ position: "absolute", width: launcherSize, height: launcherSize, pointerEvents: "auto",
           touchAction: "none", userSelect: "none", cursor: preview ? "grabbing" : "grab" }}>
         {open ? <KeyboardArrowDownRounded /> : <AutoAwesomeRounded />}
@@ -124,6 +140,7 @@ export function AssistantProvider({ children }: { children: ReactNode }) {
   const [openPath, setOpenPath] = useState<string | null>(null);
   const open = openPath === pathname;
   const launcher = useRef<HTMLButtonElement>(null);
+  const reposition = useRef<(() => void) | null>(null);
   const opener = useRef<HTMLElement | null>(null);
   useEffect(() => { setOpenPath(null); }, [pathname]);
 
@@ -140,8 +157,8 @@ export function AssistantProvider({ children }: { children: ReactNode }) {
       {children}
       {!standalone && <Portal>
         <Box sx={{ position: "fixed", inset: { xs: 12, sm: 24 }, zIndex: (t) => t.zIndex.modal - 1, pointerEvents: "none" }}>
-          {open && <AssistantWindow onClose={close} />}
-          <AssistantButton launcher={launcher} open={open} onToggle={(button) => open ? close() : show(button)} />
+          {open && <AssistantWindow launcher={launcher} reposition={reposition} onClose={close} />}
+          <AssistantButton launcher={launcher} reposition={reposition} open={open} onToggle={(button) => open ? close() : show(button)} />
         </Box>
       </Portal>}
     </AssistantLauncher.Provider>
@@ -201,18 +218,65 @@ const resizeSteps: Record<string, [number, number]> = {
   ArrowLeft: [16, 0], ArrowRight: [-16, 0], ArrowUp: [0, 16], ArrowDown: [0, -16],
 };
 
-function AssistantWindow({ onClose }: { onClose: () => void }) {
+function AssistantWindow({ launcher, reposition, onClose }: {
+  launcher: RefObject<HTMLButtonElement | null>;
+  reposition: RefObject<(() => void) | null>;
+  onClose: () => void;
+}) {
   const scope = useAssistantScope();
   const panel = useRef<HTMLDivElement>(null);
-  const position = useRef<Position | undefined>(undefined);
+  const offset = useRef<Position | undefined>(undefined);
   const moveDrag = useRef<{ pointerId: number; x: number; y: number; left: number; top: number; original?: Position } | null>(null);
   const resizeDrag = useRef<(WindowSize & { pointerId: number; x: number; y: number }) | null>(null);
   useLayoutEffect(() => {
-    if (!panel.current) return;
-    position.current = loadPosition(windowPositionKey);
-    applySize(panel.current, initialSize());
-    applyWindowPosition(panel.current, position.current);
-  }, []);
+    const element = panel.current;
+    const boundsElement = element?.parentElement;
+    const button = launcher.current;
+    if (!element || !boundsElement || !button) return;
+    applySize(element, initialSize());
+    offset.current = loadPosition(windowOffsetKey, false);
+    const previous = offset.current ? undefined : loadPosition(legacyWindowPositionKey);
+    if (previous) {
+      const bounds = boundsElement.getBoundingClientRect();
+      const anchor = button.getBoundingClientRect();
+      const size = element.getBoundingClientRect();
+      const next = {
+        x: bounds.left + (bounds.width - size.width) * previous.x - anchor.left,
+        y: bounds.top + (bounds.height - size.height) * previous.y - anchor.top,
+      };
+      offset.current = next;
+      saveGeometry(windowOffsetKey, next);
+    }
+    const layout = () => {
+      const bounds = boundsElement.getBoundingClientRect();
+      const anchor = button.getBoundingClientRect();
+      const size = element.getBoundingClientRect();
+      const preferred = offset.current
+        ? { x: anchor.left + offset.current.x, y: anchor.top + offset.current.y }
+        : dockedWindowPosition(bounds, anchor, size);
+      const next = clampWindowPosition(bounds, size, preferred.x, preferred.y);
+      element.style.left = `${next.x - bounds.left}px`;
+      element.style.top = `${next.y - bounds.top}px`;
+    };
+    reposition.current = layout;
+    layout();
+    const observer = new ResizeObserver(layout);
+    observer.observe(boundsElement);
+    return () => {
+      observer.disconnect();
+      reposition.current = null;
+    };
+  }, [launcher, reposition]);
+
+  const moveWindow = (element: HTMLDivElement, left: number, top: number) => {
+    if (!element.parentElement || !launcher.current) return;
+    const bounds = element.parentElement.getBoundingClientRect();
+    const anchor = launcher.current.getBoundingClientRect();
+    const next = clampWindowPosition(bounds, element.getBoundingClientRect(), left, top);
+    offset.current = { x: next.x - anchor.left, y: next.y - anchor.top };
+    reposition.current?.();
+    return offset.current;
+  };
 
   const moveTo = (event: PointerEvent<HTMLDivElement>) => {
     const start = moveDrag.current;
@@ -220,12 +284,8 @@ function AssistantWindow({ onClose }: { onClose: () => void }) {
     if (!start || event.pointerId !== start.pointerId || !element?.parentElement) return;
     const dx = event.clientX - start.x;
     const dy = event.clientY - start.y;
-    if (position.current === start.original && Math.hypot(dx, dy) < 5) return;
-    const bounds = element.parentElement.getBoundingClientRect();
-    const next = positionWithin(bounds, element.getBoundingClientRect(), start.left + dx, start.top + dy);
-    position.current = next;
-    applyWindowPosition(element, next);
-    return next;
+    if (offset.current === start.original && Math.hypot(dx, dy) < 5) return;
+    return moveWindow(element, start.left + dx, start.top + dy);
   };
 
   const moveHandle = {
@@ -233,7 +293,7 @@ function AssistantWindow({ onClose }: { onClose: () => void }) {
     onPointerDown: (event: PointerEvent<HTMLDivElement>) => {
       if (!event.isPrimary || event.button !== 0 || moveDrag.current || resizeDrag.current || !panel.current) return;
       const { left, top } = panel.current.getBoundingClientRect();
-      moveDrag.current = { pointerId: event.pointerId, x: event.clientX, y: event.clientY, left, top, original: position.current };
+      moveDrag.current = { pointerId: event.pointerId, x: event.clientX, y: event.clientY, left, top, original: offset.current };
       event.currentTarget.setPointerCapture(event.pointerId);
     },
     onPointerMove: moveTo,
@@ -241,14 +301,14 @@ function AssistantWindow({ onClose }: { onClose: () => void }) {
       if (event.pointerId !== moveDrag.current?.pointerId) return;
       const next = moveTo(event);
       moveDrag.current = null;
-      if (next) saveGeometry(windowPositionKey, next);
+      if (next) saveGeometry(windowOffsetKey, next);
     },
     onLostPointerCapture: (event: PointerEvent<HTMLDivElement>) => {
       const start = moveDrag.current;
       if (!start || event.pointerId !== start.pointerId || !panel.current) return;
       moveDrag.current = null;
-      position.current = start.original;
-      applyWindowPosition(panel.current, start.original);
+      offset.current = start.original;
+      reposition.current?.();
     },
   };
 
@@ -263,13 +323,12 @@ function AssistantWindow({ onClose }: { onClose: () => void }) {
     };
     // Resize the panel directly so dragging does not re-render the conversation.
     applySize(element, next);
-    if (position.current) {
+    if (offset.current) {
       // Keep the bottom-right corner anchored when resizing from the top-left handle.
       const actual = element.getBoundingClientRect();
-      position.current = positionWithin(bounds, actual, rect.right - actual.width, rect.bottom - actual.height);
-      applyWindowPosition(element, position.current);
-      if (save) saveGeometry(windowPositionKey, position.current);
-    }
+      const nextOffset = moveWindow(element, rect.right - actual.width, rect.bottom - actual.height);
+      if (save && nextOffset) saveGeometry(windowOffsetKey, nextOffset);
+    } else reposition.current?.();
     if (save) saveGeometry(sizeKey, next);
   };
   const resizeTo = (e: PointerEvent<HTMLButtonElement>, save: boolean) => {
@@ -310,8 +369,7 @@ function AssistantWindow({ onClose }: { onClose: () => void }) {
           onClose();
         }
       }}
-      sx={{ position: "absolute", right: 0, bottom: launcherClearance, maxWidth: "100%",
-        maxHeight: (theme) => `calc(100% - ${launcherClearance(theme)})`,
+      sx={{ position: "absolute", maxWidth: "100%", maxHeight: `calc(100% - ${launcherSize + windowGap}px)`,
         pointerEvents: "auto", display: "flex", overflow: "hidden", border: 1, borderColor: "divider" }}>
       <AssistantChat key={scope.historyKey} {...scope} moveHandle={moveHandle} resizeHandle={resizeHandle} onClose={onClose} />
     </Paper>
