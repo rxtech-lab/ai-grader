@@ -276,7 +276,7 @@ func discover(path string, groupAccounts map[string]bool, exclude []string) ([]g
 		if strings.HasSuffix(strings.ToLower(base), ".tar.gz") || strings.HasSuffix(strings.ToLower(base), ".tar.bz2") {
 			stem = strings.TrimSuffix(stem, filepath.Ext(stem))
 		}
-		parts := strings.SplitN(stem, "_", 3)
+		parts := strings.SplitN(stem, "_", 4)
 		sub := grader.Submission{Path: file}
 		if len(parts) < 2 || strings.TrimSpace(parts[0]) == "" || strings.TrimSpace(parts[1]) == "" {
 			if groupAccounts == nil {
@@ -287,6 +287,11 @@ func discover(path string, groupAccounts map[string]bool, exclude []string) ([]g
 			}
 		} else {
 			sub.Student = grader.Student{Name: parts[0], ID: parts[1]}
+			// Canvas inserts LATE before its numeric user ID. Keep the ID as
+			// text, including leading zeroes, when combining uploads.
+			if parts[1] == grader.CanvasLateMarker && len(parts) >= 3 && parts[2] != "" && strings.Trim(parts[2], "0123456789") == "" {
+				sub.Student.ID, sub.CanvasLate = parts[2], true
+			}
 		}
 		id := sub.Student.ID
 		// Team filenames may freely contain underscores. Only combine separate
@@ -300,6 +305,7 @@ func discover(path string, groupAccounts map[string]bool, exclude []string) ([]g
 		}
 		if i, ok := byID[id]; ok {
 			subs[i].AdditionalPaths = append(subs[i].AdditionalPaths, file)
+			subs[i].CanvasLate = subs[i].CanvasLate || sub.CanvasLate
 			continue
 		}
 		byID[id] = len(subs)

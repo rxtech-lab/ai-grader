@@ -47,6 +47,8 @@ questions:
 
 Enter a submissions directory to find hand-ins recursively, a glob such as `./submissions/**/*.zip`, or a single file. Name each upload `Name_StudentID.ext` or `Name_StudentID_suffix.ext`. Files with the same student ID appear together in the grading queue. For example, `Lee_0017_proposal.pdf` and `Lee_0017_homework.pdf` go into one grading turn and produce one gradebook row. PDFs retain their page order and diagrams. Text, source files, PNG, JPEG, WebP, ZIP, and tar archives are also supported.
 
+Canvas late uploads such as `Lee_LATE_0017_42_homework.pdf` also belong to student `0017`. If an earlier run saved a grade under `LATE`, reopening the batch archives that grade when its roster match or recorded uploader name identifies a corrected late upload. Each student’s files can then be graded individually.
+
 Press **Y** to grade, **N** to skip, or **Shift+Tab** to toggle automatic grading. Auto mode skips completed students, including those awarded zero. During grading, the activity pane follows new output. Use **↑/↓** or **PgUp/PgDn** to review earlier lines, **End** to resume following, or **Esc** to cancel. Individual question grades are saved as they arrive. Group grades are saved together after membership is resolved.
 
 If grading fails, press **N** in the error dialog to skip that submission. Skipping resumes automatic grading if it was on. Press **Enter** to stay on the submission in manual mode.
@@ -91,9 +93,15 @@ In the student directory, press **E** to edit the selected student’s profile o
 ## Review, export, and usage
 
 - From **Classes**, press **S** to see a student’s grade history across offerings. In an open class, press **S** for its students, **V** for all its grades, or **X** to export its grade report as CSV or Excel.
-- From a homework’s **View grades** action, press **/** to search by name or ID. Open a question and press **E** to edit its score, then confirm the change. The **Export grades** action exports that homework with one row per student and columns for each question.
+- From a homework’s **View grades** action, press **O** to open the selected student’s saved grades in the browser. Use **Display total** to scale the summary for the current tab. In the terminal, press **/** to search by name or ID, or open a question and press **E** to edit its score. The **Export grades** action exports that homework with one row per student and columns for each question.
 - From **Classes**, press **A** for export chat. For example, ask for the `2027 Fall MSBD5016` grades with `HW2` normalized to a maximum of `10`. Refine the draft in chat and save the export recipe for reuse. The normalization applies to the report. [Exporting grades](docs/guides/exporting-grades.md)
 - If the gradebook contains homework without a class, press **L** on **Classes** to open the legacy workspace with its homework tools and **Usage** reports.
+
+## Gradebook MCP
+
+On the **Classes** screen, press **M** to open **MCP Settings**. Press **Enter** to enable or disable the server, **P** to edit the port, and **C** to copy the URL while the server is running. The default port is `8765`. Grader saves the settings in the launch directory and runs the server on `127.0.0.1` while the app is open.
+
+Connect a local MCP client using Streamable HTTP at `http://127.0.0.1:8765/mcp`, or use the URL shown in settings. The tools manage classes, rosters, and homework rubrics, and read grades with overall feedback, question comments, and PDF annotation notes. [Gradebook MCP tools](docs/api/mcp-tools.md#gradebook-mcp)
 
 ## Development
 

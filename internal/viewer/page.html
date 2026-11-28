@@ -106,6 +106,7 @@
 
   .summary { display: flex; flex-direction: column; gap: 8px; }
   .summary .row { display: flex; align-items: baseline; gap: 8px; }
+  .summary-meta { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 4px 8px; }
   .summary .of { color: var(--md-on-surface-variant); }
   .summary .pct { margin-left: auto; }
   .progress { height: 4px; display: flex; gap: 4px; }
@@ -274,6 +275,20 @@
   <button id="fab" class="state hidden label-large" title="Show grades (G)"><svg class="icon" viewBox="0 0 24 24"><path d="M20 2H4c-1.1 0-1.99.9-1.99 2L2 22l4-4h14c1.1 0 2-.9 2-2V4c0-1.1-.9-2-2-2zM6 14v-2.47l6.88-6.88c.2-.2.51-.2.71 0l1.77 1.77c.2.2.2.51 0 .71L8.47 14H6zm12 0h-7.5l2-2H18v2z"/></svg>Grades</button>
 </main>
 <dialog id="editor" aria-labelledby="editor-title"></dialog>
+<dialog id="display-scale" aria-labelledby="display-scale-title">
+  <form method="dialog">
+    <h2 id="display-scale-title" class="title-large">Display total</h2>
+    <div class="body-medium muted" id="display-scale-help">Scales the grade summary for all students in this tab.</div>
+    <label class="label-large">Display total (points)
+      <input id="display-points" type="number" min="0" step="any" required autofocus aria-describedby="display-scale-help">
+    </label>
+    <div class="dialog-actions">
+      <button type="button" id="reset-display-scale" class="action state">Use original</button>
+      <button type="button" id="cancel-display-scale" class="action state">Cancel</button>
+      <button type="submit" class="action state primary">Apply</button>
+    </div>
+  </form>
+</dialog>
 <div id="annotation-popover" class="body-medium" role="tooltip" popover="manual" hidden></div>
 <div id="snackbar" role="status" class="body-medium"><svg class="icon" viewBox="0 0 24 24"><path d="M9 16.17 4.83 12l-1.42 1.41L9 19 21 7l-1.41-1.41z"/></svg><span id="snack-text"></span></div>
 <script src="annotations.js"></script>

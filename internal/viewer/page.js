@@ -3,6 +3,7 @@ const api = (p) => new URL(p, location.href).toString();
 const byId = id => document.getElementById(id);
 let state, selectedId, selectedSubmission, fileIndex = 0, following = true, connected = false;
 let displayedStudent, displayedFile, gradeSignature, followedQuestion;
+let displayTotal = null;
 const student = () => state?.students.find(s => s.id === selectedId);
 const filesFor = st => st ? state.files.filter(f => f.submission === st.submission) : [];
 const liveFor = st => st && st.submission === state.live.submission;
@@ -65,9 +66,16 @@ function totals(grades) {
   const qs = state.homework.questions;
   const possible = qs.reduce((a, q) => a + q.totalPoints, 0);
   const raw = grades.reduce((a, g) => a + g.score, 0);
-  if (grades.length < qs.length) return {final: raw, total: grades.reduce((sum, g) => sum + qs[g.index].totalPoints, 0)};
-  const total = state.homework.totalPoints;
-  return { final: possible > 0 ? raw / possible * total : 0, total };
+  if (grades.length < qs.length) {
+    const gradedPoints = grades.reduce((sum, g) => sum + qs[g.index].totalPoints, 0);
+    if (displayTotal !== null && possible > 0) {
+      return { final: raw / possible * displayTotal, total: gradedPoints / possible * displayTotal };
+    }
+    return { final: raw, total: gradedPoints };
+  }
+  const total = displayTotal ?? state.homework.totalPoints;
+  const fraction = possible > 0 ? raw / possible : 0;
+  return { final: fraction * total, total, percentage: total > 0 ? fraction * 100 : null };
 }
 
 function renderFiles() {
@@ -84,7 +92,13 @@ function renderFiles() {
   displayedFile = f?.url;
   pdfView = null;
   showPDF.token = (showPDF.token || 0) + 1;
-  if (!f) { stage.replaceChildren(el("div", { class: "frame" }, el("div", { class: "empty body-medium" }, icon("file"), "No submission files for this student."))); return; }
+  if (!f) {
+    const message = state.live.phase === "saved" && !state.homework.groupWork
+      ? "No submission file linked. Press F in View grades to choose the source."
+      : "No submission files for this student.";
+    stage.replaceChildren(el("div", { class: "frame" }, el("div", { class: "empty body-medium" }, icon("file"), message)));
+    return;
+  }
   if (f.kind === "pdf") {
     showPDF(stage, f);
   } else if (f.kind === "image") {
@@ -164,6 +178,44 @@ function showPDF(stage, f) {
   });
 }
 
+function summaryScore(grades) {
+  const {final, total, percentage} = totals(grades);
+  return el("div", {class: "row"},
+    el("strong", {class: "display-small", style: "color:" + (grades.length ? tone(final, total) : "inherit")}, grades.length ? fmt(final) : "—"),
+    grades.length ? el("span", {class: "title-medium of"}, "/ " + fmt(total)) : null,
+    percentage != null ? el("span", {class: "title-medium pct"}, fmt(percentage) + "%") : null);
+}
+
+const scaleDialog = byId("display-scale"), scaleInput = byId("display-points");
+
+function openDisplayScale() {
+  scaleInput.value = displayTotal ?? state.homework.totalPoints;
+  scaleInput.setCustomValidity("");
+  scaleDialog.showModal();
+}
+
+function setDisplayTotal(total) {
+  scaleDialog.close();
+  if (displayTotal === total) return;
+  displayTotal = total;
+  document.querySelector(".summary .row")?.replaceWith(summaryScore(gradesFor(student())));
+  snackbar(total === null ? "Original total restored" : "Display total updated");
+}
+
+scaleDialog.querySelector("form").onsubmit = e => {
+  e.preventDefault();
+  const total = scaleInput.valueAsNumber;
+  if (!Number.isFinite(total) || total <= 0) {
+    scaleInput.setCustomValidity("Enter a total greater than zero.");
+    scaleInput.reportValidity();
+    return;
+  }
+  setDisplayTotal(total === state.homework.totalPoints ? null : total);
+};
+scaleInput.oninput = () => scaleInput.setCustomValidity("");
+byId("reset-display-scale").onclick = () => setDisplayTotal(null);
+byId("cancel-display-scale").onclick = () => scaleDialog.close();
+
 function renderGrades(st, grades) {
   const body = byId("body");
   if (!st) {
@@ -172,13 +224,10 @@ function renderGrades(st, grades) {
   }
   const live = grading(st);
   const questions = state.homework.questions;
-  const {final, total} = totals(grades);
-  const parts = [el("div", {class: "summary"},
-    el("div", {class: "row"},
-      el("strong", {class: "display-small", style: "color:" + (grades.length ? tone(final, total) : "inherit")}, grades.length ? fmt(final) : "—"),
-      grades.length ? el("span", {class: "title-medium of"}, "/ " + fmt(total)) : null,
-      grades.length === questions.length && total > 0 ? el("span", {class: "title-medium pct"}, fmt(final / total * 100) + "%") : null),
-    el("span", {class: "body-small muted"}, grades.length + " of " + questions.length + " questions graded" + (live && state.homework.groupWork ? " · Shared assessment" : "")))];
+  const parts = [el("div", {class: "summary"}, summaryScore(grades),
+    el("div", {class: "summary-meta"},
+      el("span", {class: "body-small muted"}, grades.length + " of " + questions.length + " questions graded" + (live && state.homework.groupWork ? " · Shared assessment" : "")),
+      el("button", {type: "button", class: "text-action state", onclick: openDisplayScale}, "Display total")))];
   if (st.evidence) parts.push(el("div", {class: "body-small muted"}, "Membership · " + st.evidence));
   // Keep open rubrics in place while a later question is streaming.
   const expanded = new Set(Array.from(body.querySelectorAll("details[open]")).map(node => node.id));
@@ -317,7 +366,7 @@ toggleButton.addEventListener("click", () => setSheet(sheet.classList.contains("
 document.getElementById("close").addEventListener("click", () => setSheet(false));
 fab.addEventListener("click", () => setSheet(true));
 translucent.addEventListener("click", setTranslucent);
-const phaseLabels = {ready: "Ready", grading: "Grading", canceling: "Canceling", review: "Saved", finished: "Batch complete", canceled: "Canceled", error: "Grading stopped"};
+const phaseLabels = {ready: "Ready", grading: "Grading", canceling: "Canceling", review: "Saved", saved: "Saved", finished: "Batch complete", canceled: "Canceled", error: "Grading stopped"};
 
 function selectStudent(id, manual) {
   if (manual) following = false;
@@ -367,7 +416,8 @@ function refresh() {
   byId("follow").textContent = following ? "Following TUI" : "Follow TUI";
   byId("follow").setAttribute("aria-pressed", String(following));
   const label = phaseLabels[live.phase] || "Review";
-  byId("session-status").textContent = connected ? [label, active?.name, live.detail].filter(Boolean).join(" · ") : "Reconnecting to the TUI…";
+  const statusStudent = live.phase === "saved" ? st : active;
+  byId("session-status").textContent = connected ? [label, statusStudent?.name, live.detail].filter(Boolean).join(" · ") : "Reconnecting to the TUI…";
   if (switched || displayedFile !== filesFor(st)[fileIndex]?.url || !byId("stage").firstChild) renderFiles();
   renderActivity(st);
   const grades = gradesFor(st);
@@ -406,7 +456,7 @@ function renderActivity(st) {
 }
 
 document.addEventListener("keydown", e => {
-  if (e.defaultPrevented || e.altKey || e.metaKey || e.ctrlKey || byId("editor").open ||
+  if (e.defaultPrevented || e.altKey || e.metaKey || e.ctrlKey || byId("editor").open || scaleDialog.open ||
       e.target.closest("input, textarea, select, [contenteditable=true]")) return;
   if (e.key === "g" || e.key === "G") setSheet(sheet.classList.contains("hidden"));
   if (e.key === "t" || e.key === "T") setTranslucent();

@@ -9,11 +9,13 @@ import (
 	"io"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"syscall"
 
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/joho/godotenv"
 	"github.com/sirily11/ai-grader/internal/agent"
+	"github.com/sirily11/ai-grader/internal/gradebookmcp"
 	"github.com/sirily11/ai-grader/internal/storage"
 	"github.com/sirily11/ai-grader/internal/tui"
 )
@@ -50,7 +52,17 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 		return err
 	}
 	defer db.Close()
-	program := tea.NewProgram(tui.New(ctx, db, provider, model), tea.WithAltScreen(), tea.WithContext(ctx), tea.WithOutput(out))
+	workspace, err := os.Getwd()
+	if err != nil {
+		return err
+	}
+	workspace, err = filepath.EvalSymlinks(workspace)
+	if err != nil {
+		return err
+	}
+	mcpService := gradebookmcp.Open(db, workspace)
+	defer mcpService.Close()
+	program := tea.NewProgram(tui.New(ctx, db, provider, model, mcpService), tea.WithAltScreen(), tea.WithContext(ctx), tea.WithOutput(out))
 	animate, stop := context.WithCancel(ctx)
 	defer stop()
 	go tui.Animate(animate, program.Send)

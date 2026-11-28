@@ -5,7 +5,6 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
-	"math"
 	"strings"
 
 	"github.com/sirily11/ai-grader/internal/export"
@@ -150,16 +149,11 @@ func reportScore(rec grader.Record, possible, maxScore float64) *float64 {
 	if len(rec.Grades) == 0 {
 		return nil
 	}
-	var score float64
-	if possible > 0 {
-		for _, grade := range rec.Grades {
-			score += grade.Score
-		}
-		score = score / possible * maxScore
-		if math.Abs(score) < 1e14 {
-			score = math.Round(score*100) / 100
-		}
+	var total float64
+	for _, grade := range rec.Grades {
+		total += grade.Score
 	}
+	score := grader.ScaleScore(total, possible, maxScore)
 	return &score
 }
 

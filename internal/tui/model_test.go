@@ -43,7 +43,7 @@ func fixture(t *testing.T) (*model, *fixtureProvider) {
 	}
 	t.Cleanup(func() { db.Close() })
 	p := new(fixtureProvider)
-	m := New(ctx, db, p, "").(*model)
+	m := New(ctx, db, p, "", nil).(*model)
 	m.hw = grader.Homework{ID: "hw", Title: "Homework", TotalPoints: 20, Questions: []grader.Question{{Title: "Question", TotalPoints: 10}}}
 	m.queue = []grader.Submission{{Student: grader.Student{ID: "1", Name: "Alex"}}, {Student: grader.Student{ID: "2", Name: "Blair"}}}
 	if err := db.CreateHomework(ctx, m.hw, workspace); err != nil {
@@ -96,7 +96,7 @@ func TestModelPickerPassesSelectionToProvider(t *testing.T) {
 	if p.model != "choice" || m.page != review {
 		t.Fatalf("provider received %q: %s", p.model, m.View())
 	}
-	m = New(m.ctx, m.db, m.provider, "preset").(*model)
+	m = New(m.ctx, m.db, m.provider, "preset", nil).(*model)
 	finishOps(t, m, key(m, tea.KeyEnter))
 	if m.page != specPicker || m.modelID != "preset" {
 		t.Fatal("CLI model did not bypass the picker")
@@ -137,7 +137,7 @@ func TestAutoGradeResumesThenPauses(t *testing.T) {
 		t.Fatal("pending timer advanced after pausing")
 	}
 	key(m, tea.KeyEnter)
-	if m.page != finished || m.saved != 1 || m.skipped != 1 {
+	if m.page != finished || m.saved != 1 || m.skipped != 1 || !strings.Contains(m.View(), "2 students") {
 		t.Fatalf("wrong summary: %s", m.View())
 	}
 }

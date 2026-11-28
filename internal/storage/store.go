@@ -239,6 +239,15 @@ func prepare(ctx context.Context, tx *sql.Tx, hw grader.Homework, submissions []
 	if err := checkHomeworkDeletion(ctx, tx, hwID); err != nil {
 		return err
 	}
+	archiveLate, err := hasLegacyCanvasLate(ctx, tx, hw, hw.ClassID, submissions)
+	if err != nil {
+		return err
+	}
+	if archiveLate {
+		if err := archiveCanvasLate(ctx, tx, hwID); err != nil {
+			return err
+		}
+	}
 	spec, err := json.Marshal(hw)
 	if err != nil {
 		return err

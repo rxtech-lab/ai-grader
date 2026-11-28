@@ -13,6 +13,7 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 
 	"github.com/sirily11/ai-grader/internal/agent"
+	"github.com/sirily11/ai-grader/internal/gradebookmcp"
 	"github.com/sirily11/ai-grader/internal/grader"
 	"github.com/sirily11/ai-grader/internal/input"
 	"github.com/sirily11/ai-grader/internal/roster"
@@ -56,6 +57,7 @@ const (
 	renameHomework
 	confirmHomeworkDelete
 	students
+	savedSubmissionPath
 	questions
 	overallFeedback
 	detail
@@ -88,6 +90,8 @@ const (
 	studentEmail
 	studentID
 	confirmStudentDelete
+	mcpSettings
+	mcpPort
 )
 
 var modes = []string{"Grade", "Export", "View", "Usage", "Homework specs", "Classes"}
@@ -124,6 +128,7 @@ type model struct {
 	hw                                         grader.Homework
 	assignments                                []grader.Homework
 	records                                    []grader.Record
+	savedGradeFiles                            map[string][]string
 	studentIndex, studentCursor, questionIndex int
 	draft                                      grader.Grade
 	gradedOnly                                 bool
@@ -165,10 +170,11 @@ type model struct {
 	course                  courseNavigation
 	classManagement         classManagement
 	studentManagement       studentManagement
+	mcp                     *gradebookmcp.Service
 }
 
-func New(ctx context.Context, db *storage.Store, provider agent.Provider, preset string) tea.Model {
-	return &model{ctx: ctx, db: db, provider: provider, preset: preset, modelID: preset, width: 80, height: 24, openBrowser: viewer.OpenBrowser}
+func New(ctx context.Context, db *storage.Store, provider agent.Provider, preset string, mcp *gradebookmcp.Service) tea.Model {
+	return &model{ctx: ctx, db: db, provider: provider, preset: preset, modelID: preset, width: 80, height: 24, openBrowser: viewer.OpenBrowser, mcp: mcp}
 }
 
 func (m *model) Init() tea.Cmd {
@@ -178,7 +184,7 @@ func (m *model) Init() tea.Cmd {
 }
 
 func (m *model) show(page screen) {
-	if (m.page == ready || m.page == review || m.page == finished) && page != ready && page != review && page != finished {
+	if (m.page.batchReview() && !page.batchReview()) || (m.page.savedGradeReview() && !page.savedGradeReview()) {
 		m.closeViewer()
 	}
 	m.page, m.cursor, m.scroll = page, 0, 0
@@ -202,7 +208,7 @@ func (m *model) form(page screen, value, placeholder string) tea.Cmd {
 }
 
 func (m *model) fieldWidth() int {
-	if m.page == specCopy {
+	if m.page == specCopy || m.page == mcpPort {
 		return m.dialogWidth() - 4
 	}
 	return max(4, min(m.width-9, 84))
@@ -210,7 +216,7 @@ func (m *model) fieldWidth() int {
 
 func (m *model) reset() {
 	m.closeViewer()
-	*m = model{ctx: m.ctx, db: m.db, provider: m.provider, preset: m.preset, modelID: m.preset, width: m.width, height: m.height, operation: m.operation + 1, timer: m.timer + 1, openBrowser: m.openBrowser}
+	*m = model{ctx: m.ctx, db: m.db, provider: m.provider, preset: m.preset, modelID: m.preset, width: m.width, height: m.height, operation: m.operation + 1, timer: m.timer + 1, openBrowser: m.openBrowser, mcp: m.mcp}
 }
 
 type completed struct {
@@ -384,6 +390,9 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			if key == "enter" {
 				m.editingSearch = false
 				m.field.Blur()
+				if m.page == students {
+					m.publishSavedGradeSelection()
+				}
 				return m, nil
 			}
 			var cmd tea.Cmd
@@ -406,6 +415,9 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if handled, cmd := m.courseKey(key); handled {
 			return m, cmd
 		}
+		if m.page == mcpSettings {
+			return m, m.mcpKey(key)
+		}
 		switch key {
 		case "left", "right":
 			if m.page == ready || m.page == review {
@@ -419,7 +431,11 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				}
 			}
 		case "up", "k", "down", "j", "pgup", "pgdown", "home", "end":
+			cursor := m.cursor
 			m.move(key)
+			if m.page == students && m.cursor != cursor {
+				m.publishSavedGradeSelection()
+			}
 		case "enter", "y", "Y":
 			return m, m.selectItem(key)
 		case "ctrl+s":
@@ -476,11 +492,16 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				return m, m.openExportChat()
 			}
 		case "o", "O":
-			if (m.page == ready || m.page == review || m.page == finished) && len(m.queue) > 0 {
+			if (m.page.batchReview() && len(m.queue) > 0) || m.canOpenSavedGradesViewer() {
 				return m, m.openReviewViewer()
 			}
 			if m.page == specPicker && m.mode == "Homework specs" {
 				return m, m.form(specPath, "", "./homework.yaml")
+			}
+		case "f", "F":
+			if m.page == students && !m.hw.GroupWork && len(m.records) > 0 {
+				m.studentCursor = m.cursor
+				return m, m.form(savedSubmissionPath, "", "./submissions")
 			}
 		case "/":
 			if m.page == students || m.page == studentDirectory {
@@ -539,7 +560,7 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 func (m *model) isForm() bool {
 	switch m.page {
-	case editScore, className, classNumber, classYear, specValue, specCopy, renameHomework, exportChatSave, studentFirstName, studentLastName, studentEmail, studentID:
+	case editScore, className, classNumber, classYear, specValue, specCopy, renameHomework, exportChatSave, studentFirstName, studentLastName, studentEmail, studentID, mcpPort:
 		return true
 	}
 	return m.isPathForm()
@@ -640,6 +661,10 @@ func (m *model) selectItem(key string) tea.Cmd {
 
 func (m *model) back() tea.Cmd {
 	switch m.page {
+	case mcpSettings:
+		return m.openClassHome()
+	case mcpPort:
+		m.show(mcpSettings)
 	case classHome:
 		return tea.Quit
 	case home:
@@ -730,10 +755,14 @@ func (m *model) back() tea.Cmd {
 		return m.backInSpec()
 	case renameHomework, confirmHomeworkDelete:
 		return m.listHomework()
+	case savedSubmissionPath:
+		m.show(students)
+		m.cursor = m.studentCursor
 	case students:
 		if m.editingSearch {
 			m.editingSearch = false
 			m.field.Blur()
+			m.publishSavedGradeSelection()
 			return nil
 		}
 		m.show(m.homeworkRecordBack())
@@ -745,6 +774,7 @@ func (m *model) back() tea.Cmd {
 		} else {
 			m.show(students)
 			m.cursor = m.studentCursor
+			m.publishSavedGradeSelection()
 		}
 	case overallFeedback:
 		m.show(questions)
@@ -798,6 +828,10 @@ func (m *model) back() tea.Cmd {
 func (m *model) submit() tea.Cmd {
 	path := strings.TrimSpace(m.field.Value())
 	switch m.page {
+	case mcpPort:
+		return m.saveMCPPort(path)
+	case savedSubmissionPath:
+		return m.selectSavedSubmissionFiles(path)
 	case specPath, folderPath:
 		if path == "" {
 			m.message = "Enter a path to continue."

@@ -6,6 +6,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -92,6 +93,7 @@ func (m *model) selectRecord() tea.Cmd {
 			m.studentCursor = m.cursor
 			m.studentIndex = indices[m.cursor]
 			m.show(questions)
+			m.publishSavedGradeSelection()
 		}
 	case questions:
 		if m.cursor == len(m.hw.Questions) {
@@ -102,21 +104,43 @@ func (m *model) selectRecord() tea.Cmd {
 		}
 	case confirmScore:
 		db, hw, stuID, g := m.db, m.hw, m.records[m.studentIndex].Student.ID, m.draft
+		server := m.viewer.server
+		save := func(ctx context.Context, id string, index int, score float64) error {
+			return db.UpdateScoreForHomework(ctx, hw, id, index, score)
+		}
+		if server != nil {
+			save = server.SaveRecordScore
+		}
 		return perform(m, "Saving score…", func(ctx context.Context) ([]grader.Record, error) {
-			if err := db.UpdateScoreForHomework(ctx, hw, stuID, g.Index, g.Score); err != nil {
+			if err := save(ctx, stuID, g.Index, g.Score); err != nil {
 				return nil, err
 			}
 			return db.Records(ctx, hw.GradebookID())
 		}, func(m *model, records []grader.Record) tea.Cmd {
-			m.records = records
-			for i, record := range records {
-				if record.Student.ID == stuID {
+			i := slices.IndexFunc(records, func(record grader.Record) bool { return record.Student.ID == stuID })
+			if i >= 0 {
+				if server == nil {
+					m.records = records
 					m.studentIndex = i
-					m.show(detail)
-					m.message = "Score saved."
-					return nil
+				} else {
+					// The open viewer can accept another edit while the database is read.
+					r := &m.records[m.studentIndex]
+					r.Complete = records[i].Complete
+					if latest, ok := server.SavedGrade(stuID, g.Index); ok {
+						pos, found := slices.BinarySearchFunc(r.Grades, g.Index, func(g grader.Grade, index int) int { return g.Index - index })
+						if found {
+							r.Grades[pos] = latest
+						} else {
+							r.Grades = slices.Insert(r.Grades, pos, latest)
+						}
+					}
 				}
+				m.show(detail)
+				m.message = "Score saved."
+				return nil
 			}
+			m.closeViewer()
+			m.records = records
 			m.show(students)
 			m.message = "The student is no longer in this homework."
 			return nil

@@ -275,7 +275,7 @@ type rosterBatch struct {
 // Reconcile the entire homework, even when the instructor reopens just one
 // hand-in or attaches a class for the first time during export.
 func (m *model) matchRoster(path string) tea.Cmd {
-	db, hwID, c := m.db, m.hw.GradebookID(), m.chosenClass
+	db, hw, c := m.db, m.hw, m.chosenClass
 	group, reference, spec := m.hw.GroupWork, m.groupReference, m.spec.Path
 	return perform(m, "Loading homework students…", func(ctx context.Context) (rosterBatch, error) {
 		b := rosterBatch{path: path}
@@ -293,7 +293,7 @@ func (m *model) matchRoster(path string) tea.Cmd {
 		if c.ID == 0 {
 			return b, nil
 		}
-		previous, err := db.SubmissionStudents(ctx, hwID)
+		previous, err := db.BatchSubmissionStudents(ctx, storage.Batch{Homework: hw, ClassID: c.ID, Submissions: b.submissions})
 		if err != nil {
 			return b, err
 		}

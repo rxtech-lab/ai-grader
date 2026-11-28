@@ -5,7 +5,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -13,6 +16,7 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/sirily11/ai-grader/internal/agent"
 	"github.com/sirily11/ai-grader/internal/grader"
+	"github.com/sirily11/ai-grader/internal/roster"
 	"github.com/sirily11/ai-grader/internal/viewer"
 )
 
@@ -295,6 +299,10 @@ func TestGradingErrorCanStayOrSkipLastSubmission(t *testing.T) {
 type browserSnapshot struct {
 	Live     viewer.Live
 	Students []viewer.Student
+	Files    []struct {
+		Name, URL  string
+		Submission int
+	}
 }
 
 func readViewer(t *testing.T, url string) browserSnapshot {
@@ -383,5 +391,114 @@ func TestReviewOpensBrowserViewerAndSyncsScoreEdits(t *testing.T) {
 	records, err := m.db.Records(m.ctx, m.hw.ID)
 	if err != nil || records[0].Grades[0].Score != 9 {
 		t.Fatalf("score not saved: %+v %v", records, err)
+	}
+}
+
+func TestViewGradesOpensBrowserAndSyncsSavedEdits(t *testing.T) {
+	m, provider := fixture(t)
+	_, hw := seedOfferingGrades(t, m, roster.Fall, 12)
+	blair := m.queue[1].Student
+	if err := m.db.Prepare(m.ctx, hw, []grader.Submission{m.queue[1]}); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.db.Save(m.ctx, hw, blair, grader.Result{Grades: []grader.Grade{{Index: 0, Score: 16}}}); err != nil {
+		t.Fatal(err)
+	}
+	folder := filepath.Join("submissions", "hand-ins")
+	if err := os.MkdirAll(folder, 0700); err != nil {
+		t.Fatal(err)
+	}
+	rubric, err := json.Marshal(hw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	putFile(t, "submissions", "hand-ins.json", string(rubric))
+	putFile(t, folder, "Ada_0042.txt", "Ada's answer")
+	putFile(t, folder, "Ada_0042_notes.txt", "Ada's notes")
+	putFile(t, folder, "Blair_2.txt", "Blair's answer")
+	finishOps(t, m, m.Init())
+	choose(t, m, "2027 Fall MSBD5016")
+	choose(t, m, "HW2")
+	choose(t, m, "View grades")
+	if !strings.Contains(m.View(), "O WebUI") {
+		t.Fatal(m.View())
+	}
+	key(m, tea.KeyDown)
+	var opened string
+	m.openBrowser = func(url string) error { opened = url; return nil }
+	wait := letter(m, "o")
+	defer m.closeViewer()
+	if wait == nil || opened == "" || !strings.Contains(m.View(), opened) {
+		t.Fatal("saved grades did not open in the browser", m.View())
+	}
+	s := readViewer(t, opened)
+	if len(s.Students) != 2 || s.Students[s.Live.Submission].ID != blair.ID || len(provider.calls) != 0 || len(s.Files) != 3 {
+		t.Fatalf("wrong saved session: %+v", s)
+	}
+	if s.Files[0].Submission != 0 || s.Files[1].Submission != 0 || s.Files[2].Submission != 1 {
+		t.Fatalf("files associated with the wrong saved records: %+v", s.Files)
+	}
+	key(m, tea.KeyUp)
+	if s := readViewer(t, opened); s.Students[s.Live.Submission].ID != "0042" {
+		t.Fatalf("browser did not follow the terminal selection: %+v", s)
+	}
+	res, err := http.Post(opened+"api/score", "application/json", strings.NewReader(`{"studentId":"0042","index":0,"score":10}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	res.Body.Close()
+	if res.StatusCode != http.StatusOK {
+		t.Fatal(res.Status)
+	}
+	m.Update(wait())
+	if !strings.Contains(m.View(), "Q1 changed to 10/20") {
+		t.Fatal(m.View())
+	}
+	key(m, tea.KeyEnter)
+	key(m, tea.KeyEnter)
+	if m.grade().Score != 10 {
+		t.Fatal(m.View())
+	}
+	letter(m, "e")
+	m.field.SetValue("13")
+	key(m, tea.KeyEnter)
+	finishOps(t, m, letter(m, "y"))
+	s = readViewer(t, opened)
+	if s.Students[0].Grades[0].Score != 13 || s.Students[0].Grades[0].Feedback != "Reviewed." {
+		t.Fatalf("browser did not receive the saved terminal edit: %+v", s)
+	}
+	records, err := m.db.Records(m.ctx, hw.GradebookID())
+	if err != nil || records[0].Grades[0].Score != 13 {
+		t.Fatalf("grade not saved: %+v, %v", records, err)
+	}
+	key(m, tea.KeyEnter) // Dismiss the save notice.
+	key(m, tea.KeyEsc)
+	key(m, tea.KeyEsc)
+	source := putFile(t, t.TempDir(), "Ada_0042_relocated.txt", "Original files moved")
+	letter(m, "f")
+	m.field.SetValue(source)
+	finishOps(t, m, key(m, tea.KeyEnter))
+	s = readViewer(t, opened)
+	if len(s.Files) != 1 || s.Files[0].Name != "Ada_0042_relocated.txt" || s.Files[0].Submission != 0 {
+		t.Fatalf("explicit source did not replace the automatically discovered files: %+v", s.Files)
+	}
+	res, err = http.Get(opened + "files/0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, err := io.ReadAll(res.Body)
+	res.Body.Close()
+	if err != nil || res.StatusCode != http.StatusOK || string(data) != "Original files moved" {
+		t.Fatalf("saved upload preview returned %s: %q (%v)", res.Status, data, err)
+	}
+	server := m.viewer.server
+	key(m, tea.KeyEsc)
+	if m.page != classHomeworkActions || m.viewer.server != nil {
+		t.Fatal("saved viewer survived leaving View grades", m.View())
+	}
+	select {
+	case <-server.Done():
+	default:
+		t.Fatal("saved viewer did not shut down")
 	}
 }

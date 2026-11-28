@@ -19,7 +19,7 @@ type pathDropdown struct {
 }
 
 func (m *model) isPathForm() bool {
-	return m.page == specPath || m.page == classHomeworkImport || m.page == folderPath || m.page == destination || m.page == rosterPath || m.page == groupReferencePath
+	return m.page == specPath || m.page == classHomeworkImport || m.page == folderPath || m.page == destination || m.page == rosterPath || m.page == groupReferencePath || m.page == savedSubmissionPath
 }
 
 func (m *model) updateField(msg tea.Msg) tea.Cmd {

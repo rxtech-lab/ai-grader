@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"maps"
+	"os"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -14,7 +15,7 @@ import (
 	"github.com/sirily11/ai-grader/internal/viewer"
 )
 
-// The browser session belongs to the batch and survives manual and auto advance.
+// A browser session stays open while navigating within a batch or a gradebook.
 type reviewViewer struct {
 	server      *viewer.Server
 	note        string
@@ -37,6 +38,26 @@ func waitViewerEdit(s *viewer.Server) tea.Cmd {
 	}
 }
 
+func (p screen) batchReview() bool { return p == ready || p == review || p == finished }
+
+func (p screen) savedGradeReview() bool {
+	switch p {
+	case students, questions, detail, overallFeedback, editScore, confirmScore, savedSubmissionPath:
+		return true
+	}
+	return false
+}
+
+func (m *model) canOpenSavedGradesViewer() bool {
+	return m.page.savedGradeReview() && !m.isForm() && m.page != confirmScore &&
+		!m.history.openedGrade && !m.editingSearch && len(m.records) > 0
+}
+
+func viewerStudent(pos int, r grader.Record) viewer.Student {
+	return viewer.Student{ID: r.Student.ID, Name: studentLabel(r.Student), Submission: pos,
+		Evidence: r.MemberEvidence, Feedback: r.Feedback, Grades: slices.Clone(r.Grades)}
+}
+
 func (m *model) viewerStudents() []viewer.Student {
 	var students []viewer.Student
 	seen := map[string]bool{}
@@ -50,8 +71,7 @@ func (m *model) viewerStudents() []viewer.Student {
 		}
 	}
 	add := func(pos int, r grader.Record) {
-		students = append(students, viewer.Student{ID: r.Student.ID, Name: studentLabel(r.Student), Submission: pos,
-			Evidence: r.MemberEvidence, Feedback: r.Feedback, Grades: slices.Clone(r.Grades)})
+		students = append(students, viewerStudent(pos, r))
 		seen[r.Student.ID] = true
 		if index, ok := m.class.Matches[r.Student.ID]; ok {
 			matched[index] = true
@@ -143,28 +163,64 @@ func (m *model) publishViewer(refreshRoster bool) {
 	}
 }
 
+func (m *model) savedGradeSelection() viewer.Live {
+	index := m.studentIndex
+	if m.page == students {
+		index = -1
+		if rows := m.filteredStudents(); m.cursor < len(rows) {
+			index = rows[m.cursor]
+		}
+	}
+	return viewer.Live{Phase: "saved", Submission: index}
+}
+
+func (m *model) publishSavedGradeSelection() {
+	if m.viewer.server != nil {
+		m.viewer.server.Publish(m.savedGradeSelection(), nil)
+	}
+}
+
 func (m *model) openReviewViewer() tea.Cmd {
 	var wait tea.Cmd
 	if m.viewer.server == nil {
-		files := make([][]string, len(m.queue))
-		for i, sub := range m.queue {
-			files[i] = sub.Files()
-		}
 		db, hw := m.db, m.hw
-		server, err := viewer.Start(m.ctx, viewer.Session{
-			Title: m.hw.GradebookTitle(), Homework: m.hw, Students: m.viewerStudents(), Submissions: files, Live: m.viewerLive(),
+		session := viewer.Session{
+			Title: hw.GradebookTitle(), Homework: hw,
 			Save: func(ctx context.Context, studentID string, index int, score float64) error {
 				return db.UpdateScoreForHomework(ctx, hw, studentID, index, score)
 			},
 			SaveAnnotations: func(ctx context.Context, id string, i int, a grader.PDFAnnotations) error {
 				return db.UpdateAnnotationsForHomework(ctx, hw, id, i, a)
 			},
-		})
+		}
+		if m.page.savedGradeReview() {
+			session.Live = m.savedGradeSelection()
+			session.Submissions = make([][]string, len(m.records))
+			for i, record := range m.records {
+				session.Students = append(session.Students, viewerStudent(i, record))
+				session.Submissions[i] = m.savedGradeFiles[record.Student.ID]
+				// Saved group grades retain the absolute path to the shared upload.
+				if p := record.GroupKey; filepath.IsAbs(p) {
+					if info, err := os.Stat(p); err == nil && info.Mode().IsRegular() {
+						session.Submissions[i] = []string{p}
+					}
+				}
+			}
+		} else {
+			session.Students, session.Live = m.viewerStudents(), m.viewerLive()
+			session.Submissions = make([][]string, len(m.queue))
+			for i, sub := range m.queue {
+				session.Submissions[i] = sub.Files()
+			}
+		}
+		server, err := viewer.Start(m.ctx, session)
 		if err != nil {
 			m.viewer.note = "Could not open the grading page: " + err.Error()
 			return nil
 		}
 		m.viewer.server, wait = server, waitViewerEdit(server)
+	} else if m.page.savedGradeReview() {
+		m.publishSavedGradeSelection()
 	}
 	url := m.viewer.server.URL
 	m.viewer.note = "Review page open at " + url
@@ -196,12 +252,14 @@ func (m *model) applyViewerEdit(e viewer.Edit) {
 			}
 		}
 	}
-	if !m.hw.GroupWork && m.current < len(m.queue) && m.queue[m.current].Student.ID == e.StudentID {
+	if m.page.batchReview() && !m.hw.GroupWork && m.current < len(m.queue) && m.queue[m.current].Student.ID == e.StudentID {
 		set(m.result.Grades)
 	}
-	for i := range m.result.Members {
-		if m.result.Members[i].Student.ID == e.StudentID {
-			set(m.result.Members[i].Grades)
+	if m.page.batchReview() {
+		for i := range m.result.Members {
+			if m.result.Members[i].Student.ID == e.StudentID {
+				set(m.result.Members[i].Grades)
+			}
 		}
 	}
 	name := ""
