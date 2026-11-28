@@ -77,10 +77,13 @@ func (s Student) DisplayID() string {
 	return s.ID
 }
 
+const CanvasLateMarker = "LATE"
+
 type Submission struct {
 	Student         Student
 	Path            string // First upload, also used by single-file callers.
 	AdditionalPaths []string
+	CanvasLate      bool // At least one upload used Canvas's Name_LATE_NumericID filename.
 }
 
 func (s Submission) Files() []string {
@@ -249,6 +252,18 @@ type Record struct {
 	GroupKey       string // Shared submission that supplied this grade.
 	GroupFile      string
 	MemberEvidence string
+}
+
+// ScaleScore converts raw question points to the homework or report maximum.
+func ScaleScore(total, possible, maximum float64) float64 {
+	if possible <= 0 {
+		return 0
+	}
+	score := total / possible * maximum
+	if math.Abs(score) < 1e14 {
+		return math.Round(score*100) / 100
+	}
+	return score
 }
 
 func validPoints(points float64) bool {

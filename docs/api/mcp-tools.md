@@ -1,10 +1,49 @@
 ---
 slug: api/mcp-tools
-title: Codex Grading Tools
-description: Reference for reading submitted repositories and running optional code checks
+title: Gradebook MCP and Codex Tools
+description: Reference for the local gradebook MCP server and Codex grading tools
 ---
 
-# Codex Grading Tools
+# Gradebook MCP and Codex Tools
+
+## Gradebook MCP
+
+From **Classes**, press **M** to open **MCP Settings**, **P** to set the port, and **Enter** to enable the server. Press **C** to copy the connection URL. The server is disabled by default. Grader stores the enabled setting and port in `.grader-mcp.json` in the launch directory. If a new port is in use, the current listener stays active.
+
+Use a local MCP client with the Streamable HTTP URL shown on screen. This `mcpServers` configuration uses the default port.
+
+```json
+{
+  "mcpServers": {
+    "grader": {
+      "type": "http",
+      "url": "http://127.0.0.1:8765/mcp"
+    }
+  }
+}
+```
+
+The listener accepts connections on `127.0.0.1` while Grader runs. It gives local clients access to the currently open gradebook, including student grades and feedback. Use it with clients you trust.
+
+| Tools | Behavior |
+| --- | --- |
+| `list_classes`, `get_class` | List offerings and read a class roster by `classId`. |
+| `create_class`, `update_class`, `import_class_roster` | Manage offering details and add or refresh roster entries. Student IDs are strings. |
+| `delete_class` | Remove a class and its roster memberships when it has no homework history. |
+| `list_homeworks`, `get_homework` | Find homework by class and read its full rubric, including the answer key. |
+| `create_homework`, `update_homework` | Save a complete rubric using the [homework spec format](../guides/homework-spec.md). Updates follow the grader's rules for protecting saved marks. |
+| `rename_homework`, `delete_homework` | Change the gradebook display name or soft-delete a homework record. |
+| `get_homework_grades` | Read scores, completion, overall feedback, question feedback, and PDF annotation notes for an assignment. |
+
+Use `list_homeworks` to find the `classId` and `homeworkId` pair. A portable homework ID can appear in multiple offerings. Use `classId: 0` for homework in the legacy workspace. This example requests one student's grade.
+
+```json
+{"classId": 3, "homeworkId": "hw2", "studentId": "0017"}
+```
+
+Omit `studentId` to retrieve the assignment's saved grades, including partial records. The `score` is scaled to the homework's `totalPoints`. Individual question scores are returned in the rubric's original points. The tool returns 50 students per call by default. To continue, send the returned `nextOffset` as `offset` with the same filters. You can set `limit` up to 100.
+
+## Tools available during grading
 
 AI Grader registers dynamic tools with Codex app-server for the current grading
 turn. The tools let Codex inspect public GitHub submissions and run optional

@@ -23,6 +23,7 @@ import (
 	"path"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -259,6 +260,32 @@ func (s *Server) saveScore(w http.ResponseWriter, r *http.Request) {
 	}
 	grade.Score = score
 	s.finishEdit(w, st, *grade)
+}
+
+// SaveRecordScore serializes a terminal gradebook edit with browser edits.
+// The terminal can also assign a score to an existing ungraded question.
+func (s *Server) SaveRecordScore(ctx context.Context, studentID string, index int, score float64) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for i := range s.sess.Students {
+		st := &s.sess.Students[i]
+		if st.ID != studentID {
+			continue
+		}
+		if err := s.sess.Save(ctx, studentID, index, score); err != nil {
+			return err
+		}
+		pos, found := slices.BinarySearchFunc(st.Grades, index, func(g grader.Grade, index int) int { return g.Index - index })
+		if found {
+			st.Grades[pos].Score = score
+		} else {
+			st.Grades = slices.Insert(st.Grades, pos, grader.Grade{Index: index, Score: score})
+		}
+		s.revision++
+		s.notify()
+		return nil
+	}
+	return errors.New("student unavailable")
 }
 
 func (s *Server) serveFile(w http.ResponseWriter, r *http.Request, n int) {

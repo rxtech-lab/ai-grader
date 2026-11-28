@@ -27,7 +27,14 @@ func clean(s string) string {
 	}, ansi.Strip(s))
 }
 
-func (m *model) listHeight() int      { return max(1, m.height-10) }
+func (m *model) listHeight() int {
+	height := m.height - 10
+	if m.canOpenSavedGradesViewer() && m.viewer.note != "" {
+		height -= lipgloss.Height(m.wrap(m.viewer.note)) + 1
+	}
+	return max(1, height)
+}
+
 func (m *model) contentWidth() int    { return max(8, m.width-4) }
 func (m *model) wrap(s string) string { return ansi.Hardwrap(clean(s), m.contentWidth(), true) }
 
@@ -357,6 +364,10 @@ func (m *model) View() string {
 		help = "↑/↓ select   Enter open   Q quit"
 	case classHome, classHomework, classHomeworkActions, classHomeworkImport:
 		title, body, help = m.courseView()
+	case mcpSettings:
+		title, body, help = m.mcpView()
+	case mcpPort:
+		return m.dialog("MCP port", m.field.View(), "Enter save port   Esc cancel")
 	case models:
 		title = "Grade · Choose model"
 		body = m.list("")
@@ -473,9 +484,14 @@ func (m *model) View() string {
 		}
 	case finished:
 		title = "Grading complete"
-		body = fmt.Sprintf("%d graded   ·   %d skipped", m.saved, m.skipped)
 		if m.hw.GroupWork {
 			body = fmt.Sprintf("%d shared submissions graded   ·   %d skipped", m.saved, m.skipped)
+		} else {
+			unit := "students"
+			if len(m.queue) == 1 {
+				unit = "student"
+			}
+			body = fmt.Sprintf("%d %s   ·   %d graded   ·   %d skipped", len(m.queue), unit, m.saved, m.skipped)
 		}
 		help = "Enter return to menu"
 		if m.course.grading {
@@ -512,6 +528,9 @@ func (m *model) View() string {
 			help = "Type to filter   Enter finish   Esc close search"
 		} else {
 			help += "   / search   S homework spec"
+			if !m.hw.GroupWork && len(m.records) > 0 {
+				help += "   F files"
+			}
 			if m.hw.CourseNumber == "" {
 				help += "   C class roster"
 			}
@@ -519,6 +538,10 @@ func (m *model) View() string {
 				body += "\n\nSearch  " + clean(m.search)
 			}
 		}
+	case savedSubmissionPath:
+		title = "Choose submission files · " + m.hw.GradebookTitle()
+		body = m.wrap("Enter a directory, file, or glob for this homework.") + "\n\n" + m.pathView()
+		help = "Enter open WebUI   " + pathHelp
 	case questions:
 		r := m.records[m.studentIndex]
 		title = studentLabel(r.Student)
@@ -648,6 +671,12 @@ func (m *model) View() string {
 		title, body, help = "Save virtual export", m.field.View(), "Enter save   Esc back"
 	case exportChatSaved:
 		title, body = "Saved virtual exports", m.list("No saved exports.")
+	}
+	if m.canOpenSavedGradesViewer() {
+		help = "O WebUI   " + help
+		if m.viewer.note != "" {
+			body = muted.Render(m.wrap(m.viewer.note)) + "\n\n" + body
+		}
 	}
 	return m.frame(title, body, help)
 }

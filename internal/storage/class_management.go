@@ -83,6 +83,26 @@ func (s *Store) UpdateCourseClass(ctx context.Context, offering roster.Summary) 
 	return offering, err
 }
 
+// DeleteCourseClass removes an offering and its memberships only if it has no
+// homework history, including homework records that have been soft-deleted.
+func (s *Store) DeleteCourseClass(ctx context.Context, id int64) error {
+	return s.transaction(ctx, func(tx *sql.Tx) error {
+		if _, err := classSummary(ctx, tx, id); err != nil {
+			return err
+		}
+		result, err := tx.ExecContext(ctx, `DELETE FROM classes WHERE id=? AND NOT EXISTS
+			(SELECT 1 FROM homework_classes WHERE class_id=?)`, id, id)
+		if err != nil {
+			return err
+		}
+		count, err := result.RowsAffected()
+		if err == nil && count == 0 {
+			return errors.New("a class with homework history cannot be deleted")
+		}
+		return err
+	})
+}
+
 // ImportClassRoster adds or refreshes members in an explicitly chosen class.
 func (s *Store) ImportClassRoster(ctx context.Context, classID int64, members []grader.Student) (roster.Summary, error) {
 	data, err := classRosterData(members)

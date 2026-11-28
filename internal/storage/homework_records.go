@@ -4,12 +4,50 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
 	"strings"
 
 	"github.com/sirily11/ai-grader/internal/grader"
 )
 
 var errHomeworkDeleted = errors.New("this homework record was deleted. Use a new homework ID to grade it again")
+
+// Homework finds an active rubric by its portable ID within a class. Use zero
+// for records in the legacy workspace.
+func (s *Store) Homework(ctx context.Context, classID int64, id string) (hw grader.Homework, err error) {
+	defer s.redact(&err)
+	return findHomework(ctx, s.db, classID, id)
+}
+
+func findHomework(ctx context.Context, db reader, classID int64, id string) (grader.Homework, error) {
+	rows, err := readHomeworks(ctx, db, `SELECT `+homeworkColumns+` FROM homeworks h `+homeworkClassJoins+`
+		WHERE h.is_deleted=0 AND coalesce(c.class_id,0)=? AND json_extract(h.spec,'$.id')=?`, classID, id)
+	if err != nil {
+		return grader.Homework{}, err
+	}
+	switch len(rows) {
+	case 0:
+		return grader.Homework{}, fmt.Errorf("homework %q was not found in class %d", id, classID)
+	case 1:
+		return rows[0], nil
+	default:
+		return grader.Homework{}, fmt.Errorf("multiple records have homework ID %q in class %d", id, classID)
+	}
+}
+
+// HomeworkGradebook reads the rubric and its gradebook from one snapshot.
+func (s *Store) HomeworkGradebook(ctx context.Context, classID int64, id string) (hw grader.Homework, book Gradebook, err error) {
+	err = s.transaction(ctx, func(tx *sql.Tx) error {
+		var err error
+		hw, err = findHomework(ctx, tx, classID, id)
+		if err != nil {
+			return err
+		}
+		book, err = readGradebook(ctx, tx, hw.GradebookID())
+		return err
+	})
+	return hw, book, err
+}
 
 // CREATE TABLE IF NOT EXISTS also opens gradebooks from before these columns existed.
 func migrateHomeworkRecords(ctx context.Context, tx *sql.Tx) error {

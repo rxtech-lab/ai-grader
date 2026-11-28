@@ -40,6 +40,7 @@ submissions
 !internal/viewer/testdata/three-pages.pdf
 *.csv
 .grader-progress.json
+.grader-mcp.json
 *.log
 !*.test.ts
 *.db

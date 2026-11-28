@@ -230,6 +230,11 @@ func (m *model) courseKey(key string) (bool, tea.Cmd) {
 	switch m.page {
 	case classHome:
 		switch key {
+		case "m", "M":
+			if m.mcp != nil {
+				m.show(mcpSettings)
+				return true, nil
+			}
 		case "n", "N":
 			return true, m.newClass(classHome)
 		case "s", "S":
@@ -279,6 +284,9 @@ func (m *model) courseView() (title, body, help string) {
 	switch m.page {
 	case classHome:
 		help = "Enter open class   N new class   S student history   A export chat"
+		if m.mcp != nil {
+			help += "   M MCP settings"
+		}
 		if m.course.legacy {
 			help += "   L legacy workspace"
 		}

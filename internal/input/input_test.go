@@ -186,3 +186,31 @@ func TestGroupFilesAreIndependentUnlessTheUploaderIsKnown(t *testing.T) {
 		t.Fatalf("unstable hand-in key: %+v, %v", single, err)
 	}
 }
+
+func TestCanvasLateUploadsUseTheNumericStudentID(t *testing.T) {
+	dir := t.TempDir()
+	onTime := writeFile(t, dir, "Ada_0007_123_code.txt", "code")
+	late := writeFile(t, dir, "Ada_LATE_0007_456_write_up.pdf", "pdf")
+	other := writeFile(t, dir, "Blair_LATE_0042_789_handin.docx", "docx")
+	literal := writeFile(t, dir, "Lee_LATE_report.txt", "literal student ID")
+	for _, path := range []string{dir, filepath.Join(dir, "*")} {
+		subs, err := Submissions(path)
+		if err != nil || len(subs) != 3 {
+			t.Fatalf("discovered %+v, %v", subs, err)
+		}
+		if subs[0].Student.ID != "0007" || !subs[0].CanvasLate || !slices.Equal(subs[0].Files(), []string{onTime, late}) ||
+			subs[1].Student.ID != "0042" || !subs[1].CanvasLate || subs[1].Path != other ||
+			subs[2].Student.ID != "LATE" || subs[2].CanvasLate || subs[2].Path != literal {
+			t.Fatalf("wrong upload owners: %+v", subs)
+		}
+	}
+	subs, err := Submissions(late)
+	if err != nil || len(subs) != 1 || subs[0].Student != (grader.Student{ID: "0007", Name: "Ada"}) {
+		t.Fatalf("single late file: %+v, %v", subs, err)
+	}
+	class := roster.Class{Members: []grader.Student{{ID: "0007"}, {ID: "0042"}}}
+	subs, err = GroupSubmissions(dir, class)
+	if err != nil || len(subs) != 3 || !slices.Equal(subs[0].Files(), []string{onTime, late}) {
+		t.Fatalf("group uploader: %+v, %v", subs, err)
+	}
+}

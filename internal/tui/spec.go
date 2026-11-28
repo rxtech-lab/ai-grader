@@ -67,11 +67,21 @@ func (m *model) listHomework() tea.Cmd {
 }
 
 func (m *model) openRecords(hw grader.Homework) tea.Cmd {
-	db := m.db
-	return perform(m, "Loading records…", func(ctx context.Context) (storage.Gradebook, error) {
-		return db.Gradebook(ctx, hw.GradebookID())
-	}, func(m *model, data storage.Gradebook) tea.Cmd {
+	type recordsWithFiles struct {
+		storage.Gradebook
+		files map[string][]string
+	}
+	db, mode := m.db, m.mode
+	return perform(m, "Loading records…", func(ctx context.Context) (recordsWithFiles, error) {
+		book, err := db.Gradebook(ctx, hw.GradebookID())
+		data := recordsWithFiles{Gradebook: book}
+		if err == nil && mode == "View" && !hw.GroupWork && len(book.Records) > 0 {
+			data.files = findSavedSubmissions(ctx, db, hw)
+		}
+		return data, err
+	}, func(m *model, data recordsWithFiles) tea.Cmd {
 		m.hw, m.class, m.records, m.search = hw, data.Class, data.Records, ""
+		m.savedGradeFiles = data.files
 		m.cohort.exporting, m.history.openedGrade = false, false
 		switch m.mode {
 		case "Export":
