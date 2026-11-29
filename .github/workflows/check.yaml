@@ -77,11 +77,12 @@ jobs:
           test "$(plutil -extract SUFeedURL raw -o - "$APP_OUT/Contents/Info.plist")" = "https://${GITHUB_REPOSITORY%/*}.github.io/${GITHUB_REPOSITORY#*/}/appcast.xml"
           "$APP_OUT/Contents/MacOS/AI Grader" --build-info > "$RUNNER_TEMP/actual.json"
           python3 scripts/release/release.py compare --record "$BUILD_RECORD" --actual "$RUNNER_TEMP/actual.json"
-      - name: Probe hosted accessibility and exercise native appearance and VoiceOver
+      - name: Probe accessibility and exercise native appearance and VoiceOver
         env:
           GRADER_TEST_NATIVE_FILES: "1"
           APP_OUT: ${{ runner.temp }}/AI Grader.app
           BROWSER_TOOLS: ${{ runner.temp }}/browser
+          CHROME_CHANNEL: chromium
         run: scripts/test-macos-appearance.sh "$APP_OUT"
       - name: Lint Go, TypeScript and Swift
         run: make -k lint-go lint-ts lint-swift
