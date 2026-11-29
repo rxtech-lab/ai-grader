@@ -13,9 +13,10 @@ import (
 	"github.com/sirily11/ai-grader/internal/vault"
 )
 
-const currentVersion = 3
+const currentVersion = 4
 const probeTimeout = 8 * time.Second
 
+// ProbeResult describes the database schema and any migrations needed for activation.
 type ProbeResult struct {
 	Kind      string `json:"kind"`
 	Version   int    `json:"version"`
@@ -45,6 +46,7 @@ var legacyColumns = map[string]string{
 	"usage":             "id homework_id student_id input_tokens output_tokens cache_read_tokens cache_creation_tokens total_cost_usd model created_at",
 }
 var managedColumns = map[string]string{
+	"submission_files":   "homework_id student_id paths",
 	"gradebook_identity": "singleton id", "annotation_receipts": "operation_id fingerprint result",
 	"workspace_specs": "workspace homework_id", "classes": "id name",
 	"class_offerings":  "class_id course_number term year display_name",
@@ -276,6 +278,7 @@ func probeExisting(ctx context.Context, q *queries) (ProbeResult, error) {
 	return r, err
 }
 
+// Activate opens the selected gradebook and applies pending migrations.
 func Activate(ctx context.Context, p vault.Profile, create bool) (*Store, []int, error) {
 	if p.Kind == "sqlite" {
 		path, err := SQLitePath(p.Location)
@@ -476,6 +479,11 @@ func (s *Store) migrateOnce(ctx context.Context, create bool) (versions []int, e
 				{sql: "CREATE TABLE annotation_receipts(operation_id TEXT PRIMARY KEY, fingerprint TEXT NOT NULL, result TEXT NOT NULL)"},
 				{sql: "INSERT INTO gradebook_identity(singleton,id) VALUES(1,?)", args: []any{rand.Text()}},
 			}
+		case 4:
+			statements = []migrationStatement{{sql: `CREATE TABLE submission_files (
+				homework_id TEXT NOT NULL REFERENCES homeworks(id) ON DELETE CASCADE,
+				student_id TEXT NOT NULL REFERENCES students(student_id) ON DELETE CASCADE,
+				paths TEXT NOT NULL, PRIMARY KEY (homework_id,student_id))`}}
 		}
 		statements = append(statements, migrationStatement{
 			sql:  "INSERT INTO grader_migrations(version,applied_at) VALUES(?,?)",

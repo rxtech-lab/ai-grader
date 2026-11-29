@@ -24,6 +24,7 @@ type Request struct {
 	Events func(Event) error
 }
 
+// EventKind identifies the type of update emitted during grading.
 type EventKind int
 
 const (
@@ -39,15 +40,18 @@ const (
 	EventQuestion
 	// EventTool reports that a chat agent called one of its tools.
 	EventTool
+	// EventCommentary carries chat progress text outside the final answer.
+	EventCommentary
 )
 
 // Event is one live update from a grading turn. Text fragments that share an
 // ItemID belong to the same streamed block.
 type Event struct {
-	Kind   EventKind
-	ItemID string
-	Text   string
-	Grade  grader.Grade
+	Kind       EventKind
+	ItemID     string
+	Text       string
+	ToolStatus string
+	Grade      grader.Grade
 }
 
 // Provider returns a complete grade or an error. Implementations honor the
@@ -56,6 +60,7 @@ type Provider interface {
 	Grade(context.Context, Request, func(string)) (grader.Result, error)
 }
 
+// Model describes a model offered by a grading provider.
 type Model struct {
 	ID, Name string
 }
@@ -65,6 +70,7 @@ type ModelCatalog interface {
 	Models(context.Context) ([]Model, error)
 }
 
+// ClassNameRequest carries the roster context for a suggested class name.
 type ClassNameRequest struct {
 	Model, Filename, ClassHint string
 }

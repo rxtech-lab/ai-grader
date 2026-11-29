@@ -38,6 +38,7 @@ type Options struct {
 	UI          fs.FS // Built single-page app. Nil serves a placeholder page.
 }
 
+// SourcePreferences provides persistence for a homework's submission and reference paths.
 type SourcePreferences interface {
 	Source(homework string) (string, string)
 	SetSource(homework, path, reference string) error
@@ -103,6 +104,7 @@ func (s *Server) Close() {
 	s.workers.Wait()
 }
 
+// GradingActive reports whether any homework session has active grading work.
 func (s *Server) GradingActive() bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -155,6 +157,7 @@ func guard(next http.Handler) http.Handler {
 	})
 }
 
+// UIHandler serves the application assets and the entry page for client-side routes.
 func UIHandler(ui fs.FS) http.Handler {
 	if ui == nil {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

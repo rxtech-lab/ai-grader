@@ -9,9 +9,13 @@ import (
 	"strings"
 )
 
+// MaxArchiveBytes caps the expanded archive stream, including padding.
 const MaxArchiveBytes = 48 << 20
+
+// MaxArchiveEntries caps the number of entries read from an archive.
 const MaxArchiveEntries = 512
 
+// IsTar reports whether a filename has a supported tar archive suffix.
 func IsTar(name string) bool {
 	name = strings.ToLower(name)
 	return strings.HasSuffix(name, ".tar") || strings.HasSuffix(name, ".tar.gz") || strings.HasSuffix(name, ".tgz") || strings.HasSuffix(name, ".tar.bz2")
@@ -56,6 +60,7 @@ func WalkTar(name string, src io.Reader, remaining int, visit func(int, string, 
 	}
 }
 
+// IgnoreArchiveEntry reports whether an archive member contains ignorable metadata.
 func IgnoreArchiveEntry(name string) bool {
 	for _, part := range strings.Split(name, "/") {
 		if part == "__MACOSX" || part == ".DS_Store" || part == ".git" || part == "node_modules" || strings.HasPrefix(part, "._") {

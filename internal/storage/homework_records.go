@@ -60,6 +60,7 @@ func checkHomeworkDeletion(ctx context.Context, db reader, id string) error {
 	return nil
 }
 
+// RenameHomework changes a homework's display name.
 func (s *Store) RenameHomework(ctx context.Context, hw grader.Homework, name string) error {
 	name = strings.TrimSpace(name)
 	if name == "" {
@@ -70,6 +71,7 @@ func (s *Store) RenameHomework(ctx context.Context, hw grader.Homework, name str
 		WHERE id=? AND is_deleted=0 AND coalesce(display_title,title)=?`, name, hw.GradebookID(), hw.GradebookTitle())
 }
 
+// SoftDeleteHomework moves a homework to the recycle bin.
 func (s *Store) SoftDeleteHomework(ctx context.Context, hw grader.Homework) error {
 	return s.changeHomeworkRecord(ctx, `UPDATE homeworks SET is_deleted=1,deleted_at=unixepoch()
 		WHERE id=? AND is_deleted=0 AND coalesce(display_title,title)=?`, hw.GradebookID(), hw.GradebookTitle())

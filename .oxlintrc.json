@@ -1,0 +1,6 @@
+{
+  "ignorePatterns": ["**/*.{js,jsx,mjs,cjs}", "**/dist/**"],
+  "rules": {
+    "max-lines": ["error", { "max": 800 }]
+  }
+}

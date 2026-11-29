@@ -6,7 +6,7 @@ import (
 	"context"
 	"database/sql"
 	"database/sql/driver"
-	_ "embed"
+	_ "embed" // import enables the go:embed directive for the gradebook schema.
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -25,6 +25,7 @@ var schema string
 //go:embed postgres.sql
 var postgresSchema string
 
+// Store manages access to the open gradebook database.
 type Store struct {
 	db            *sql.DB
 	authToken     string
@@ -45,6 +46,7 @@ func (s *Store) redact(err *error) {
 	}
 }
 
+// Close releases the gradebook's connections and any storage lock.
 func (s *Store) Close() (err error) {
 	defer s.redact(&err)
 	return s.db.Close()
@@ -106,6 +108,7 @@ func (s *Store) Prepare(ctx context.Context, hw grader.Homework, submissions []g
 	})
 }
 
+// UpdateHomework applies a revised rubric to the existing homework.
 func (s *Store) UpdateHomework(ctx context.Context, previous, revised grader.Homework) error {
 	return s.updateHomework(ctx, previous, revised, false)
 }
@@ -140,6 +143,7 @@ func (s *Store) updateHomework(ctx context.Context, previous, revised grader.Hom
 	})
 }
 
+// CreateHomework stores a new homework in the workspace.
 func (s *Store) CreateHomework(ctx context.Context, hw grader.Homework, workspace string) error {
 	return s.transaction(ctx, func(tx *queries) error {
 		hw, err := resolveHomeworkClass(ctx, tx, hw)
@@ -324,6 +328,7 @@ func resetRevisedGrades(ctx context.Context, tx *queries, hw grader.Homework, mo
 		}
 		for _, query := range []string{
 			`DELETE FROM group_submission_members WHERE homework_id=?`,
+			`DELETE FROM submission_files WHERE homework_id=?`,
 			`DELETE FROM usage WHERE homework_id=?`,
 		} {
 			if _, err := tx.ExecContext(ctx, query, hwID); err != nil {
@@ -390,7 +395,8 @@ func checkCurrentHomework(ctx context.Context, tx *queries, hw grader.Homework) 
 	return nil
 }
 
-func (s *Store) Save(ctx context.Context, hw grader.Homework, student grader.Student, result grader.Result) error {
+// Save persists a student's grading result for a homework.
+func (s *Store) Save(ctx context.Context, hw grader.Homework, student grader.Student, result grader.Result, paths ...string) error {
 	if hw.GroupWork {
 		return errors.New("save the individual results from a group hand-in together")
 	}
@@ -420,13 +426,16 @@ func (s *Store) Save(ctx context.Context, hw grader.Homework, student grader.Stu
 		if err := saveAssessment(ctx, tx, hw, student.ID, result.Grades, result.Feedback); err != nil {
 			return err
 		}
+		if err := saveSubmissionFiles(ctx, tx, hw.GradebookID(), student.ID, paths); err != nil {
+			return err
+		}
 		return saveUsage(ctx, tx, hw.GradebookID(), student.ID, result.Usage)
 	})
 }
 
 // SaveQuestionGrade stores one question's score and feedback while an agent is
 // still grading, so finished questions survive a canceled or failed turn.
-func (s *Store) SaveQuestionGrade(ctx context.Context, hw grader.Homework, student grader.Student, g grader.Grade) (err error) {
+func (s *Store) SaveQuestionGrade(ctx context.Context, hw grader.Homework, student grader.Student, g grader.Grade, paths ...string) (err error) {
 	defer s.redact(&err)
 	if hw.GroupWork {
 		return errors.New("save the individual results from a group hand-in together")
@@ -468,7 +477,7 @@ func (s *Store) SaveQuestionGrade(ctx context.Context, hw grader.Homework, stude
 		} else if n != 1 {
 			return errors.New("student has not been prepared for this rubric")
 		}
-		return nil
+		return saveSubmissionFiles(ctx, tx, hw.GradebookID(), student.ID, paths)
 	})
 }
 
@@ -505,12 +514,14 @@ func saveUsage(ctx context.Context, tx *queries, hwID, studentID string, u grade
 	return err
 }
 
+// Homeworks lists the homeworks in the gradebook.
 func (s *Store) Homeworks(ctx context.Context) (result []grader.Homework, err error) {
 	defer s.redact(&err)
 	return readHomeworks(ctx, s.queries(), `SELECT `+homeworkColumns+` FROM homeworks h `+homeworkClassJoins+`
 		WHERE `+activeHomework+` ORDER BY lower(coalesce(h.display_title,h.title)),h.id`)
 }
 
+// WorkspaceSpecs lists the homework definitions tracked for a workspace.
 func (s *Store) WorkspaceSpecs(ctx context.Context, workspace string) (result []grader.Homework, err error) {
 	defer s.redact(&err)
 	return readHomeworks(ctx, s.queries(), `SELECT `+homeworkColumns+` FROM workspace_specs w
@@ -548,11 +559,13 @@ func readHomeworks(ctx context.Context, db reader, query string, args ...any) (r
 	return result, rows.Err()
 }
 
+// Records loads the grading records for a homework.
 func (s *Store) Records(ctx context.Context, hwID string) (result []grader.Record, err error) {
 	defer s.redact(&err)
 	return records(ctx, s.queries(), hwID)
 }
 
+// StudentRecords loads a student's grading records for a homework.
 func (s *Store) StudentRecords(ctx context.Context, hwID, studentID string) (result []grader.Record, err error) {
 	defer s.redact(&err)
 	if studentID == "" {
@@ -579,7 +592,7 @@ func readRecords(ctx context.Context, db reader, hwID, studentID string) (result
 			marked.idx,marked.score,coalesce(marked.feedback,''),coalesce(marked.pdf_annotation,''),
 			coalesce(f.feedback,''), coalesce(u.model,''),coalesce(u.input_tokens,0),coalesce(u.output_tokens,0),
 			coalesce(u.cache_read_tokens,0),coalesce(u.cache_creation_tokens,0),coalesce(u.total_cost_usd,0), coalesce(marked.completed,0)>0 AND marked.completed=(SELECT count(*) FROM q),u.id IS NOT NULL,
-			coalesce(gm.submission_key,''),coalesce(gm.filename,''),coalesce(gm.evidence,'')
+			coalesce(gm.submission_key,''),coalesce(gm.filename,''),coalesce(gm.evidence,''),coalesce(sf.paths,'')
 		FROM roster JOIN students s USING(student_id)
 			JOIN homeworks h ON h.id=? `+homeworkClassJoins+`
 			LEFT JOIN homework_roster_matches match ON match.homework_id=? AND match.student_id=s.student_id
@@ -588,6 +601,7 @@ func readRecords(ctx context.Context, db reader, hwID, studentID string) (result
 			LEFT JOIN student_profiles profile ON profile.student_id=coalesce(nullif(member.student_id,''),redirect.student_id,s.student_id)
 			LEFT JOIN marked ON marked.student_id=s.student_id
 			LEFT JOIN homework_feedback f ON f.student_id=s.student_id AND f.homework_id=?
+			LEFT JOIN submission_files sf ON sf.homework_id=h.id AND sf.student_id=s.student_id
 			LEFT JOIN group_submission_members gm ON gm.student_id=s.student_id AND gm.homework_id=?
 			LEFT JOIN usage u ON u.homework_id=? AND u.id=coalesce(
 				(SELECT own.id FROM usage own WHERE own.homework_id=h.id AND own.student_id=s.student_id),
@@ -614,13 +628,18 @@ func readRecords(ctx context.Context, db reader, hwID, studentID string) (result
 		var r grader.Record
 		var index sql.NullInt64
 		var score sql.NullFloat64
-		var feedback, annotation string
+		var feedback, annotation, paths string
 		if err := rows.Scan(&r.Student.ID, &r.Student.Name, &r.Student.FirstName, &r.Student.LastName, &r.Student.Email, &index, &score, &feedback, &annotation, &r.Feedback, &r.Usage.Model, &r.Usage.InputTokens, &r.Usage.OutputTokens,
 			&r.Usage.CacheReadTokens, &r.Usage.CacheCreationTokens, &r.Usage.TotalCostUSD, &r.Complete, &r.HasUsage,
-			&r.GroupKey, &r.GroupFile, &r.MemberEvidence); err != nil {
+			&r.GroupKey, &r.GroupFile, &r.MemberEvidence, &paths); err != nil {
 			return nil, err
 		}
 		if len(result) == 0 || result[len(result)-1].Student.ID != r.Student.ID {
+			if paths != "" {
+				if err := json.Unmarshal([]byte(paths), &r.SubmissionPaths); err != nil {
+					return nil, err
+				}
+			}
 			result = append(result, r)
 		}
 		rec := &result[len(result)-1]
@@ -637,6 +656,7 @@ func readRecords(ctx context.Context, db reader, hwID, studentID string) (result
 	return result, rows.Err()
 }
 
+// UpdateScore changes the score for one of a student's criteria.
 func (s *Store) UpdateScore(ctx context.Context, hwID, studentID string, index int, score float64) error {
 	return s.transaction(ctx, func(tx *queries) error {
 		return updateScore(ctx, tx.ExecContext, hwID, studentID, index, score)
@@ -644,12 +664,15 @@ func (s *Store) UpdateScore(ctx context.Context, hwID, studentID string, index i
 }
 
 // UpdateScoreForHomework rejects edits made against an older rubric.
-func (s *Store) UpdateScoreForHomework(ctx context.Context, hw grader.Homework, studentID string, index int, score float64) error {
+func (s *Store) UpdateScoreForHomework(ctx context.Context, hw grader.Homework, studentID string, index int, score float64, paths ...string) error {
 	return s.transaction(ctx, func(tx *queries) error {
 		if err := checkCurrentHomework(ctx, tx, hw); err != nil {
 			return err
 		}
-		return updateScore(ctx, tx.ExecContext, hw.GradebookID(), studentID, index, score)
+		if err := updateScore(ctx, tx.ExecContext, hw.GradebookID(), studentID, index, score); err != nil {
+			return err
+		}
+		return saveSubmissionFiles(ctx, tx, hw.GradebookID(), studentID, paths)
 	})
 }
 
@@ -677,6 +700,7 @@ func updateScore(ctx context.Context, exec gradeExec, hwID, studentID string, in
 	return nil
 }
 
+// UpdateAnnotations replaces the annotations for one of a student's criteria.
 func (s *Store) UpdateAnnotations(ctx context.Context, hwID, studentID string, index int, annotations grader.PDFAnnotations) error {
 	return s.transaction(ctx, func(tx *queries) error {
 		return updateAnnotations(ctx, tx.ExecContext, hwID, studentID, index, annotations)

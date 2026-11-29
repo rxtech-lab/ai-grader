@@ -106,8 +106,8 @@ func (s *session) reply(m rpcMessage) error {
 		return s.encode.Encode(map[string]any{"id": m.ID, "error": map[string]any{"code": -32601, "message": "Grader does not support this request"}})
 	}
 	var p struct {
-		ThreadID, TurnID, Tool string
-		Arguments              json.RawMessage
+		ThreadID, TurnID, Tool, CallID string
+		Arguments                      json.RawMessage
 	}
 	err := json.Unmarshal(m.Params, &p)
 	tool, allowed := s.tools[p.Tool]
@@ -116,10 +116,23 @@ func (s *session) reply(m rpcMessage) error {
 	}
 	var output string
 	if err == nil {
-		if tool.label != "" {
+		id := p.CallID
+		if id == "" {
+			id = string(m.ID)
+		}
+		if s.streamFinal {
+			s.emit(Event{Kind: EventTool, ItemID: id, Text: tool.label, ToolStatus: "running"})
+		} else if tool.label != "" {
 			s.progress(tool.label)
 		}
 		output, err = tool.call(s.ctx, p.Arguments)
+		if s.streamFinal && s.ctx.Err() == nil {
+			status := "succeeded"
+			if err != nil {
+				status = "failed"
+			}
+			s.emit(Event{Kind: EventTool, ItemID: id, Text: tool.label, ToolStatus: status})
+		}
 	}
 	if err != nil {
 		output = strings.TrimSpace(output + "\n" + err.Error())
@@ -210,7 +223,9 @@ func (s *session) readOutput() (string, grader.Usage, error) {
 					if st := s.streams[p.Item.ID]; st != nil && st.streamed {
 						break
 					}
-					if s.progress != nil {
+					if s.streamFinal {
+						s.emit(Event{Kind: EventCommentary, ItemID: p.Item.ID, Text: p.Item.Text})
+					} else if s.progress != nil {
 						s.progress(p.Item.Text)
 					}
 				} else {
@@ -250,7 +265,12 @@ func (s *session) messageDelta(id, delta string) {
 		return
 	}
 	if s.streamFinal {
-		s.emit(Event{Kind: EventMessage, ItemID: id, Text: delta})
+		kind := EventMessage
+		if st.phase == "commentary" {
+			kind = EventCommentary
+		}
+		st.streamed = true
+		s.emit(Event{Kind: kind, ItemID: id, Text: delta})
 		return
 	}
 	if !st.streamed {

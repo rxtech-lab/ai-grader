@@ -21,7 +21,7 @@ func TestSharedSubmissionSavesAndReplacesOnlyItsMembers(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	sub := grader.Submission{Student: grader.Student{ID: "uploader", Name: "Portal account"}, Path: "Portal account_uploader.zip"}
+	sub := grader.Submission{Student: grader.Student{ID: "uploader", Name: "Portal account"}, Path: "Portal account_uploader.zip", AdditionalPaths: []string{"Portal account_uploader_notes.txt"}}
 	if err := db.PrepareBatch(ctx, Batch{Homework: hw, ClassID: class.ID, Submissions: []grader.Submission{sub}}); err != nil {
 		t.Fatal(err)
 	}
@@ -38,6 +38,11 @@ func TestSharedSubmissionSavesAndReplacesOnlyItsMembers(t *testing.T) {
 	book, err := db.SaveGroup(ctx, hw, sub, class.ID, result)
 	if err != nil {
 		t.Fatal(err)
+	}
+	for _, record := range book.Records {
+		if !reflect.DeepEqual(record.SubmissionPaths, sub.Files()) {
+			t.Fatalf("group member files %v", record.SubmissionPaths)
+		}
 	}
 	rows := book.Class.ExportRows(book.Records, true)
 	if len(rows) != 2 || rows[0].Student != roster[0] || rows[1].Student.DisplayID() != "" || !rows[1].Complete || rows[1].Grades[0].Score != 0 || rows[1].Feedback != "Individual feedback" || rows[1].MemberEvidence != result.Members[1].Evidence || !rows[0].HasUsage || rows[1].HasUsage {

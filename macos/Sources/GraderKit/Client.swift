@@ -73,6 +73,8 @@ package actor Client {
     guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
       let detail =
         (try? JSONDecoder().decode([String: String].self, from: data))?["error"]
+        // The diagnostic excerpt may cut through a UTF-8 sequence.
+        // swiftlint:disable:next optional_data_string_conversion
         ?? String(decoding: data.prefix(512), as: UTF8.self)
       throw ServiceFailure(
         status: (response as? HTTPURLResponse)?.statusCode ?? 0,
@@ -130,8 +132,7 @@ package actor Client {
       == true
   }
   package func chat(body: Data, generation: String, consume: (String, String) async -> Void)
-    async throws
-  {
+    async throws {
     let (bytes, response) = try await stream.bytes(
       for: request("/api/chat", method: "POST", generation: generation, body: body))
     defer { bytes.task.cancel() }
@@ -159,6 +160,8 @@ package actor Client {
       }
       try Task.checkCancellation()
       if buffer.last == 13 { buffer.removeLast() }
+      // Event streams replace invalid UTF-8 with the replacement character.
+      // swiftlint:disable:next optional_data_string_conversion
       let line = String(decoding: buffer, as: UTF8.self)
       buffer.removeAll(keepingCapacity: true)
       if line.isEmpty {

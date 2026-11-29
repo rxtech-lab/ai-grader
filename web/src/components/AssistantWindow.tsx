@@ -166,6 +166,7 @@ export function AssistantProvider({ children }: { children: ReactNode }) {
 }
 
 function useAssistantScope() {
+  const { search } = useLocation();
   const classesOverview = useMatch("/");
   const classParam = useMatch("/classes/:cid/*")?.params.cid;
   const classId = classParam === undefined ? undefined : Number(classParam);
@@ -190,6 +191,7 @@ function useAssistantScope() {
   const context = JSON.stringify({
     classId, className: workspace?.class.name, courseNumber: workspace?.class.courseNumber, term: workspace?.class.term,
     year: workspace?.class.year, homeworkId, homeworkTitle: homework?.name,
+    studentId: homeworkId ? new URLSearchParams(search).get("student") ?? undefined : undefined,
   });
   const historyKey = ["grader.assistant.classes", classId, homeworkId].filter((v) => v !== undefined).join("/");
   return { historyKey, scopeLabel, context, placeholder: homeworkId ? "Ask about this homework" : "Ask about this class" };

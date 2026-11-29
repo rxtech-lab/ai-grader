@@ -17,6 +17,7 @@ import (
 	"github.com/sirily11/ai-grader/internal/roster"
 )
 
+// RosterCSV contains the imported students and any shared course metadata.
 type RosterCSV struct {
 	Members      []grader.Student
 	ClassHint    string
@@ -48,6 +49,7 @@ func (h rosterHint) common() string {
 	return h.value
 }
 
+// ReadRoster reads a UTF-8 roster CSV and extracts student and course information.
 func ReadRoster(path string) (RosterCSV, error) {
 	path, err := ExpandHome(path)
 	if err != nil {

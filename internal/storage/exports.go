@@ -11,6 +11,7 @@ import (
 	"github.com/sirily11/ai-grader/internal/grader"
 )
 
+// ExportCatalog lists the gradebook data available to export plans.
 func (s *Store) ExportCatalog(ctx context.Context) (catalog export.Catalog, err error) {
 	err = s.transaction(ctx, func(tx *queries) error {
 		catalog, _, err = readExportCatalog(ctx, tx, nil)
@@ -158,6 +159,7 @@ func reportScore(rec grader.Record, possible, maxScore float64) *float64 {
 	return &score
 }
 
+// SaveExport persists a named export plan.
 func (s *Store) SaveExport(ctx context.Context, name string, plan export.Plan) (saved export.Saved, err error) {
 	name = strings.TrimSpace(name)
 	if name == "" {
@@ -189,6 +191,7 @@ func (s *Store) SaveExport(ctx context.Context, name string, plan export.Plan) (
 	return saved, nil
 }
 
+// SavedExports lists previously saved export plans.
 func (s *Store) SavedExports(ctx context.Context) (saved []export.Saved, err error) {
 	defer s.redact(&err)
 	rows, err := s.queries().QueryContext(ctx, "SELECT id,name,plan FROM saved_exports ORDER BY lower(name),id")

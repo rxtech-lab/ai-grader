@@ -79,6 +79,7 @@ func homeworkForClass(ctx context.Context, db reader, hw grader.Homework, classI
 	return hw, nil
 }
 
+// ClassHomeworks lists the assignments associated with a class.
 func (s *Store) ClassHomeworks(ctx context.Context, classID int64) (result []grader.Homework, err error) {
 	defer s.redact(&err)
 	return classHomeworks(ctx, s.queries(), classID)

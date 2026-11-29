@@ -45,17 +45,19 @@ package struct Bounds: Codable, Equatable {
   }
   package func pdfRect(crop: CGRect, rotation: Int) -> CGRect {
     let angle = (rotation % 360 + 360) % 360
-    func point(_ x: Double, _ y: Double) -> CGPoint {
+    func point(_ across: Double, _ down: Double) -> CGPoint {
       switch angle {
-      case 90: return CGPoint(x: crop.minX + y * crop.width, y: crop.minY + x * crop.height)
-      case 180: return CGPoint(x: crop.maxX - x * crop.width, y: crop.minY + y * crop.height)
-      case 270: return CGPoint(x: crop.maxX - y * crop.width, y: crop.maxY - x * crop.height)
-      default: return CGPoint(x: crop.minX + x * crop.width, y: crop.maxY - y * crop.height)
+      case 90: return CGPoint(x: crop.minX + down * crop.width, y: crop.minY + across * crop.height)
+      case 180: return CGPoint(x: crop.maxX - across * crop.width, y: crop.minY + down * crop.height)
+      case 270: return CGPoint(x: crop.maxX - down * crop.width, y: crop.maxY - across * crop.height)
+      default: return CGPoint(x: crop.minX + across * crop.width, y: crop.maxY - down * crop.height)
       }
     }
-    let a = point(left, top)
-    let b = point(right, bottom)
-    return CGRect(x: min(a.x, b.x), y: min(a.y, b.y), width: abs(a.x - b.x), height: abs(a.y - b.y))
+    let corner = point(left, top)
+    let opposite = point(right, bottom)
+    return CGRect(
+      x: min(corner.x, opposite.x), y: min(corner.y, opposite.y),
+      width: abs(corner.x - opposite.x), height: abs(corner.y - opposite.y))
   }
 }
 package struct Mark: Codable, Equatable {
@@ -90,6 +92,9 @@ package struct Job: Decodable {
   package let grades: [Grade]?
   package let log: [LogLine]?
   package let drawings: [String: [Mark]]?
+  package var question: Int?
+  package var startedAt: Double?
+  package var finishedAt: Double?
   package var active: Bool { ["grading", "canceling"].contains(status) }
 }
 package struct SubmissionAttempt: Decodable, Identifiable {
@@ -123,7 +128,7 @@ package struct Snapshot: Decodable {
   package let jobs: [Job]?
   package let source, reference, notice: String
   package let prepared: Bool
-  package var submissions: [Handin]? = nil
+  package var submissions: [Handin]?
 }
 
 package enum QueueFilter: String, CaseIterable {
@@ -165,17 +170,20 @@ package struct Review {
     if current == nil { selected = visible.first?.id }
   }
   package var current: Row? { session?.rows.first { $0.id == selected } }
-  package func record(_ r: Row) -> Record? {
-    guard let records = session?.records, records.indices.contains(r.record) else { return nil }
-    return records[r.record]
+  package func record(_ row: Row) -> Record? {
+    guard let records = session?.records, records.indices.contains(row.record) else { return nil }
+    return records[row.record]
   }
-  package func grades(_ r: Row) -> [Grade] {
-    var result = Dictionary(uniqueKeysWithValues: (record(r)?.grades ?? []).map { ($0.index, $0) })
-    if let job = jobs[r.queue], job.active, session?.homework.groupWork != true || r.kind == "group"
-    {
+  package func gradesByIndex(_ row: Row) -> [Int: Grade] {
+    var result: [Int: Grade] = [:]
+    for grade in record(row)?.grades ?? [] { result[grade.index] = grade }
+    if let job = jobs[row.queue], job.active, session?.homework.groupWork != true || row.kind == "group" {
       for grade in job.grades ?? [] { result[grade.index] = grade }
     }
-    return result.values.sorted { $0.index < $1.index }
+    return result
+  }
+  package func grades(_ row: Row) -> [Grade] {
+    gradesByIndex(row).values.sorted { $0.index < $1.index }
   }
   package func matches(_ row: Row) -> Bool {
     switch filter {
@@ -197,9 +205,9 @@ package struct Review {
   }
   package func neighbor(_ delta: Int) -> String? {
     let list = visible
-    guard let i = list.firstIndex(where: { $0.id == selected }), list.indices.contains(i + delta)
+    guard let position = list.firstIndex(where: { $0.id == selected }), list.indices.contains(position + delta)
     else { return nil }
-    return list[i + delta].id
+    return list[position + delta].id
   }
 }
 

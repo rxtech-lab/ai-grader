@@ -14,9 +14,10 @@ import (
 
 	"github.com/sirily11/ai-grader/internal/buildinfo"
 	"github.com/sirily11/ai-grader/internal/localfs"
-	_ "modernc.org/sqlite"
+	_ "modernc.org/sqlite" // import registers the SQLite driver for the local runner catalog.
 )
 
+// DefaultImage is the runner image used in local builds.
 const DefaultImage = "ai-grader-runner:local"
 
 func initialImage() string {
@@ -27,6 +28,7 @@ func initialImage() string {
 	return DefaultImage
 }
 
+// Settings configures the grading runtime, image, and concurrent container capacity.
 type Settings struct {
 	Enabled  bool   `json:"enabled"`
 	Runtime  string `json:"runtime"`
@@ -56,6 +58,7 @@ func newID() string {
 	return hex.EncodeToString(b[:])
 }
 
+// Resource tracks a grading container and its cleanup state.
 type Resource struct {
 	ID                         string `json:"id"`
 	AttemptID                  string `json:"attemptId,omitempty"`
@@ -67,6 +70,7 @@ type Resource struct {
 	captured, removed, cleaned bool
 }
 
+// Attempt records the status and timing of a grading invocation.
 type Attempt struct {
 	ID         string `json:"id"`
 	Homework   string `json:"homework"`
@@ -77,6 +81,7 @@ type Attempt struct {
 	ExitCode   *int   `json:"exitCode,omitempty"`
 }
 
+// Diagnostics reports runtime health, resources, and recent attempts.
 type Diagnostics struct {
 	Settings      Settings   `json:"settings"`
 	Admitting     bool       `json:"admitting"`
@@ -89,12 +94,14 @@ type Diagnostics struct {
 	Active        int        `json:"active"`
 }
 
+// Entry is one sequenced item from a grading process's output.
 type Entry struct {
 	Seq    int64  `json:"seq"`
 	Stream string `json:"stream"`
 	Text   string `json:"text"`
 }
 
+// Log contains a page of retained output and the attempt status.
 type Log struct {
 	Entries   []Entry `json:"entries"`
 	Truncated bool    `json:"truncated"`
@@ -149,6 +156,7 @@ func readResources(ctx context.Context, db *sql.DB) ([]Resource, error) {
 	return res, rows.Err()
 }
 
+// Diagnostics returns a snapshot of runtime and catalog state.
 func (m *Manager) Diagnostics(ctx context.Context) (Diagnostics, error) {
 	m.mu.Lock()
 	d := Diagnostics{RuntimeHealth: m.runtimeHealthLocked(), Settings: m.settings, Admitting: m.admitting, Phase: m.phase, Detail: m.detail, Digest: m.image.digest, Active: len(m.active)}
@@ -218,6 +226,7 @@ func (m *Manager) record(ctx context.Context, id, stream, value string) error {
 	return nil
 }
 
+// Logs returns retained log entries after the supplied sequence number.
 func (m *Manager) Logs(ctx context.Context, id string, after int64) (Log, error) {
 	result := Log{Entries: []Entry{}, Next: after}
 	if !resourceID.MatchString(id) || after < 0 {

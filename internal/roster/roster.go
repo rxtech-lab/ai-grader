@@ -10,8 +10,10 @@ import (
 	"github.com/sirily11/ai-grader/internal/grader"
 )
 
+// Term is the academic term associated with a course.
 type Term string
 
+// Academic terms recognized by roster imports and class settings.
 const (
 	Fall   Term = "Fall"
 	Spring Term = "Spring"
@@ -19,6 +21,7 @@ const (
 	Winter Term = "Winter"
 )
 
+// ParseTerm parses a supported academic term.
 func ParseTerm(value string) (Term, error) {
 	for _, term := range []Term{Fall, Spring, Summer, Winter} {
 		if strings.EqualFold(strings.TrimSpace(value), string(term)) {
@@ -28,6 +31,7 @@ func ParseTerm(value string) (Term, error) {
 	return "", fmt.Errorf("choose Fall, Spring, Summer, or Winter")
 }
 
+// Summary describes a class without its student roster.
 type Summary struct {
 	ID           int64
 	Name         string
@@ -37,6 +41,7 @@ type Summary struct {
 	Year         int
 }
 
+// Label formats a class name with its available course details.
 func (c Summary) Label() string {
 	if c.CourseNumber == "" {
 		return c.Name
@@ -48,6 +53,7 @@ func (c Summary) Label() string {
 	return label
 }
 
+// Class includes a class summary and its student roster.
 type Class struct {
 	Summary
 	Members []grader.Student // CSV order. A names-only member has an empty ID.

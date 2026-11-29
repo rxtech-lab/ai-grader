@@ -8,6 +8,7 @@ import (
 	"strings"
 )
 
+// IsHomeworkFilename reports whether the name matches a supported homework file.
 func IsHomeworkFilename(name string) bool {
 	switch strings.ToLower(filepath.Ext(name)) {
 	case ".yaml", ".yml", ".json":

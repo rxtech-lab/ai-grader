@@ -7,16 +7,19 @@ import (
 	"github.com/sirily11/ai-grader/internal/roster"
 )
 
+// CourseHomework describes a homework and its grading progress for the course view.
 type CourseHomework struct {
 	Homework grader.Homework
 	Graded   int
 }
 
+// CourseWorkspace contains the assignments and roster information for a course.
 type CourseWorkspace struct {
 	Class     roster.Summary
 	Homeworks []CourseHomework
 }
 
+// CourseWorkspace loads the data for a course's workspace view.
 func (s *Store) CourseWorkspace(ctx context.Context, classID int64) (data CourseWorkspace, err error) {
 	err = s.transaction(ctx, func(tx *queries) error {
 		class, err := readClass(ctx, tx, classID, "")

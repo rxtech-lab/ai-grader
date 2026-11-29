@@ -3,42 +3,44 @@ import XCTest
 
 @testable import GraderKit
 
+private struct RotationFixture: Decodable {
+  struct Page: Decodable {
+    let rotation: Int
+    let rect: [CGFloat]
+  }
+
+  let crop: [CGFloat], bounds: Bounds, pages: [Page]
+}
+
 final class ReviewTests: XCTestCase {
   @MainActor func testUpdateWaitsForActiveGradingBeforeStagingRelaunch() async throws {
     let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-    try FileManager.default.createDirectory(at:dir,withIntermediateDirectories:true)
-    defer {try? FileManager.default.removeItem(at:dir)}
-    let launch=UpdateLaunch(bundle:dir.appendingPathComponent("App.app"),temporaryDirectory:dir)
-    let options=ServiceLaunchOptions(arguments:["--data-dir",dir.path])
+    try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+    defer {try? FileManager.default.removeItem(at: dir)}
+    let launch=UpdateLaunch(bundle: dir.appendingPathComponent("App.app"), temporaryDirectory: dir)
+    let options=ServiceLaunchOptions(arguments: ["--data-dir", dir.path])
     var attempts=0
-    try await launch.prepare(options,for:"42",interval:.milliseconds(1)){
+    try await launch.prepare(options, for: "42", interval: .milliseconds(1)) {
       attempts+=1
-      XCTAssertFalse(FileManager.default.fileExists(atPath:launch.file.path))
+      XCTAssertFalse(FileManager.default.fileExists(atPath: launch.file.path))
       return attempts==3
     }
-    XCTAssertEqual(attempts,3)
-    XCTAssertEqual(try launch.consume(for:"42",arguments:[]),options)
+    XCTAssertEqual(attempts, 3)
+    XCTAssertEqual(try launch.consume(for: "42", arguments: []), options)
   }
   func testCroppedQuarterTurnsMatchExport() throws {
-    struct Fixture: Decodable {
-      struct Page: Decodable {
-        let rotation: Int
-        let rect: [CGFloat]
-      }
-      let crop: [CGFloat], bounds: Bounds, pages: [Page]
-    }
     let root = (0..<4).reduce(URL(fileURLWithPath: #filePath)) { url, _ in
       url.deletingLastPathComponent()
     }
     let fixture = try JSONDecoder().decode(
-      Fixture.self,
+      RotationFixture.self,
       from: Data(
         contentsOf: root.appendingPathComponent("internal/input/testdata/review-rotations.json")))
-    let c = fixture.crop
-    let crop = CGRect(x: c[0], y: c[1], width: c[2], height: c[3])
+    let box = fixture.crop
+    let crop = CGRect(x: box[0], y: box[1], width: box[2], height: box[3])
     for page in fixture.pages {
-      let r = fixture.bounds.pdfRect(crop: crop, rotation: page.rotation)
-      XCTAssertEqual([r.minX, r.minY, r.maxX, r.maxY], page.rect)
+      let rect = fixture.bounds.pdfRect(crop: crop, rotation: page.rotation)
+      XCTAssertEqual([rect.minX, rect.minY, rect.maxX, rect.maxY], page.rect)
     }
   }
   func testMixedNewlinesAndEmoji() {
@@ -56,7 +58,7 @@ final class ReviewTests: XCTestCase {
       "GRADER_DESKTOP correct http://localhost:3214", token: "correct")
     for bad in [
       "http://localhost:3214?extra", "http://localhost:3214@elsewhere",
-      "http://localhost:3214/path", "http://127.0.0.1:3214",
+      "http://localhost:3214/path", "http://127.0.0.1:3214"
     ] {
       XCTAssertThrowsError(
         try LaunchProtocol.origin("GRADER_DESKTOP correct " + bad, token: "correct"))
@@ -71,19 +73,19 @@ final class ReviewTests: XCTestCase {
         "http://localhost:3215/passkey#abcdefghijklmnopqrst", origin: origin))
   }
   func testFilteredAdvanceAndGeneration() {
-    let hw = Homework(
+    let homework = Homework(
       id: "proof", title: "Proof", description: "", name: "Proof", totalPoints: 10,
       groupWork: false, classId: 1, questions: [])
     let rows = ["A", "B", "C"].enumerated().map {
       Row(id: $1, name: $1, displayId: $1, kind: "student", record: $0, submission: $0, queue: $0)
     }
-    func snapshot(_ a: Bool, _ gen: Int) -> Snapshot {
-      let records = [a, true, false].map {
+    func snapshot(_ complete: Bool, _ gen: Int) -> Snapshot {
+      let records = [complete, true, false].map {
         Record(complete: $0, grades: [], feedback: "", memberEvidence: nil, groupFile: nil)
       }
       return Snapshot(
-        generation: gen, queued: 0, running: 0, homework: hw, rows: rows, records: records,
-        files: [], jobs: nil, source: "", reference: "", notice: "",prepared:true)
+        generation: gen, queued: 0, running: 0, homework: homework, rows: rows, records: records,
+        files: [], jobs: nil, source: "", reference: "", notice: "", prepared: true)
     }
     var review = Review()
     review.filter = .todo
@@ -114,5 +116,26 @@ final class ReviewTests: XCTestCase {
     XCTAssertTrue(try restarted.pending(book: "two").isEmpty)
     try restarted.finish(pending)
     XCTAssertTrue(try restarted.pending(book: "one").isEmpty)
+  }
+
+  func testInspectorGradeLookupUsesLiveOverridesOnlyForTheGroupRow() {
+    func grade(_ index: Int, _ score: Double) -> Grade {
+      Grade(index: index, score: score, feedback: "", annotations: nil)
+    }
+    let homework = Homework(id: "lab", title: "Lab", description: "", name: "Lab",
+                            totalPoints: 10, groupWork: true, classId: 1, questions: [])
+    let group = Row(id: "group", name: "Team", displayId: "", kind: "group", record: -1, submission: 0, queue: 0)
+    let student = Row(id: "001", name: "Sam", displayId: "001", kind: "student", record: 0, submission: 0, queue: 0)
+    let record = Record(complete: false, grades: [grade(3, 2), grade(0, 4)], feedback: "",
+                        memberEvidence: nil, groupFile: nil)
+    let job = Job(index: 0, status: "grading", error: nil, grades: [grade(3, 5), grade(1, 3)],
+                  log: nil, drawings: nil)
+    var review = Review()
+    review.apply(Snapshot(generation: 1, queued: 0, running: 1, homework: homework, rows: [group, student],
+                          records: [record], files: [], jobs: [job], source: "", reference: "",
+                          notice: "", prepared: true))
+    XCTAssertEqual(review.gradesByIndex(group).mapValues(\.score), [1: 3, 3: 5])
+    XCTAssertEqual(review.gradesByIndex(student).mapValues(\.score), [0: 4, 3: 2])
+    XCTAssertEqual(review.grades(student).map(\.index), [0, 3])
   }
 }

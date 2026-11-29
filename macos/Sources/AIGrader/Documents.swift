@@ -38,10 +38,10 @@ struct SubmissionView: View {
   var files: [SubmissionFile] { related.filter { $0.submission == activeAttempt } }
   var file: SubmissionFile? { files.first(where: { $0.id == fileID }) ?? files.first }
   var path: String {
-    guard let f = file else { return "" }
-    return model.activeRoute + "/files/\(f.id)"
-      + (f.kind == "document" && !passage || f.kind == "pdf"
-        ? "/pdf" : f.kind == "document" || f.kind == "text" ? "/text" : "")
+    guard let current = file else { return "" }
+    return model.activeRoute + "/files/\(current.id)"
+      + (current.kind == "document" && !passage || current.kind == "pdf"
+        ? "/pdf" : current.kind == "document" || current.kind == "text" ? "/text" : "")
   }
   private var previewRequest: String {
     [model.book, path, file?.key ?? "", String(model.review.session?.generation ?? 0)].joined(
@@ -50,7 +50,6 @@ struct SubmissionView: View {
   var body: some View {
     preview
       .frame(maxWidth: .infinity, maxHeight: .infinity)
-      .focusable().focused($viewerFocused)
       .onChange(of: model.focusRevision) { _, _ in
         if model.focusCriterion == nil { viewerFocused = true }
       }
@@ -73,78 +72,155 @@ struct SubmissionView: View {
       .sheet(item: $selection) { MarkEditor(model: model, selection: $0) }
   }
   private var preview: some View {
-    VStack(spacing: 0) {
-      if let f = file {
-        if attempts.count > 1 {
-          Picker(
-            "Submission attempt",
-            selection: Binding(
-              get: { activeAttempt },
-              set: {
-                attemptID = $0
-                fileID = nil
-                marking = false
-              })
-          ) {
-            ForEach(attempts) { Text($0.label(latest: latest)).tag($0.index) }
-          }.padding(.horizontal, 8)
-        } else if attempts.first?.late == true {
-          Text("Late submission").font(.caption)
-        }
-        HStack {
-          Picker("File", selection: Binding(get: { file?.id ?? -1 }, set: { fileID = $0 })) {
-            ForEach(files) { Text($0.name).tag($0.id) }
-          }.labelsHidden()
-          if f.kind == "document" { Toggle("Passages", isOn: $passage).toggleStyle(.button) }
-          if ["pdf", "document", "text"].contains(f.kind) {
-            Toggle("Mark", isOn: $marking).toggleStyle(.button).accessibilityIdentifier(
-              "mark-selection"
-            ).disabled(model.review.current?.record == -1 || activeAttempt != latest)
-          }
-          if f.kind == "pdf" || f.kind == "document" {
-            Button {
-              export(f)
-            } label: {
-              Label("Save Annotated PDF…", systemImage: "square.and.arrow.down")
-            }.labelStyle(.iconOnly)
-          }
-        }.padding(8)
-        Divider()
-        if !failure.isEmpty {
-          ContentUnavailableView(
-            "Preview Unavailable", systemImage: "doc.badge.ellipsis", description: Text(failure))
-        } else if let data {
-          if f.kind == "pdf" || (f.kind == "document" && !passage) {
-            NativePDF(
-              data: data, marks: marks(f), marking: marking, anchor: anchor,
-              select: { page, bounds in
-                var mark = Mark(file: f.key, page: page)
-                mark.bounds = bounds
-                begin(mark)
-              })
-          } else if f.kind == "text" || f.kind == "document" {
-            NativeText(data: data, marks: marks(f), marking: marking, anchor: anchor) {
-              quote, offset in
-              var mark = Mark(file: f.key, page: 1)
-              mark.quote = quote
-              mark.textStart = offset
-              begin(mark)
-            }
-          } else if let image = NSImage(data: data) {
-            Image(nsImage: image).resizable().scaledToFit()
-          } else {
-            ContentUnavailableView("Preview Unavailable", systemImage: "doc")
-          }
-        } else {
-          ProgressView().frame(maxHeight: .infinity)
-        }
+    ZStack {
+      Color(nsColor: .underPageBackgroundColor).ignoresSafeArea()
+      if let shown = file {
+        document(shown)
+          .safeAreaPadding(.top, 64)
       } else {
         ContentUnavailableView(
-          "No Submission Files", systemImage: "doc",
+          "No Submission Files", systemImage: "doc.on.doc",
           description: Text(
             "Choose Submission Files in the Homework menu to import this homework’s hand-ins."))
       }
     }
+    .focusable()
+    .focused($viewerFocused)
+    .focusEffectDisabled()
+    .overlay(alignment: .top) {
+      if let shown = file {
+        controlBar(shown)
+          .padding(.top, 12)
+          .padding(.horizontal, 16)
+      }
+    }
+  }
+  @ViewBuilder private func document(_ shown: SubmissionFile) -> some View {
+    if !failure.isEmpty {
+      ContentUnavailableView(
+        "Preview Unavailable", systemImage: "doc.badge.ellipsis", description: Text(failure))
+    } else if let data {
+      if shown.kind == "pdf" || (shown.kind == "document" && !passage) {
+        NativePDF(
+          data: data, marks: marks(shown), marking: marking, anchor: anchor,
+          select: { page, bounds in
+            var mark = Mark(file: shown.key, page: page)
+            mark.bounds = bounds
+            begin(mark)
+          },
+          open: edit)
+      } else if shown.kind == "text" || shown.kind == "document" {
+        NativeText(data: data, marks: marks(shown).map(\.mark), marking: marking, anchor: anchor) { quote, offset in
+          var mark = Mark(file: shown.key, page: 1)
+          mark.quote = quote
+          mark.textStart = offset
+          begin(mark)
+        }
+      } else if let image = NSImage(data: data) {
+        ScrollView([.horizontal, .vertical]) {
+          Image(nsImage: image).resizable().scaledToFit().padding(24)
+            .shadow(color: .black.opacity(0.15), radius: 10, y: 4)
+        }
+      } else {
+        ContentUnavailableView("Preview Unavailable", systemImage: "doc")
+      }
+    } else {
+      ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+  }
+  private func symbol(_ kind: String) -> String {
+    switch kind {
+    case "pdf": return "doc.richtext"
+    case "document": return "doc.text"
+    case "text": return "text.alignleft"
+    case "image": return "photo"
+    default: return "doc"
+    }
+  }
+  private func controlBar(_ shown: SubmissionFile) -> some View {
+    GlassGroup(spacing: 10) {
+      HStack(spacing: 10) {
+        filePicker(shown)
+        Spacer(minLength: 0)
+        tools(shown)
+      }
+    }
+  }
+  private func filePicker(_ shown: SubmissionFile) -> some View {
+    HStack(spacing: 8) {
+      Image(systemName: symbol(shown.kind)).foregroundStyle(.secondary)
+      Picker("File", selection: Binding(get: { file?.id ?? -1 }, set: { fileID = $0 })) {
+        ForEach(files) { Text($0.name).tag($0.id) }
+      }
+      .labelsHidden()
+      .pickerStyle(.menu)
+      .buttonStyle(.borderless)
+      .fixedSize()
+      if attempts.count > 1 {
+        Divider().frame(height: 16)
+        Picker(
+          "Submission attempt",
+          selection: Binding(
+            get: { activeAttempt },
+            set: {
+              attemptID = $0
+              fileID = nil
+              marking = false
+            })
+        ) {
+          ForEach(attempts) { Text($0.label(latest: latest)).tag($0.index) }
+        }
+        .labelsHidden()
+        .pickerStyle(.menu)
+        .buttonStyle(.borderless)
+        .fixedSize()
+      } else if attempts.first?.late == true {
+        Text("Late")
+          .font(.caption.weight(.semibold))
+          .padding(.horizontal, 7).padding(.vertical, 2)
+          .background(.orange.opacity(0.18), in: Capsule())
+          .foregroundStyle(.orange)
+          .accessibilityLabel("Late submission")
+      }
+    }
+    .padding(.horizontal, 14).padding(.vertical, 7)
+    .glassCapsule()
+  }
+  private func tools(_ shown: SubmissionFile) -> some View {
+    HStack(spacing: 4) {
+      if shown.kind == "document" {
+        Toggle(isOn: $passage) {
+          Label("Passages", systemImage: "text.quote")
+        }
+        .help("Show the document as selectable passages")
+      }
+      if ["pdf", "document", "text"].contains(shown.kind) {
+        Toggle(isOn: $marking) {
+          Label("Mark", systemImage: "highlighter")
+        }
+        .help(
+          marking
+            ? "Drag on the page or select text to annotate"
+            : "Add an annotation to the submission"
+        )
+        .accessibilityIdentifier("mark-selection")
+        .disabled(model.review.current?.record == -1 || activeAttempt != latest)
+      }
+      if shown.kind == "pdf" || shown.kind == "document" {
+        Button {
+          export(shown)
+        } label: {
+          Label("Save Annotated PDF…", systemImage: "square.and.arrow.down")
+        }
+        .help("Save Annotated PDF…")
+      }
+    }
+    .toggleStyle(.button)
+    .buttonStyle(.borderless)
+    .labelStyle(.iconOnly)
+    .imageScale(.large)
+    .padding(.horizontal, 10).padding(.vertical, 6)
+    .glassCapsule(tint: marking ? .accentColor : nil)
   }
   private func loadFile() async {
     data = nil
@@ -159,27 +235,18 @@ struct SubmissionView: View {
       data = bytes
     } catch { if !Task.isCancelled { failure = error.localizedDescription } }
   }
-  func marks(_ f: SubmissionFile) -> [Mark] {
-    guard let r = model.review.current,
-      activeAttempt == latest || related.filter({ $0.key == f.key }).count == 1
-    else { return [] }
-    var marks = model.review.grades(r).reduce(into: [Int: [Mark]]()) {
-      $0[$1.index] = $1.annotations ?? []
-    }
-    if activeAttempt == latest, let job = model.review.jobs[r.queue], job.active {
-      for (q, m) in job.drawings ?? [:] { if let i = Int(q) { marks[i] = m } }
-    }
-    return marks.values.flatMap { $0 }.filter { $0.file == f.key }
-  }
+}
+
+extension SubmissionView {
   func begin(_ mark: Mark) {
     guard let key = model.key(model.focusCriterion ?? 0) else { return }
     selection = MarkSelection(key: key, mark: mark)
     marking = false
   }
-  func export(_ f: SubmissionFile) {
+  func export(_ shown: SubmissionFile) {
     guard let student = model.review.selected, let client = model.client else { return }
     let route =
-      model.activeRoute + "/files/\(f.id)/annotated?student=" + segment(student)
+      model.activeRoute + "/files/\(shown.id)/annotated?student=" + segment(student)
       + "&homeworkGeneration=" + String(model.review.session?.generation ?? 0)
     let gen = model.generation
     model.perform("Exporting PDF…") {
@@ -189,112 +256,38 @@ struct SubmissionView: View {
   }
 }
 
-private final class MarkPDFView: PDFView {
-  var marking = false
-  var callback: ((Int, Bounds?) -> Void)?
-  var lastAnchor: UUID?
-  override func keyDown(with event: NSEvent) {
-    if marking && event.keyCode == 36, let page = currentPage, let document {
-      callback?(document.index(for: page) + 1, nil)
-    } else {
-      super.keyDown(with: event)
+extension SubmissionView {
+  func marks(_ shown: SubmissionFile) -> [PlacedMark] {
+    guard let row = model.review.current,
+      activeAttempt == latest || related.filter({ $0.key == shown.key }).count == 1
+    else { return [] }
+    var drawn: [Int: [Mark]] = [:]
+    if activeAttempt == latest, let job = model.review.jobs[row.queue], job.active {
+      for (key, list) in job.drawings ?? [:] { if let index = Int(key) { drawn[index] = list } }
     }
-  }
-  var start: CGPoint?
-  var selectionLayer = CAShapeLayer()
-  var renderedData: Data?
-  var renderedMarks: [Mark] = []
-  var overlays: [PDFAnnotation] = []
-  override func mouseDown(with event: NSEvent) {
-    guard marking else {
-      super.mouseDown(with: event)
-      return
-    }
-    start = convert(event.locationInWindow, from: nil)
-  }
-  override func mouseDragged(with event: NSEvent) {
-    guard let start else {
-      super.mouseDragged(with: event)
-      return
-    }
-    let point = convert(event.locationInWindow, from: nil)
-    selectionLayer.path = CGPath(
-      rect: CGRect(
-        x: min(start.x, point.x), y: min(start.y, point.y), width: abs(start.x - point.x),
-        height: abs(start.y - point.y)), transform: nil)
-  }
-  override func mouseUp(with event: NSEvent) {
-    guard let a = start else {
-      super.mouseUp(with: event)
-      return
-    }
-    start = nil
-    selectionLayer.path = nil
-    guard let page = page(for: a, nearest: false), let doc = document else { return }
-    let box = convert(page.bounds(for: .cropBox), from: page)
-    let b = convert(event.locationInWindow, from: nil)
-    let rect = CGRect(
-      x: min(a.x, b.x), y: min(a.y, b.y), width: abs(a.x - b.x), height: abs(a.y - b.y)
-    ).intersection(box)
-    guard rect.width > 1, rect.height > 1 else { return }
-    let top = isFlipped ? rect.minY - box.minY : box.maxY - rect.maxY
-    callback?(
-      doc.index(for: page) + 1,
-      Bounds(
-        left: (rect.minX - box.minX) / box.width, top: top / box.height,
-        right: (rect.maxX - box.minX) / box.width, bottom: (top + rect.height) / box.height))
-  }
-}
-private struct NativePDF: NSViewRepresentable {
-  let data: Data, marks: [Mark], marking: Bool
-  let anchor: MarkSelection?
-  let select: (Int, Bounds?) -> Void
-  func makeNSView(context: Context) -> MarkPDFView {
-    let v = MarkPDFView()
-    v.displayBox = .cropBox
-    v.autoScales = true
-    v.wantsLayer = true
-    v.selectionLayer.fillColor = NSColor.selectedTextBackgroundColor.withAlphaComponent(0.5).cgColor
-    v.layer?.addSublayer(v.selectionLayer)
-    v.setAccessibilityLabel("Submission PDF")
-    return v
-  }
-  func updateNSView(_ v: MarkPDFView, context: Context) {
-    v.marking = marking
-    v.callback = select
-    let changed = v.renderedData != data
-    if changed {
-      v.document = PDFDocument(data: data)
-      v.renderedData = data
-    }
-    if let anchor, anchor.id != v.lastAnchor, let page = v.document?.page(at: anchor.mark.page - 1)
-    {
-      v.lastAnchor = anchor.id
-      if let bounds = anchor.mark.bounds {
-        v.go(
-          to: bounds.pdfRect(crop: page.bounds(for: .cropBox), rotation: page.rotation), on: page)
-      } else {
-        v.go(to: page)
+    var result: [PlacedMark] = []
+    for index in drawn.keys.sorted() {
+      for (position, mark) in (drawn[index] ?? []).enumerated() where mark.file == shown.key {
+        result.append(PlacedMark(question: index, position: position, mark: mark, pending: true))
       }
     }
-    guard changed || marks != v.renderedMarks else { return }
-    v.overlays.forEach { $0.page?.removeAnnotation($0) }
-    v.overlays = []
-    v.renderedMarks = marks
-    for m in marks where m.textStart == nil {
-      guard m.page > 0, let page = v.document?.page(at: m.page - 1) else { continue }
-      let bounds = m.bounds ?? Bounds(left: 0.90, top: 0.02, right: 0.96, bottom: 0.08)
-      let rect = bounds.pdfRect(crop: page.bounds(for: .cropBox), rotation: page.rotation)
-      let annot = PDFAnnotation(
-        bounds: rect, forType: m.bounds == nil ? .text : .square, withProperties: nil)
-      annot.contents = m.note ?? m.quote
-      annot.color = .systemOrange
-      annot.interiorColor = NSColor.systemYellow.withAlphaComponent(0.25)
-      page.addAnnotation(annot)
-      v.overlays.append(annot)
+    for grade in model.review.grades(row) where drawn[grade.index] == nil {
+      for (position, mark) in (grade.annotations ?? []).enumerated() where mark.file == shown.key {
+        result.append(
+          PlacedMark(question: grade.index, position: position, mark: mark, pending: false))
+      }
     }
+    return result
+  }
+  /// Opens a saved mark for editing, as clicking a mark does in the web viewer.
+  func edit(_ placed: PlacedMark) {
+    guard !placed.pending, activeAttempt == latest, model.review.current?.record ?? -1 >= 0,
+      let key = model.key(placed.question)
+    else { return }
+    selection = MarkSelection(key: key, mark: placed.mark, position: placed.position)
   }
 }
+
 private final class PassageView: NSTextView {
   var lastAnchor: UUID?
   var marking = false
@@ -318,45 +311,45 @@ private struct NativeText: NSViewRepresentable {
   let select: (String, Int) -> Void
   func makeNSView(context: Context) -> NSScrollView {
     let scroll = NSScrollView()
-    let t = PassageView()
-    t.setAccessibilityIdentifier("submission-passage")
-    t.setAccessibilityLabel("Submission passage")
-    t.isEditable = false
-    t.isSelectable = true
-    t.isVerticallyResizable = true
-    t.autoresizingMask = [.width]
-    t.textContainer?.widthTracksTextView = true
-    t.font = .systemFont(ofSize: 15)
-    t.textContainerInset = NSSize(width: 14, height: 12)
+    let textView = PassageView()
+    textView.setAccessibilityIdentifier("submission-passage")
+    textView.setAccessibilityLabel("Submission passage")
+    textView.isEditable = false
+    textView.isSelectable = true
+    textView.isVerticallyResizable = true
+    textView.autoresizingMask = [.width]
+    textView.textContainer?.widthTracksTextView = true
+    textView.font = .systemFont(ofSize: 15)
+    textView.textContainerInset = NSSize(width: 14, height: 12)
     scroll.hasVerticalScroller = true
-    scroll.documentView = t
+    scroll.documentView = textView
     return scroll
   }
   func updateNSView(_ scroll: NSScrollView, context: Context) {
-    guard let t = scroll.documentView as? PassageView else { return }
-    if t.sourceData != data {
-      t.sourceData = data
-      t.passage = Passage(String(decoding: data, as: UTF8.self))
-      t.string = t.passage.display
+    guard let textView = scroll.documentView as? PassageView else { return }
+    if textView.sourceData != data {
+      textView.sourceData = data
+      // Lossy decoding keeps a readable passage even when a hand-in has invalid UTF-8.
+      // swiftlint:disable:next optional_data_string_conversion
+      textView.passage = Passage(String(decoding: data, as: UTF8.self))
+      textView.string = textView.passage.display
     }
-    t.marking = marking
-    if let anchor, anchor.id != t.lastAnchor, let start = anchor.mark.textStart,
+    textView.marking = marking
+    if let anchor, anchor.id != textView.lastAnchor, let start = anchor.mark.textStart,
       let quote = anchor.mark.quote,
-      let range = t.passage.highlight(quote: quote, at: start)
-    {
-      t.lastAnchor = anchor.id
-      t.setSelectedRange(range)
-      t.scrollRangeToVisible(range)
+      let range = textView.passage.highlight(quote: quote, at: start) {
+      textView.lastAnchor = anchor.id
+      textView.setSelectedRange(range)
+      textView.scrollRangeToVisible(range)
     }
-    t.callback = select
-    t.layoutManager?.removeTemporaryAttribute(
+    textView.callback = select
+    textView.layoutManager?.removeTemporaryAttribute(
       .backgroundColor,
-      forCharacterRange: NSRange(location: 0, length: (t.string as NSString).length))
-    for m in marks {
-      if let offset = m.textStart, let quote = m.quote,
-        let range = t.passage.highlight(quote: quote, at: offset)
-      {
-        t.layoutManager?.addTemporaryAttribute(
+      forCharacterRange: NSRange(location: 0, length: (textView.string as NSString).length))
+    for mark in marks {
+      if let offset = mark.textStart, let quote = mark.quote,
+        let range = textView.passage.highlight(quote: quote, at: offset) {
+        textView.layoutManager?.addTemporaryAttribute(
           .backgroundColor, value: NSColor.systemYellow.withAlphaComponent(0.4),
           forCharacterRange: range)
       }

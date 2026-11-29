@@ -76,14 +76,16 @@ func (p Claude) Models(ctx context.Context) ([]Model, error) {
 	}
 }
 
+// Chat answers a workspace question using the Claude provider.
 func (p Claude) Chat(ctx context.Context, req ChatRequest) (string, error) {
 	transcript, err := req.transcript()
 	if err != nil {
 		return "", err
 	}
-	return p.runTurn(ctx, transcript, claudeTurn{model: req.Model, instructions: transcriptInstructions, tools: req.Tools, events: req.Events})
+	return p.runTurn(ctx, transcript, claudeTurn{model: req.Model, instructions: req.instructions(), tools: req.Tools, events: req.Events})
 }
 
+// PlanExport asks Claude to compose an export plan from the gradebook catalog.
 func (p Claude) PlanExport(ctx context.Context, req ExportRequest) (ExportReply, error) {
 	prompt, err := req.prompt()
 	if err != nil {
@@ -170,6 +172,21 @@ func (p Claude) runTurn(ctx context.Context, prompt []byte, turn claudeTurn) (st
 
 func readClaudeReply(r io.Reader, emit func(Event) error) (string, error) {
 	dec := json.NewDecoder(r)
+	type block struct {
+		Type, Name, ID string
+		ToolUseID      string `json:"tool_use_id"`
+		IsError        bool   `json:"is_error"`
+	}
+	activeTools := map[string]string{}
+	startTool := func(b block) error {
+		name, ok := strings.CutPrefix(b.Name, gradebookToolPrefix)
+		if emit == nil || b.Type != "tool_use" || !ok || b.ID == "" || activeTools[b.ID] != "" {
+			return nil
+		}
+		label := "Using " + strings.ReplaceAll(name, "_", " ")
+		activeTools[b.ID] = label
+		return emit(Event{Kind: EventTool, ItemID: b.ID, Text: label, ToolStatus: "running"})
+	}
 	var reply string
 	var resultErr error
 	for {
@@ -181,9 +198,10 @@ func readClaudeReply(r io.Reader, emit func(Event) error) (string, error) {
 			Event                 struct {
 				Type  string
 				Delta struct{ Type, Text string }
+				Block block `json:"content_block"`
 			}
 			Message struct {
-				Content []struct{ Type, Name, ID string }
+				Content []block
 			}
 		}
 		if err := dec.Decode(&msg); errors.Is(err, io.EOF) {
@@ -193,6 +211,11 @@ func readClaudeReply(r io.Reader, emit func(Event) error) (string, error) {
 		}
 		switch msg.Type {
 		case "stream_event":
+			if msg.Event.Type == "content_block_start" {
+				if err := startTool(msg.Event.Block); err != nil {
+					return "", err
+				}
+			}
 			if emit != nil && msg.Event.Type == "content_block_delta" && msg.Event.Delta.Type == "text_delta" {
 				if err := emit(Event{Kind: EventMessage, Text: msg.Event.Delta.Text}); err != nil {
 					return "", err
@@ -200,8 +223,19 @@ func readClaudeReply(r io.Reader, emit func(Event) error) (string, error) {
 			}
 		case "assistant":
 			for _, block := range msg.Message.Content {
-				if name, ok := strings.CutPrefix(block.Name, gradebookToolPrefix); emit != nil && block.Type == "tool_use" && ok {
-					if err := emit(Event{Kind: EventTool, ItemID: block.ID, Text: "Using " + strings.ReplaceAll(name, "_", " ")}); err != nil {
+				if err := startTool(block); err != nil {
+					return "", err
+				}
+			}
+		case "user":
+			for _, block := range msg.Message.Content {
+				if label := activeTools[block.ToolUseID]; block.Type == "tool_result" && label != "" {
+					status := "succeeded"
+					if block.IsError {
+						status = "failed"
+					}
+					delete(activeTools, block.ToolUseID)
+					if err := emit(Event{Kind: EventTool, ItemID: block.ToolUseID, Text: label, ToolStatus: status}); err != nil {
 						return "", err
 					}
 				}

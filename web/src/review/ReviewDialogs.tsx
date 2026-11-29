@@ -87,7 +87,7 @@ export function AnnotationDialog({ target, session, pagedFiles, scores, onClose,
   const delta = before - d;
   const nextScore = score != null ? Math.max(0, Math.min(q.totalPoints, score + delta)) : null;
   const save = () => onSave(question, {
-    ...(target.original ?? {}), file, page, part: part.trim(), note: note.trim(),
+    ...target.original, file, page, part: part.trim(), note: note.trim(),
     bounds: target.bounds ?? target.original?.bounds, textStart, quote, deducted: d > 0 ? d : undefined,
   }, adjust);
 

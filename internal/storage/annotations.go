@@ -15,6 +15,7 @@ import (
 	"github.com/sirily11/ai-grader/internal/grader"
 )
 
+// AnnotationEdit identifies an annotation mutation and its expected prior value.
 type AnnotationEdit struct {
 	OperationID string                `json:"operationId,omitempty"`
 	GradebookID string                `json:"gradebookId,omitempty"`
@@ -25,13 +26,17 @@ type AnnotationEdit struct {
 	Annotation  *grader.PDFAnnotation `json:"annotation"`
 	AdjustScore bool                  `json:"adjustScore"`
 }
+
+// AnnotationResult contains the persisted annotation and score after an edit.
 type AnnotationResult struct {
 	Score       float64               `json:"score"`
 	Annotations grader.PDFAnnotations `json:"annotations"`
 }
 
+// ErrAnnotationConflict indicates that the annotation or operation changed before the edit could apply.
 var ErrAnnotationConflict = errors.New("this annotation or operation changed; reopen it to edit")
 
+// Fingerprint identifies the edit payload for idempotent retries.
 func (e AnnotationEdit) Fingerprint(homework string) string {
 	data, _ := json.Marshal(struct {
 		Homework string
@@ -40,6 +45,8 @@ func (e AnnotationEdit) Fingerprint(homework string) string {
 	sum := sha256.Sum256(data)
 	return hex.EncodeToString(sum[:])
 }
+
+// Identity returns the stable identifier of the open gradebook.
 func (s *Store) Identity(ctx context.Context) (string, error) {
 	var id string
 	err := s.db.QueryRowContext(ctx, "SELECT id FROM gradebook_identity WHERE singleton=1").Scan(&id)
@@ -61,6 +68,8 @@ func receipt(ctx context.Context, q *queries, id, fingerprint string) (*Annotati
 	err = json.Unmarshal([]byte(raw), &result)
 	return &result, err
 }
+
+// AnnotationReceipt looks up the result of a previously submitted annotation operation.
 func (s *Store) AnnotationReceipt(ctx context.Context, id, digest string) (*AnnotationResult, error) {
 	return receipt(ctx, s.queries(), id, digest)
 }
@@ -70,6 +79,8 @@ func deduction(mark *grader.PDFAnnotation) float64 {
 	}
 	return 0
 }
+
+// ApplyAnnotation validates and persists an annotation edit and its receipt.
 func (s *Store) ApplyAnnotation(ctx context.Context, hw grader.Homework, e AnnotationEdit, digest string) (AnnotationResult, error) {
 	var result AnnotationResult
 	err := s.transaction(ctx, func(tx *queries) error {

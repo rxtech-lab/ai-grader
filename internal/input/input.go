@@ -20,6 +20,7 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
+// ExpandHome resolves a leading home-directory marker in a path.
 func ExpandHome(path string) (string, error) {
 	if path == "~" || strings.HasPrefix(path, "~/") {
 		home, err := os.UserHomeDir()
@@ -31,17 +32,20 @@ func ExpandHome(path string) (string, error) {
 	return path, nil
 }
 
+// ReadHomework reads and parses a homework file.
 func ReadHomework(path string) (grader.Homework, error) {
 	file, err := OpenHomework(path)
 	return file.Homework, err
 }
 
+// HomeworkFile contains a parsed homework and its source information.
 type HomeworkFile struct {
 	Path     string
 	Text     string
 	Homework grader.Homework
 }
 
+// OpenHomework reads a homework file and preserves its path and text.
 func OpenHomework(path string) (HomeworkFile, error) {
 	path, err := ExpandHome(path)
 	if err != nil {
@@ -55,6 +59,7 @@ func OpenHomework(path string) (HomeworkFile, error) {
 	return HomeworkFile{Path: path, Text: string(data), Homework: hw}, err
 }
 
+// ParseHomework parses the provided text and uses the path for file context.
 func ParseHomework(path, text string) (grader.Homework, error) {
 	var h grader.Homework
 	data := []byte(text)

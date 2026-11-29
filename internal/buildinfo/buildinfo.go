@@ -8,6 +8,7 @@ import (
 	"runtime/debug"
 )
 
+// Record describes the version and source of a grader build.
 type Record struct {
 	Version      string `json:"version"`
 	Commit       string `json:"commit"`
@@ -21,6 +22,7 @@ type Record struct {
 // identify their revision when Go's VCS metadata is available.
 var encoded string
 
+// Current returns the build record embedded in the running service.
 func Current() Record {
 	if encoded != "" {
 		data, err := base64.StdEncoding.DecodeString(encoded)

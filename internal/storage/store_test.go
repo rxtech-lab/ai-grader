@@ -81,7 +81,8 @@ INSERT INTO usage(homework_id,student_id,model,input_tokens,total_cost_usd) VALU
 	result := grader.Result{Grades: []grader.Grade{{Index: 0, Score: 0, Feedback: "Attempted"}, {Index: 1, Score: 6, Feedback: "Good"}}, Feedback: "Overall",
 		Usage: grader.Usage{Model: "codex", InputTokens: 20, OutputTokens: 10, CacheReadTokens: 5}}
 	result.Grades[0].Annotations = grader.PDFAnnotations{{File: "answer.pdf", Page: 2}}
-	if err := store.Save(ctx, hw, stu, result); err != nil {
+	paths := []string{"original/answer.pdf", "original/code.txt"}
+	if err := store.Save(ctx, hw, stu, result, paths...); err != nil {
 		t.Fatal(err)
 	}
 	if err := store.UpdateScore(ctx, "hw", "007", 1, 7); err != nil {
@@ -122,11 +123,11 @@ INSERT INTO usage(homework_id,student_id,model,input_tokens,total_cost_usd) VALU
 		t.Fatal(err)
 	}
 	result.Feedback = "replacement"
-	if err := store.Save(ctx, hw, stu, result); err == nil {
+	if err := store.Save(ctx, hw, stu, result, "replacement.pdf"); err == nil {
 		t.Fatal("expected failed save")
 	}
 	all, err = store.Records(ctx, "hw")
-	if err != nil || all[0].Grades[1].Score != 7 || all[0].Feedback != "Overall" {
+	if err != nil || !reflect.DeepEqual(all[0].SubmissionPaths, paths) || all[0].Grades[1].Score != 7 || all[0].Feedback != "Overall" {
 		t.Fatalf("partial write %v %v", all, err)
 	}
 	class, err := store.CreateClass(ctx, "Class A", []grader.Student{{ID: "007", Name: "Sam Lee"}})

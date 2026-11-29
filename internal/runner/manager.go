@@ -11,6 +11,7 @@ import (
 	"time"
 )
 
+// Manager coordinates grading containers and maintains their durable catalog.
 // op serializes resource transitions, including creation and verification.
 // Readers and admission checks use mu, so diagnostics stay responsive while a
 // runtime operation or a crash-recovery checkpoint is in progress.
@@ -37,6 +38,7 @@ type Manager struct {
 	checkpoint          func(string) // crash tests stop the process after actual durable commits
 }
 
+// OpenManager opens the local runner catalog and prepares the Docker backend.
 func OpenManager(dir string) (*Manager, error) { return openManager(dir, docker{}) }
 
 func openManager(dir string, rt backend) (*Manager, error) {
@@ -103,8 +105,14 @@ func (m *Manager) signalLogs() {
 	close(m.logChanged)
 	m.logChanged = make(chan struct{})
 }
+
+// LogChanges returns a channel that closes when retained output or attempt state changes.
 func (m *Manager) LogChanges() <-chan struct{} { m.mu.Lock(); defer m.mu.Unlock(); return m.logChanged }
-func (m *Manager) Settings() Settings          { m.mu.Lock(); defer m.mu.Unlock(); return m.settings }
+
+// Settings returns the active runner configuration.
+func (m *Manager) Settings() Settings { m.mu.Lock(); defer m.mu.Unlock(); return m.settings }
+
+// Admission reports whether the manager can accept grading work.
 func (m *Manager) Admission() error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -153,6 +161,7 @@ func (m *Manager) runtimeHealthLocked() string {
 	return m.health
 }
 
+// Test verifies the supplied runner settings without applying them.
 func (m *Manager) Test(ctx context.Context, s Settings) (string, error) {
 	if err := s.validate(); err != nil {
 		return "", err
@@ -224,6 +233,7 @@ func (m *Manager) Configure(ctx context.Context, s Settings, cancelActive bool) 
 	return m.reconcile(ctx)
 }
 
+// Reconcile checks for runner resources left by earlier processes and recovers their state.
 func (m *Manager) Reconcile(ctx context.Context) error {
 	return m.ReconcileLaunch(ctx, false)
 }

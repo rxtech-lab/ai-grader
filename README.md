@@ -32,6 +32,16 @@ On macOS the vault lives in `~/Library/Application Support/AI Grader`. The deskt
 
 With Xcode installed, run `make run-desktop` from the repository root to build and open `dist/AI Grader.app`. If AI Grader is already open, quit it before running the command to load the new build. The desktop app and `./grader` share the default data directory, so quit the CLI service first if it is running. Use `make desktop` to build the app on its own.
 
+Local macOS builds automatically record inspector scrolling. Open the app normally, scroll in **Grades** or **Activity**, then pause briefly. You can watch the summaries in Terminal with `tail`.
+
+```sh
+tail -f "$HOME/Library/Logs/AI Grader/inspector-scroll.log"
+```
+
+Each timestamped `[inspector-scroll] end` line summarizes a burst of scrolling. `maxInputDelayMs` measures the oldest wheel event at delivery. `maxMainGapMs` measures the longest interval between main-thread timer callbacks sampled at 60 Hz. The body counts show how often SwiftUI evaluated the inspector, questions, marks, and activity rows. `gradeLookup`, `reviewEvent`, and `pdfMarks` report call count and maximum duration in milliseconds for each operation.
+
+The app keeps one previous 1 MiB log. Using `--data-dir PATH` puts the trace in `PATH/Logs/inspector-scroll.log`. On a release build, add `--debug-inspector-scroll` to enable the same capture.
+
 On macOS, **Admin → Release Notes** opens the bundled notes offline. **AI Grader → About AI Grader** shows the application credits. **AI Grader → Check for Updates…** checks the signed Sparkle feed. Sparkle waits for active grading to finish before relaunching.
 
 ### Native desktop builds
@@ -123,6 +133,8 @@ make dev        # Go API and Vite hot reload at localhost:7420
 go test ./...
 go vet ./...
 ```
+
+Run `make lint` to check Go, TypeScript, Windows, and Swift source against the 800-line file limit and each language's lint rules. You can also run `make lint-go`, `make lint-ts`, `make lint-win`, or `make lint-swift` individually. For TypeScript, install the root dependencies with `bun install --frozen-lockfile`. For Windows, run `dotnet tool restore` with the .NET 8 SDK. On Windows, use Git Bash and run `make lint-win PYTHON=python SHELL=bash`. Swift lint requires `swiftlint` on your `PATH`.
 
 The browser UI lives in `web/` and is embedded from `web/dist` by `web/embed.go`. The native clients live in `macos/` and `windows/`. The HTTP API in `internal/web` accepts loopback hosts and same-origin requests. [Native workflow and grading fixtures](docs/architecture/native-workflows.md)
 

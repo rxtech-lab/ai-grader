@@ -11,6 +11,30 @@ import (
 	"github.com/sirily11/ai-grader/internal/roster"
 )
 
+func TestClaudeReportsEachToolCallOnce(t *testing.T) {
+	input := strings.NewReader(`{"type":"stream_event","event":{"type":"content_block_start","content_block":{"type":"tool_use","name":"mcp__gradebook__get_homework","id":"call-a"}}}
+{"type":"assistant","message":{"content":[{"type":"tool_use","name":"mcp__gradebook__get_homework","id":"call-a"},{"type":"tool_use","name":"mcp__gradebook__get_homework","id":"call-b"}]}}
+{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"call-b","is_error":true},{"type":"tool_result","tool_use_id":"call-a"}]}}
+{"type":"result","result":"Done"}`)
+	var events []Event
+	reply, err := readClaudeReply(input, func(e Event) error {
+		events = append(events, e)
+		return nil
+	})
+	if err != nil || reply != "Done" {
+		t.Fatalf("Claude reply = %q, %v", reply, err)
+	}
+	want := []Event{
+		{Kind: EventTool, ItemID: "call-a", Text: "Using get homework", ToolStatus: "running"},
+		{Kind: EventTool, ItemID: "call-b", Text: "Using get homework", ToolStatus: "running"},
+		{Kind: EventTool, ItemID: "call-b", Text: "Using get homework", ToolStatus: "failed"},
+		{Kind: EventTool, ItemID: "call-a", Text: "Using get homework", ToolStatus: "succeeded"},
+	}
+	if !reflect.DeepEqual(events, want) {
+		t.Fatalf("tool events = %+v, want %+v", events, want)
+	}
+}
+
 // The CLI fixture records arguments and stdin so that a valid reply alone
 // cannot hide a missing model override or gradebook tools attached to an export.
 func TestClaudeChatAndExportSelection(t *testing.T) {

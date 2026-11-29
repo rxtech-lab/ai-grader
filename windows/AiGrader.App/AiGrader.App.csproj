@@ -18,10 +18,15 @@
     <Nullable>enable</Nullable>
   </PropertyGroup>
   <ItemGroup>
-    <ProjectReference Include="../AiGrader.Core/AiGrader.Core.csproj"/>
-    <PackageReference Include="Microsoft.WindowsAppSDK" Version="1.8.260529003"/>
-    <PackageReference Include="Microsoft.Windows.SDK.BuildTools" Version="10.0.26100.7463"/>
-    <Content Include="Assets/*.png"/>
-    <Content Include="$(GraderServicePath)" Condition="Exists('$(GraderServicePath)')" Link="grader-service.exe" CopyToOutputDirectory="PreserveNewest"/>
+    <ProjectReference Include="../AiGrader.Core/AiGrader.Core.csproj" />
+    <PackageReference Include="Microsoft.WindowsAppSDK" Version="1.8.260529003" />
+    <PackageReference Include="Microsoft.Windows.SDK.BuildTools" Version="10.0.26100.7463" />
+    <Content Include="Assets/*.png" />
+    <Content
+      Include="$(GraderServicePath)"
+      Condition="Exists('$(GraderServicePath)')"
+      Link="grader-service.exe"
+      CopyToOutputDirectory="PreserveNewest"
+    />
   </ItemGroup>
 </Project>

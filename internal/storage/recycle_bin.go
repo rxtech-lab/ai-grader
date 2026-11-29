@@ -6,6 +6,7 @@ import (
 	"errors"
 )
 
+// RecycledItem identifies a deleted item that can be restored.
 type RecycledItem struct {
 	Kind      string `json:"kind"`
 	ID        string `json:"id"`
@@ -14,6 +15,7 @@ type RecycledItem struct {
 	DeletedAt int64  `json:"deletedAt,omitempty"`
 }
 
+// RecycleBin lists the items available to restore.
 func (s *Store) RecycleBin(ctx context.Context) (items []RecycledItem, err error) {
 	defer s.redact(&err)
 	rows, err := s.queries().QueryContext(ctx, `SELECT * FROM (
@@ -46,6 +48,7 @@ func (s *Store) RecycleBin(ctx context.Context) (items []RecycledItem, err error
 	return items, rows.Err()
 }
 
+// Restore returns a deleted item to the gradebook.
 func (s *Store) Restore(ctx context.Context, kind, id string) error {
 	return s.transaction(ctx, func(tx *queries) error {
 		var result sql.Result

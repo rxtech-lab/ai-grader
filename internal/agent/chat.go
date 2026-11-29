@@ -6,6 +6,8 @@ import (
 	"errors"
 	"os"
 	"strings"
+
+	"github.com/sirily11/ai-grader/internal/runner"
 )
 
 // ChatTool is a function the chat agent may call during a turn.
@@ -47,6 +49,7 @@ func (req ChatRequest) transcript() ([]byte, error) {
 	}{req.Context, req.Messages})
 }
 
+// Chat answers a workspace question using the Codex provider.
 func (p Codex) Chat(ctx context.Context, req ChatRequest) (string, error) {
 	transcript, err := req.transcript()
 	if err != nil {
@@ -61,16 +64,11 @@ func (p Codex) Chat(ctx context.Context, req ChatRequest) (string, error) {
 	err = p.withSession(ctx, dir, func(rpc *session) error {
 		rpc.streamFinal = true
 		rpc.events = req.Events
-		rpc.progress = func(text string) {
-			if req.Events != nil && strings.TrimSpace(text) != "" {
-				req.Events(Event{Kind: EventTool, Text: text})
-			}
-		}
 		params, err := rpc.threadParams(dir, req.Model)
 		if err != nil {
 			return err
 		}
-		params["developerInstructions"] = transcriptInstructions
+		params["developerInstructions"] = req.instructions()
 		rpc.tools = make(map[string]gradingTool, len(req.Tools))
 		var specs []any
 		for _, tool := range req.Tools {
@@ -104,4 +102,13 @@ func (p Codex) Chat(ctx context.Context, req ChatRequest) (string, error) {
 		return "", errors.New("Codex returned an empty reply")
 	}
 	return reply, nil
+}
+
+func (req ChatRequest) instructions() string {
+	for _, tool := range req.Tools {
+		if tool.Name == runner.ToolName {
+			return transcriptInstructions + " When the instructor explicitly asks to run or test code, use " + runner.ToolName + " to verify it in the offline Docker workspace. If a submission is selected, its latest uploads are available in the workspace root. Inspect those files when relevant and report the actual result. If code is unavailable, ask for it."
+		}
+	}
+	return transcriptInstructions
 }

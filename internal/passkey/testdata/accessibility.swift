@@ -36,33 +36,33 @@ while let element = queue.popLast() {
   guard seen.insert(element).inserted else { continue }
   if attribute(element, kAXRoleAttribute) as? String == kAXMenuBarRole { continue }
   let values = [
-    kAXIdentifierAttribute, kAXTitleAttribute, kAXDescriptionAttribute, kAXValueAttribute, kAXPlaceholderValueAttribute,
+    kAXIdentifierAttribute, kAXTitleAttribute, kAXDescriptionAttribute, kAXValueAttribute, kAXPlaceholderValueAttribute
   ]
   .compactMap { attribute(element, $0) as? String }
   if args[2] == "dump" {
     print(attribute(element, kAXRoleAttribute) as? String ?? "", values)
   } else if values.contains(args[3]) {
-    var ok = true
+    var succeeded = true
     switch args[2] {
     case "value":
       print(attribute(element, kAXValueAttribute) as? String ?? "")
       exit(0)
-    case "press": ok = AXUIElementPerformAction(element, kAXPressAction as CFString) == .success
+    case "press": succeeded = AXUIElementPerformAction(element, kAXPressAction as CFString) == .success
     case "focus":
-      ok =
+      succeeded =
         AXUIElementSetAttributeValue(element, kAXFocusedAttribute as CFString, kCFBooleanTrue)
         == .success
-    case "focused": ok = attribute(element, kAXFocusedAttribute) as? Bool == true
+    case "focused": succeeded = attribute(element, kAXFocusedAttribute) as? Bool == true
     case "set":
-      ok =
+      succeeded =
         AXUIElementSetAttributeValue(element, kAXValueAttribute as CFString, args[4] as CFString)
         == .success
     case "select":
       var target: AXUIElement? = element
-      ok = false
+      succeeded = false
       while let row = target {
         if attribute(row, kAXRoleAttribute) as? String == kAXRowRole {
-          ok =
+          succeeded =
             AXUIElementSetAttributeValue(row, kAXSelectedAttribute as CFString, kCFBooleanTrue)
             == .success
           break
@@ -70,17 +70,19 @@ while let element = queue.popLast() {
         guard let parent = attribute(row, kAXParentAttribute),
           CFGetTypeID(parent) == AXUIElementGetTypeID()
         else { break }
+        // The CFTypeID check above guarantees this CoreFoundation cast succeeds.
+        // swiftlint:disable:next force_cast
         target = (parent as! AXUIElement)
       }
     case "range":
       var range = CFRange(location: Int(args[4])!, length: Int(args[5])!)
-      ok =
+      succeeded =
         AXUIElementSetAttributeValue(
           element, kAXSelectedTextRangeAttribute as CFString, AXValueCreate(.cfRange, &range)!)
         == .success
     default: break
     }
-    if ok {
+    if succeeded {
       print("true")
       exit(0)
     }

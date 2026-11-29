@@ -16,6 +16,7 @@ import (
 	"github.com/sirily11/ai-grader/internal/repository"
 )
 
+// ToolName is the name exposed to agents for running code in a grading container.
 const ToolName = "run_grading_code"
 const helper = "/opt/grader/workspace.py"
 
@@ -42,6 +43,7 @@ func textProperty(maximum int) map[string]any {
 	return map[string]any{"type": "string", "maxLength": maximum}
 }
 
+// Spec returns the agent tool schema for running grading code.
 func Spec() map[string]any {
 	return map[string]any{"type": "function", "name": ToolName,
 		"description": "Run source in this attempt's offline workspace. For Solidity, provide a JavaScript test using solc, ethers and Ganache with the Shanghai EVM target.",
@@ -55,6 +57,15 @@ func Spec() map[string]any {
 // NewToolServer closes every tool over the handle issued by the scheduler.
 // This server is private to that turn. Its tools accept no attempt selector.
 func NewToolServer(h attemptExecutor, repos repository.Reader) *mcp.Server {
+	return newToolServer(h, repos, true)
+}
+
+// NewCodeToolServer exposes only snippet execution to the Assistant.
+func NewCodeToolServer(h *Handle) *mcp.Server {
+	return newToolServer(h, nil, false)
+}
+
+func newToolServer(h attemptExecutor, repos repository.Reader, workspaceTools bool) *mcp.Server {
 	s := mcp.NewServer(&mcp.Implementation{Name: "grader-attempt", Version: "1"}, nil)
 	path := textProperty(4096)
 	content := textProperty(256 << 10)
@@ -82,6 +93,9 @@ func NewToolServer(h attemptExecutor, repos repository.Reader) *mcp.Server {
 	}
 	run := Spec()
 	add(ToolName, run["description"].(string), run["inputSchema"], operation("run"))
+	if !workspaceTools {
+		return s
+	}
 	add("list_grading_files", "List names in a workspace directory. Pass after for the next page.",
 		object(map[string]any{"path": path, "after": path}), operation("list"))
 	add("read_grading_file", "Read a page from a workspace text file. Use nextOffset to continue.",

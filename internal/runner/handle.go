@@ -29,7 +29,10 @@ type Handle struct {
 	finished bool // under Manager.op
 }
 
+// Enabled reports whether this grading attempt can use containers.
 func (h *Handle) Enabled() bool { return h != nil && h.enabled }
+
+// Alive checks whether the attempt can still run commands.
 func (h *Handle) Alive() error {
 	if h == nil || !h.enabled {
 		return errors.New("this attempt has no execution sandbox")
@@ -39,6 +42,8 @@ func (h *Handle) Alive() error {
 	}
 	return nil
 }
+
+// Context returns a context tied to both the parent request and the attempt lifetime.
 func (h *Handle) Context(parent context.Context) (context.Context, context.CancelFunc) {
 	ctx, cancel := context.WithCancel(parent)
 	detach := context.AfterFunc(h.ctx, cancel)
@@ -66,6 +71,7 @@ func (m *Manager) Reserve(ctx context.Context, cancelJob context.CancelFunc, hom
 	return h, nil
 }
 
+// Start starts the grading container for this attempt.
 func (h *Handle) Start(ctx context.Context) (err error) {
 	m := h.m
 	m.op.Lock()
@@ -179,6 +185,7 @@ func (w commandStream) Write(p []byte) (int, error) {
 	return len(p), nil
 }
 
+// Exec runs a command in the attempt's container and returns its output.
 func (h *Handle) Exec(parent context.Context, argv []string, input io.Reader) (string, error) {
 	h.work.RLock()
 	defer h.work.RUnlock()
@@ -227,6 +234,7 @@ func (h *Handle) Exec(parent context.Context, argv []string, input io.Reader) (s
 	return result, err
 }
 
+// Finish finalizes the grading attempt and cleans up its resources.
 func (h *Handle) Finish(outcome error) error {
 	h.stop()
 	m := h.m

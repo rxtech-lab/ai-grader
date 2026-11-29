@@ -21,6 +21,8 @@ import (
 )
 
 const lifetime = 3 * time.Minute
+
+// SessionHeader names the HTTP header that carries the local session token.
 const SessionHeader = "X-Grader-Session"
 
 type user struct{ h vault.Header }
@@ -54,6 +56,7 @@ type ticket struct {
 	expires time.Time
 }
 
+// Broker coordinates local passkey authentication and unlock sessions.
 type Broker struct {
 	mu                        sync.Mutex
 	dir, origin, desktopToken string
@@ -66,6 +69,7 @@ type Broker struct {
 	flows                     map[string]*flow // By initiating session.
 }
 
+// New initializes the passkey broker for the local origin.
 func New(dir, origin, desktopToken string) (*Broker, error) {
 	rp, err := wa.New(&wa.Config{RPID: "localhost", RPDisplayName: "AI Grader", RPOrigins: []string{origin},
 		AuthenticatorSelection: protocol.AuthenticatorSelection{UserVerification: protocol.VerificationRequired, ResidentKey: protocol.ResidentKeyRequirementPreferred}})
@@ -84,6 +88,7 @@ func New(dir, origin, desktopToken string) (*Broker, error) {
 	return b, nil
 }
 
+// Close releases the broker's resources.
 func (b *Broker) Close() {
 	b.mu.Lock()
 	defer b.mu.Unlock()
@@ -99,6 +104,7 @@ func (b *Broker) invalidate() {
 	clear(b.tickets)
 }
 
+// Status reports whether the saved vault is locked, open, or failed to load.
 func (b *Broker) Status() (locked, unlocked bool, err error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
@@ -115,6 +121,7 @@ func (b *Broker) WithOpen(fn func(*vault.Opened) error) error {
 	return fn(b.open)
 }
 
+// Reset invalidates pending unlocks and removes the saved vault.
 func (b *Broker) Reset() error {
 	b.mu.Lock()
 	defer b.mu.Unlock()
@@ -156,6 +163,8 @@ func (b *Broker) valid(id string) bool {
 	}
 	return false
 }
+
+// Valid reports whether a request can access the authenticated local service.
 func (b *Broker) Valid(r *http.Request) bool {
 	b.mu.Lock()
 	defer b.mu.Unlock()

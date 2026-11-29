@@ -56,6 +56,7 @@ func NewFiles(submissions [][]string) (*Files, error) {
 	return f, nil
 }
 
+// Close releases the resources used to serve submission files.
 func (f *Files) Close() {
 	if f != nil {
 		f.pages.close()
