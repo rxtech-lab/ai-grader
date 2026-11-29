@@ -1,15 +1,15 @@
 <?xml version='1.0' encoding='utf-8'?>
-<rss xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle" version="2.0"><channel><title>AI Grader</title><item><title>AI Grader v1.0.1</title><sparkle:version>75</sparkle:version><sparkle:shortVersionString>1.0.1</sparkle:shortVersionString><sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion><description sparkle:format="markdown">## [1.0.1](https://github.com/rxtech-lab/ai-grader/compare/v1.0.0...v1.0.1) (2026-11-29)
+<rss xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle" version="2.0"><channel><title>AI Grader</title><item><title>AI Grader v1.1.0</title><sparkle:version>77</sparkle:version><sparkle:shortVersionString>1.1.0</sparkle:shortVersionString><sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion><description sparkle:format="markdown"># [1.1.0](https://github.com/rxtech-lab/ai-grader/compare/v1.0.1...v1.1.0) (2026-11-29)
 
 
-### Bug Fixes
+### Features
 
-* **desktop:** render release notes as Markdown and preserve the vault during updates ([3311574](https://github.com/rxtech-lab/ai-grader/commit/3311574c0773be8a038e1bec25629e9eff7a9f88))
+* **desktop:** check for Sparkle updates from the app menu and About ([fa7be37](https://github.com/rxtech-lab/ai-grader/commit/fa7be37f934df1ef4a484ef5e11d5a4a87ec532c))
 
 
 
-</description><enclosure url="https://rxtech-lab.github.io/ai-grader/releases/v1.0.1/AI-Grader-macOS-universal.zip" length="22826140" type="application/octet-stream" sparkle:edSignature="1IQ6VuDLEZPviN//sg9ItUW48kNtM5bYWBb8ZZwKi5n0sqG2YousNWnbsa0SxBvYyKQZjulFJ5+G90xanr4JAw==" /></item></channel></rss>
+</description><enclosure url="https://rxtech-lab.github.io/ai-grader/releases/v1.1.0/AI-Grader-macOS-universal.zip" length="22837211" type="application/octet-stream" sparkle:edSignature="OglJH3BkYIihFPcbZcL1Qf53PnYxTQX2ufTVZ+e0+EVwZjT98qZ+au47Wmh1lly3IJomxi7iTZfkO4evpcPnDQ==" /></item></channel></rss>
 <!-- sparkle-signatures:
-edSignature: zDNXbh3P3kUG0FOe9Vs23dLSgc3huksVvIFFo2jELXNX4hdGbMh3leksyZLR1uu+QJPEXluYBWchRlGE37TXDg==
-length: 998
+edSignature: JKZ1iMYNF26SBziQLhV/16WLUWVeWvrwdhiAuPI5iq3jxvhh9XkOnrqvJDNFVUq740UeIXO4qr9aF54lwXltCA==
+length: 979
 -->
