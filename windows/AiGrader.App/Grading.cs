@@ -56,7 +56,7 @@ internal sealed partial class MainWindow
     DocumentPosition? savedPosition;
     sealed record EditorSelection(EditKey Key, TextBox Box, int Start, int Length);
     EditorSelection? lastSelection, resizeSelection;
-    bool keepGradesOnResize;
+    bool keepGradesOnResize, gradesOverlayOpen;
     Control? resizeFocus;
     Microsoft.UI.Dispatching.DispatcherQueueTimer? resizeTimer;
     DocumentViewer viewer = null!;
@@ -126,14 +126,7 @@ internal sealed partial class MainWindow
             b.Click += (_, _) => fn();
             bar.PrimaryCommands.Add(b);
         }
-        Primary(
-            "Students",
-            Symbol.People,
-            () =>
-            {
-                studentSplit.IsPaneOpen = !studentSplit.IsPaneOpen;
-            }
-        );
+        Primary("Students", Symbol.People, () => ShowStudents(false));
         Primary("Grades", Symbol.Edit, ToggleGrades);
         Command(bar, "Grade / Regrade", () => Grade(false));
         Command(bar, "Grade Selected Submissions…", BatchGrade);
@@ -227,39 +220,22 @@ internal sealed partial class MainWindow
         };
         gradesSplit.PaneClosing += (_, e) =>
         {
-            if (!inHomework || !compact || allowingClose)
-                return;
-            if (keepGradesOnResize)
-            {
+            // SplitView also asks to close while its template changes. Only an explicit
+            // dismissal should validate the draft or take focus out of this editor.
+            if (inHomework && compact && gradesOverlayOpen && !allowingClose)
                 e.Cancel = true;
-                return;
-            }
-            if (!CommitCurrent())
-            {
-                e.Cancel = true;
-                return;
-            }
         };
         gradesSplit.PaneClosed += (_, _) =>
         {
-            if (keepGradesOnResize)
+            if (inHomework && compact && gradesOverlayOpen)
             {
-                DispatcherQueue.TryEnqueue(() => { if (keepGradesOnResize) gradesSplit.IsPaneOpen = true; });
+                DispatcherQueue.TryEnqueue(() => { if (inHomework && compact && gradesOverlayOpen) gradesSplit.IsPaneOpen = true; });
                 return;
             }
             if (inHomework && !gradesSplit.IsPaneOpen && savedPosition != null)
                 DispatcherQueue.TryEnqueue(RestorePassage);
         };
-        Shortcut(
-            VirtualKey.F,
-            VirtualKeyModifiers.Control,
-            () =>
-            {
-                studentSplit.IsPaneOpen = true;
-                search.Focus(FocusState.Keyboard);
-                search.SelectAll();
-            }
-        );
+        Shortcut(VirtualKey.F, VirtualKeyModifiers.Control, () => ShowStudents(true));
         Shortcut(VirtualKey.G, VirtualKeyModifiers.Control, ToggleGrades);
         root.AddHandler(
             UIElement.PointerPressedEvent,
@@ -268,10 +244,18 @@ internal sealed partial class MainWindow
                 {
                     if (keepGradesOnResize)
                         FinishResize();
-                    if (e.GetCurrentPoint(root).Properties.IsXButton1Pressed && inHomework)
+                    var pointer = e.GetCurrentPoint(root).Properties;
+                    if (pointer.IsXButton1Pressed && inHomework)
                     {
                         e.Handled = true;
                         Back();
+                    }
+                    else if (compact && gradesOverlayOpen && pointer.IsLeftButtonPressed
+                        && e.OriginalSource is DependencyObject target
+                        && Within(gradesSplit, target) && !Within(editorPane, target))
+                    {
+                        e.Handled = true;
+                        CloseGrades();
                     }
                 }
             ),
@@ -358,12 +342,7 @@ internal sealed partial class MainWindow
         bool wasCompact = compact;
         bool wasQueueOverlay = studentSplit.DisplayMode == SplitViewDisplayMode.Overlay;
         var focused = FocusManager.GetFocusedElement(root.XamlRoot) as DependencyObject;
-        bool insideGrades = false, insideScore = false;
-        for (var view = focused; view != null; view = VisualTreeHelper.GetParent(view))
-        {
-            if (view == lastSelection?.Box) insideScore = true;
-            if (view == editorPane) { insideGrades = true; break; }
-        }
+        bool insideGrades = Within(editorPane, focused);
         bool dirty = drafts.Keys.Any(k =>
             k.Gradebook == Book && k.Row == review.Selected && k.Homework == route
         );
@@ -376,11 +355,16 @@ internal sealed partial class MainWindow
             keepGradesOnResize = true;
             resizeFocus = insideGrades ? focused as Control : null;
             if (lastSelection is { } last && CurrentKey(activeCriterion) == last.Key
-                && (insideScore || (dirty && focused == null)))
+                && (Within(last.Box, focused) || (dirty && focused == null)))
                 resizeSelection = last;
         }
         if (!narrow)
+        {
+            gradesOverlayOpen = false;
             FinishResize();
+        }
+        else if (!wasCompact)
+            gradesOverlayOpen = keepGrades;
         studentSplit.DisplayMode = queueOverlay
             ? SplitViewDisplayMode.Overlay
             : SplitViewDisplayMode.Inline;
@@ -389,10 +373,7 @@ internal sealed partial class MainWindow
         gradesSplit.DisplayMode = narrow
             ? SplitViewDisplayMode.Overlay
             : SplitViewDisplayMode.Inline;
-        if (!narrow)
-            gradesSplit.IsPaneOpen = true;
-        else if (!wasCompact)
-            gradesSplit.IsPaneOpen = keepGrades;
+        gradesSplit.IsPaneOpen = !narrow || gradesOverlayOpen;
         editorPane.TabFocusNavigation = compact
             ? KeyboardNavigationMode.Cycle
             : KeyboardNavigationMode.Local;
@@ -401,6 +382,14 @@ internal sealed partial class MainWindow
             resizeTimer?.Stop();
             resizeTimer?.Start();
         }
+    }
+
+    static bool Within(DependencyObject ancestor, DependencyObject? element)
+    {
+        for (var view = element; view != null; view = VisualTreeHelper.GetParent(view))
+            if (view == ancestor)
+                return true;
+        return false;
     }
 
     void SavePassage()
@@ -425,6 +414,9 @@ internal sealed partial class MainWindow
             return;
         }
         SavePassage();
+        if (studentSplit.DisplayMode == SplitViewDisplayMode.Overlay)
+            studentSplit.IsPaneOpen = false;
+        gradesOverlayOpen = compact;
         gradesSplit.IsPaneOpen = true;
         if (fields.TryGetValue(activeCriterion, out var f))
             DispatcherQueue.TryEnqueue(() => f.Box.Focus(FocusState.Keyboard));
@@ -438,14 +430,34 @@ internal sealed partial class MainWindow
         resizeTimer?.Stop();
     }
 
-    void CloseGrades()
+    bool CloseGrades()
     {
         FinishResize();
         if (!CommitCurrent())
-            return;
+            return false;
+        gradesOverlayOpen = false;
         allowingClose = true;
         gradesSplit.IsPaneOpen = false;
         allowingClose = false;
+        return true;
+    }
+
+    void ShowStudents(bool focusSearch)
+    {
+        bool open = focusSearch || !studentSplit.IsPaneOpen;
+        if (open && compact && gradesOverlayOpen)
+        {
+            if (!CloseGrades())
+                return;
+            savedPosition = null;
+            returnElement = null;
+        }
+        studentSplit.IsPaneOpen = open;
+        if (focusSearch)
+        {
+            search.Focus(FocusState.Keyboard);
+            search.SelectAll();
+        }
     }
 
     void Back()

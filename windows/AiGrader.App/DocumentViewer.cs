@@ -470,7 +470,10 @@ internal sealed class DocumentViewer : Grid
     public void Restore(DocumentPosition p, Control? invoker)
     {
         if (File?.Id != p.File)
+        {
+            FocusPassage();
             return;
+        }
         zoom.Value = p.Zoom;
         if (preview.Content is Control control)
             control.Focus(FocusState.Keyboard);

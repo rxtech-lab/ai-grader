@@ -217,6 +217,7 @@ internal sealed partial class MainWindow : Window
     void LeaveHomework()
     {
         FinishResize();
+        gradesOverlayOpen = false;
         lastSelection = null;
         savedPosition = null;
         returnElement = null;

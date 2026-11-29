@@ -195,20 +195,25 @@ async function nativeExport(output){
     const script=`on run argv
       tell application "System Events" to tell (first application process whose unix id is (item 1 of argv as integer))
         set frontmost to true
-        keystroke "a" using command down
-        keystroke (item 3 of argv)
         keystroke "g" using {command down, shift down}
         delay 0.5
         keystroke (item 2 of argv)
         key code 36
       end tell
     end run`;
-    execFileSync("osascript",["-e",script,String(appPID),path.dirname(output),path.basename(output)],{timeout:9000});
+    execFileSync("osascript",["-e",script,String(appPID),path.dirname(output)],{timeout:9000});
     const targetFolder=path.basename(path.dirname(output));
     await until(()=>accessibility("value","where popup")===targetFolder || (!ax("where popup") && ax(targetFolder)),"selected folder in the native Save panel");
+    await control("focus","saveAsNameTextField");
+    await control("set","saveAsNameTextField",path.basename(output));
+    assert.equal(accessibility("value","saveAsNameTextField"),path.basename(output));
+    execFileSync("osascript",["-e",`tell application "System Events" to tell (first application process whose unix id is ${appPID}) to key code 48`]);
     await control("press","OKButton");
   }
-  const csv=await until(()=>fs.readFile(output,"utf8"),"the native Save dialog exported the gradebook");
+  const csv=await until(async()=>{
+    try {return await fs.readFile(output,"utf8");}
+    catch (error){throw Error(error.message+"; CSV files in the selected folder: "+(await fs.readdir(path.dirname(output))).filter(name=>name.endsWith(".csv")).join(", "));}
+  },"the native Save dialog exported the gradebook");
   assert.match(csv,/^002,Bo Beta,8,10,8,10,8$/m);
   console.log("The native export dialog wrote Bo’s saved 8/10 and criterion score to the selected CSV.");
 }

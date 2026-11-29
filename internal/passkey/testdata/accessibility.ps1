@@ -12,12 +12,19 @@ if ($Action -eq 'saveFile') {
         Where-Object { $_.Current.Name -match '^Save( As)?$' })
     foreach ($dialog in $dialogs) {
         $items = $dialog.FindAll($scope::Descendants,$any)
-        $name = $items | Where-Object { $_.Current.ControlType -eq [System.Windows.Automation.ControlType]::Edit -and ($_.Current.Name -match '^File name' -or $_.Current.AutomationId -eq '1001') } | Select-Object -First 1
-        $save = $items | Where-Object { $_.Current.ControlType -eq [System.Windows.Automation.ControlType]::Button -and $_.Current.Name -eq 'Save' } | Select-Object -First 1
-        if ($name -and $save) {
-            $name.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).SetValue($Control)
-            $save.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
-            'true';return
+        $fileNameHost = $items | Where-Object { $_.Current.AutomationId -eq 'FileNameControlHost' } | Select-Object -First 1
+        $save = $items | Where-Object { $_.Current.AutomationId -eq '1' -and $_.Current.Name.TrimStart('&') -eq 'Save' } | Select-Object -First 1
+        if ($fileNameHost -and $save) {
+            $edits = @($fileNameHost.FindAll($scope::Descendants,$any)) + @($fileNameHost)
+            foreach ($edit in $edits) {
+                $valuePattern = $null
+                if (!$edit.TryGetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern,[ref]$valuePattern) -or $valuePattern.Current.IsReadOnly) { continue }
+                $valuePattern.SetValue($Control)
+                $invoke = $null
+                if ($save.TryGetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern,[ref]$invoke)) { $invoke.Invoke() }
+                else { $save.GetCurrentPattern([System.Windows.Automation.LegacyIAccessiblePattern]::Pattern).DoDefaultAction() }
+                'true';return
+            }
         }
     }
     'false';return
