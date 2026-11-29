@@ -121,7 +121,7 @@ jobs:
         shell: pwsh
         run: ./scripts/build-windows.ps1
       - name: Install and launch the test-signed app
-        shell: pwsh
+        shell: powershell
         run: |
           Import-Certificate -FilePath dist/windows/AI-Grader-Development.cer -CertStoreLocation Cert:/LocalMachine/TrustedPeople
           Add-AppxPackage (Get-ChildItem dist/windows/*.msix).FullName
@@ -131,3 +131,6 @@ jobs:
         with:
           name: AI-Grader-Windows-x64
           path: dist/windows/
+      - name: Exercise installed upgrade, passkey, grading and annotation recovery
+        shell: pwsh
+        run: ./scripts/test-packaged-passkey.ps1

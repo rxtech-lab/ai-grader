@@ -117,18 +117,27 @@ internal sealed partial class MainWindow : Window
         db=await api.SendAsync<DatabaseState>("/api/database");
         if(db.State!="Ready"){
             var panel=Stack(); panel.Margin=new Thickness(24);
-            panel.Children.Add(Label(db.State)); panel.Children.Add(Button("Continue with Passkey",Unlock)); panel.Children.Add(Button("Database Settings…",DatabaseDialog));Display(panel);
+            var unlock=Button("Continue with Passkey",Unlock);
+            AutomationProperties.SetAutomationId(unlock,"unlock-gradebook");
+            panel.Children.Add(Label(db.State));panel.Children.Add(unlock);panel.Children.Add(Button("Database Settings…",DatabaseDialog));Display(panel);
             return;
         }
         var catalog=await api.SendAsync<Catalog>("/api/classes",generation:Gen);
         nav.MenuItems.Clear(); nav.IsPaneVisible=true;
-        foreach(var c in catalog.Classes) nav.MenuItems.Add(new NavigationViewItem{Content=c.Label,Tag=c.Id});
+        foreach(var c in catalog.Classes) {
+            var item=new NavigationViewItem{Content=c.Label,Tag=c.Id};
+            AutomationProperties.SetAutomationId(item,"class-"+c.Id);
+            nav.MenuItems.Add(item);
+        }
         if(catalog.Legacy.Length>0)nav.MenuItems.Add(new NavigationViewItem{Content="Unassigned",Tag=0L});
         foreach(var name in new[]{"New Class","Database","Assistant","Export Assistant","Recycle Bin","Containers"})nav.MenuItems.Add(new NavigationViewItem{Content=name,Tag=name});
         if(catalog.Classes.Length>0)await OpenClass(catalog.Classes.FirstOrDefault(c=>c.Id==course)?.Id ?? catalog.Classes[0].Id);
         else if(catalog.Legacy.Length>0)await OpenClass(0);
         else Display(Button("New Class…",()=>ClassDialog(false)));
-        foreach(var edit in Journal.Pending(Book))await Deliver(edit);
+        foreach(var edit in Journal.Pending(Book)) {
+            try {await Deliver(edit);}
+            catch(Exception e) {await Error(new IOException($"Pending annotation for {edit.Edit.StudentId}: {e.Message}",e));}
+        }
     }
     async Task Unlock()
     {
@@ -155,7 +164,14 @@ internal sealed partial class MainWindow : Window
         var bar=new CommandBar(); panel.Children.Add(bar);
         Command(bar,"Roster",RosterDialog);Command(bar,"Edit Class",()=>ClassDialog(true));Command(bar,"New Homework",()=>Rubric(null));
         Command(bar,"Import Homework",async()=>{var p=await Pick();if(p!=null){await Action($"/api/classes/{id}/homeworks/import",new{path=p});await OpenClass(id);}});
-        foreach(var hw in hws)panel.Children.Add(Button(hw.Name,()=>OpenHomework(hw)));
+        foreach(var hw in hws){
+            var item=Button(hw.Name,()=>OpenHomework(hw));AutomationProperties.SetAutomationId(item,"homework-"+hw.Id);panel.Children.Add(item);
+        }
+        if(id>0) Command(bar,"Delete Class",async()=>{
+            if(await Confirm("Delete Class?","Move this class and its homework to the recycle bin?","Delete")){
+                await Action($"/api/classes/{id}",null,HttpMethod.Delete,true);await DatabaseHome();
+            }
+        });
         Display(new ScrollViewer{Content=panel});
     }
     async Task OpenHomework(Homework hw)

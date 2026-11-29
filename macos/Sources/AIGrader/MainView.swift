@@ -128,8 +128,35 @@ struct MainView: View {
             Menu("Admin") { ForEach([Editor.database,.assistant,.exportChat,.containers,.bin,.release],id:\.self) { e in Button(e.rawValue+"…") { model.sheet = e } } }
         }
         .safeAreaInset(edge:.bottom) { if let offline = model.offline { Text("Reconnecting · "+offline).font(.caption).padding(4) } }
-        .focusedSceneValue(\.studentActions,StudentActions(move:{ d in if let id = model.review.neighbor(d) { model.selectRow(id) } },inspector:{model.showGrades.toggle()},grades:{model.showGrades = true},submission:{model.showGrades = false},grade:{model.grade()}))
+        .background(StudentKeys(move:moveStudent))
+        .focusedSceneValue(\.studentActions,StudentActions(move:moveStudent,inspector:{model.showGrades.toggle()},grades:{model.showGrades = true},submission:{model.showGrades = false},grade:{model.grade()}))
     }
+    private func moveStudent(_ delta:Int) {
+        if let id = model.review.neighbor(delta) { model.selectRow(id) }
+    }
+}
+// The AppKit field editor consumes arrow keys before SwiftUI's menu shortcuts.
+// Route those events through the same action as the current window's Student menu.
+private struct StudentKeys: NSViewRepresentable {
+    let move:(Int)->Void
+    final class View:NSView {
+        var move:((Int)->Void)?
+        var monitor:Any?
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            if let monitor { NSEvent.removeMonitor(monitor); self.monitor = nil }
+            guard window != nil else {return}
+            monitor = NSEvent.addLocalMonitorForEvents(matching:.keyDown) { [weak self] event in
+                guard let self, let window = self.window, event.window === window, window.attachedSheet == nil,
+                      event.modifierFlags.intersection([.option,.command,.control,.shift]) == [.option,.command],
+                      event.keyCode == 125 || event.keyCode == 126 else { return event }
+                self.move?(event.keyCode == 125 ? 1 : -1); return nil
+            }
+        }
+        deinit { if let monitor { NSEvent.removeMonitor(monitor) } }
+    }
+    func makeNSView(context:Context)->View { View() }
+    func updateNSView(_ view:View,context:Context){view.move = move}
 }
 struct GradesView: View {
     @ObservedObject var model: Workspace
@@ -148,8 +175,8 @@ struct GradesView: View {
                                 Text(q.title).font(.headline)
                                 HStack {
                                     TextField("Score",text:Binding(get:{model.scoreText(i)},set:{model.drafts[key] = Draft($0)}))
-                                        .accessibilityLabel("\(q.title) score").focused($focused,equals:i)
-                                        .disabled(row.record < 0 || model.review.jobs[row.queue]?.active == true)
+                                        .accessibilityLabel("\(q.title) score").accessibilityIdentifier("score-\(row.id)-\(i)").focused($focused,equals:i)
+                                        .disabled(row.record < 0 || (model.review.jobs[row.queue]?.active == true && model.drafts[key] == nil))
                                         .onSubmit { _ = model.submit(key); focused = i }.frame(maxWidth:90)
                                     Text("/ \(q.totalPoints.formatted())")
                                 }

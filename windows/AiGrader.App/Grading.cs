@@ -84,6 +84,9 @@ internal sealed partial class MainWindow
         search.TextChanged+=(_,_)=>{review.Search=search.Text;UpdateList();};
         filter.SelectionChanged+=(_,_)=>{review.Filter=(QueueFilter)filter.SelectedIndex;UpdateList();};
         students.SelectionChanged+=(_,_)=>{if(!refreshing && students.SelectedItem is Row r)Select(r.Id,false);};
+        students.ContainerContentChanging+=(_,e)=>{
+            if(!e.InRecycleQueue && e.Item is Row row)AutomationProperties.SetAutomationId(e.ItemContainer,"student-"+row.Id);
+        };
         root.SizeChanged+=(_,e)=>{if(inHomework)Layout(e.NewSize.Width);};
         gradesSplit.PaneClosing+=(_,e)=>{
             if(!inHomework || !compact || allowingClose)return;
@@ -202,11 +205,12 @@ internal sealed partial class MainWindow
     void UpdateFields()
     {
         if(review.Session is not {} session || review.Current is not {} row)return;
-        var identity=route+row.Id+string.Join("|",session.Homework.Questions.Select(q=>q.Title+q.TotalPoints));
+        var identity=JsonSerializer.Serialize(new{Book,route,row.Id,session.Homework.Questions});
         if(identity!=currentFields){
             currentFields=identity;fields.Clear();gradesPanel.Children.Clear();
             foreach(var (q,i) in session.Homework.Questions.Select((q,i)=>(q,i))){
                 var box=new TextBox{Header=$"{q.Title} / {q.TotalPoints}"};
+                AutomationProperties.SetAutomationId(box,$"score-{row.Id}-{i}");
                 var error=Label("");AutomationProperties.SetLiveSetting(error,AutomationLiveSetting.Assertive);
                 gradesPanel.Children.Add(box);gradesPanel.Children.Add(error);fields[i]=(box,error);
                 var key=CurrentKey(i)!;
@@ -222,7 +226,7 @@ internal sealed partial class MainWindow
             var text=draft?.Raw??grades.FirstOrDefault(g=>g.Index==i)?.Score.ToString()??"";
             if(f.Box.Text!=text)f.Box.Text=text;
             f.Error.Text=draft?.Error??"";
-            f.Box.IsEnabled=row.Record>=0 && review.Jobs.GetValueOrDefault(row.Queue)?.Status is not ("grading" or "canceling");
+            f.Box.IsEnabled=row.Record>=0 && (draft!=null || review.Jobs.GetValueOrDefault(row.Queue)?.Status is not ("grading" or "canceling"));
         }
         refreshing=false;
     }

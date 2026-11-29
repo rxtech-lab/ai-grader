@@ -7,8 +7,8 @@ import (
 	"encoding/xml"
 	"errors"
 	"fmt"
+	"github.com/sirily11/ai-grader/internal/localfs"
 	"io"
-	"net/url"
 	"os"
 	"os/exec"
 	"path"
@@ -62,11 +62,7 @@ func DocumentPDF(ctx context.Context, src, name, dir string) (string, error) {
 	if err := errors.Join(err, out.Close()); err != nil {
 		return "", err
 	}
-	profilePath := filepath.ToSlash(filepath.Join(dir, "profile"))
-	if !strings.HasPrefix(profilePath, "/") {
-		profilePath = "/" + profilePath
-	}
-	profile := url.URL{Scheme: "file", Path: filepath.ToSlash(profilePath)}
+	profile := localfs.FileURL(filepath.Join(dir, "profile"))
 	cmd := exec.CommandContext(ctx, office, "-env:UserInstallation="+profile.String(),
 		"--headless", "--convert-to", "pdf", "--outdir", dir, staged)
 	if err := cmd.Run(); err != nil {

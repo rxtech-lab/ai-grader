@@ -7,6 +7,7 @@ const {spawn,execFileSync} = require("node:child_process");
 const {once} = require("node:events");
 const {chromium} = require(process.env.PLAYWRIGHT_MODULE || "playwright");
 const [dir,binary,service] = process.argv.slice(2);
+const windows=process.platform==="win32";
 const support=path.join(dir,"support");
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
 let app,cli,browser,page,origin;
@@ -20,11 +21,15 @@ async function until(check,label,ms=20000){
   throw Error("Timed out: "+label+(last?" ("+last.message+")":""));
 }
 async function file(name){return until(()=>fs.readFile(path.join(dir,name),"utf8"),name);}
-function accessibility(action, name="") {
-  return execFileSync(path.join(dir, "accessibility"), [String(app.pid), action, name], {encoding:"utf8", timeout:5000}).trim();
+function accessibility(action, name="", ...values) {
+  if(windows) return execFileSync("powershell.exe",["-NoProfile","-NonInteractive","-ExecutionPolicy","Bypass","-File",path.join(__dirname,"accessibility.ps1"),String(app.pid),action,name,...values],{encoding:"utf8",timeout:9000}).trim();
+  return execFileSync(path.join(dir, "accessibility"), [String(app.pid), action, name,...values], {encoding:"utf8", timeout:5000}).trim();
 }
 function ax(name, press=false) {
   return accessibility(press ? "press" : "exists", name) === "true";
+}
+async function control(action, name, ...values) {
+  return until(() => accessibility(action, name, ...values) === "true", action+" "+name);
 }
 async function nativeUnlock(){
   await fs.rm(path.join(dir,"handoff"),{force:true});await fs.rm(path.join(dir,"delivered"),{force:true});
@@ -64,27 +69,48 @@ async function test(){
   for(const id of ["Ada_001","Bo_002","Cam_003"])await fs.writeFile(path.join(handins,id+".txt"),"🙂\r\nanswer answer");
   await request("POST",hw+"/source",{path:handins});await request("POST",hw+"/score",{studentId:"002",index:0,score:10});
   const closed=once(cli,"exit");cli.kill();await closed;cli=null;
-  const plist=path.join(path.dirname(binary),"../Info.plist");
-  const value=k=>execFileSync("plutil",["-extract",k,"raw","-o","-",plist],{encoding:"utf8"}).trim();
-  app=spawn(binary,["--data-dir",support,"-AcknowledgedNotes."+value("GraderVersion")+"."+value("CFBundleVersion"),"YES"],{cwd:dir,env:{...process.env,GRADER_PROBE_DIR:dir},stdio:"ignore"});
+  const args=["--data-dir",support];
+  if(!windows){
+    const plist=path.join(path.dirname(binary),"../Info.plist");
+    const value=k=>execFileSync("plutil",["-extract",k,"raw","-o","-",plist],{encoding:"utf8"}).trim();
+    args.push("-AcknowledgedNotes."+value("GraderVersion")+"."+value("CFBundleVersion"),"YES");
+  }
+  app=spawn(binary,args,{cwd:dir,env:{...process.env,GRADER_PROBE_DIR:dir},stdio:["ignore","ignore","inherit"]});
+  app.on("exit",(code,signal)=>console.log("Test desktop exited",code??signal));
   origin=await file("origin");await nativeUnlock();
   await until(()=>ax("homework-proof",true),"native homework");
+  if(windows && !ax("student-002"))await control("press","Students");
   await until(()=>ax("student-002"),"Bo in native queue");
-  console.log("Native SwiftUI opened the existing passkey vault, class 1, and student 002 through a system-browser handoff.");
-  const snap=await request("GET",hw), db=await request("GET","/api/database");
-  const row=snap.rows.find(r=>r.id==="002"), f=snap.files.find(f=>f.submission===row.submission);
-  // Persist the same wire record as the native editor, then interrupt the request.
+  console.log("The native app opened the existing passkey vault, class 1, and student 002 through a system-browser handoff.");
+  if(windows)await control("press","Queue filter");
+  await control("press","To grade");
+  await control("focus","score-001-0");
+  await control("set","score-001-0","7");
+  await control("key","next");
+  await control("focused","score-003-0");
+  await until(async()=>(await request("GET",hw)).records.find(r=>r.student.studentId==="001").grades[0]?.score===7,"Ada's saved score");
+  await until(()=>!ax("student-001"),"release Ada's row pin");
+  console.log("Advancing from Ada's score field saved 7, skipped Bo and focused Cam's matching criterion.");
   for(const stage of ["before","after"]){
-    await request("POST",hw+"/score",{studentId:"002",index:0,score:10});
-    const operationId=require("node:crypto").randomUUID();
-    const edit={operationId,gradebookId:db.gradebookId,studentId:"002",index:0,position:-1,adjustScore:true,annotation:{file:f.key,page:1,quote:"answer",textStart:3,note:stage,deducted:2}};
-    const journal=path.join(support,"Pending Reviews");await fs.mkdir(journal,{recursive:true,mode:0o700});
-    await fs.writeFile(path.join(journal,operationId),JSON.stringify({route:hw,edit}),{mode:0o600});
+    if(!windows || !ax("score-003-0") && !ax("score-002-0"))await control("press","homework-proof");
+    if(windows){
+      if(!ax("Queue filter"))await control("press","Students");
+      await control("press","Queue filter");
+    }
+    await control("press","All");
+    await control("select","student-002");
+    await control("focus","score-002-0");await control("set","score-002-0","10");await control("key","return");
+    if(!windows)await control("press","mark-selection");
+    await control("focus","submission-passage");await control("range","submission-passage","3","6");
+    if(windows)await control("press","mark-selection");else await control("key","return");
+    await control("focus","annotation-comment");await control("set","annotation-comment",stage);
+    await control("focus","annotation-deduction");await control("set","annotation-deduction","2");
+    await control("press","adjust-score");
     await fs.writeFile(path.join(dir,"crash-at"),stage);await fs.rm(path.join(dir,"origin"),{force:true});
-    await assert.rejects(request("POST",hw+"/annotation",edit));
+    await control("press","Save");
     await until(()=>ax("Restart Service",true),"restart after "+stage);
     origin=await file("origin");await nativeUnlock();
-    await until(async()=>!(await fs.readdir(journal)).includes(operationId),"native edit replay");
+    await until(async()=>(await fs.readdir(path.join(support,"Pending Reviews"))).length===0,"native edit replay");
     const saved=(await request("GET",hw)).records.find(r=>r.student.studentId==="002").grades[0];
     assert.equal(saved.score,8);assert.equal(saved.annotations.filter(m=>m.note===stage).length,1);assert.equal(saved.annotations.at(-1).textStart,3);
     const out=path.join(dir,stage+".csv");await request("POST",hw+"/export",{path:out,gradedOnly:true});

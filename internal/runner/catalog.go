@@ -7,7 +7,6 @@ import (
 	"database/sql"
 	"encoding/hex"
 	"errors"
-	"net/url"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -281,7 +280,9 @@ func openCatalog(dir string) (*sql.DB, error) {
 	if err := f.Close(); err != nil {
 		return nil, err
 	}
-	db, err := sql.Open("sqlite", (&url.URL{Scheme: "file", Path: filepath.ToSlash(p), RawQuery: "_pragma=synchronous(FULL)&_pragma=fullfsync(ON)&_pragma=foreign_keys(ON)"}).String())
+	uri := localfs.FileURL(p)
+	uri.RawQuery = "_pragma=synchronous(FULL)&_pragma=fullfsync(ON)&_pragma=foreign_keys(ON)"
+	db, err := sql.Open("sqlite", uri.String())
 	if err != nil {
 		return nil, err
 	}

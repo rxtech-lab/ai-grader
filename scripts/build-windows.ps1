@@ -1,5 +1,5 @@
 [CmdletBinding()]
-param([string]$Output, [string]$BuildRecord, [string]$CertificateThumbprint)
+param([string]$Output, [string]$BuildRecord, [string]$CertificateThumbprint, [switch]$RecoveryTest)
 $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot
 if (!$Output) { $Output = Join-Path $root 'dist/windows' }
@@ -20,11 +20,13 @@ try {
         Check 'Read build record'
     }
     $build = [long](Get-Content $BuildRecord -Raw | ConvertFrom-Json).build
+    if ($RecoveryTest) { $build++ }
     if ($build -lt 0 -or $build -ge 281474976710656) { throw 'Build counter exceeds the MSIX version range.' }
     $version = "1.$(($build -shr 32) -band 65535).$(($build -shr 16) -band 65535).$($build -band 65535)"
     $service = Join-Path $scratch 'grader-service.exe'
     $gitBash = Join-Path (Split-Path (Split-Path (Get-Command git).Source)) 'bin/bash.exe'
-    & $gitBash scripts/build-service.sh windows amd64 $service $BuildRecord
+    if ($RecoveryTest) { go build -tags grader_fault_test -o $service ./internal/passkey/testdata/probe }
+    else { & $gitBash scripts/build-service.sh windows amd64 $service $BuildRecord }
     Check 'Build Windows grading service'
     foreach ($name in 'AiGrader.App','AiGrader.Core') {
         $dest = Join-Path $scratch $name

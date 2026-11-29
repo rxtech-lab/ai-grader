@@ -33,9 +33,9 @@ struct MarkEditor: View {
             Form {
                 Text(selection.mark.quote ?? "Page \(selection.mark.page)")
                 Picker("Criterion",selection:$criterion) { ForEach(Array((model.review.session?.homework.questions ?? []).enumerated()),id:\.offset) { i,q in Text(q.title).tag(i) } }.disabled(selection.position >= 0)
-                TextField("Comment",text:$note,axis:.vertical)
-                TextField("Deduction",text:$points)
-                Toggle("Adjust the saved score",isOn:$adjust)
+                TextField("Comment",text:$note,axis:.vertical).accessibilityIdentifier("annotation-comment")
+                TextField("Deduction",text:$points).accessibilityIdentifier("annotation-deduction")
+                Toggle("Adjust the saved score",isOn:$adjust).accessibilityIdentifier("adjust-score")
             }.formStyle(.grouped).disabled(pending != nil)
             if !error.isEmpty { Text(error).foregroundStyle(.red) }
             HStack {

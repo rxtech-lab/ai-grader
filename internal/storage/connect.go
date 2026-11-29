@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/lib/pq"
+	"github.com/sirily11/ai-grader/internal/localfs"
 	"github.com/sirily11/ai-grader/internal/vault"
 	"github.com/tursodatabase/libsql-client-go/libsql"
 
@@ -124,7 +125,9 @@ func connect(ctx context.Context, p vault.Profile, readOnly bool) (*Store, error
 			values.Set("mode", "ro")
 			values.Add("_pragma", "query_only(1)")
 		}
-		dsn := (&url.URL{Scheme: "file", Path: filepath.ToSlash(path), RawQuery: values.Encode()}).String()
+		uri := localfs.FileURL(path)
+		uri.RawQuery = values.Encode()
+		dsn := uri.String()
 		db, err = sql.Open("sqlite", dsn)
 		if err == nil {
 			db.SetMaxOpenConns(1)

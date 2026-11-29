@@ -200,6 +200,9 @@ internal sealed partial class MainWindow
             p.Children.Add(Label(mark.Quote??$"Page {mark.Page}"));var note=Field(p,"Comment",mark.Note);
             var points=new NumberBox{Header="Deduction",Value=mark.Deducted??0};p.Children.Add(points);
             var adjust=new CheckBox{Content="Adjust the saved score"};p.Children.Add(adjust);
+            Microsoft.UI.Xaml.Automation.AutomationProperties.SetAutomationId(note,"annotation-comment");
+            Microsoft.UI.Xaml.Automation.AutomationProperties.SetAutomationId(points,"annotation-deduction");
+            Microsoft.UI.Xaml.Automation.AutomationProperties.SetAutomationId(adjust,"adjust-score");
             var d=Dialog(position<0?"Add Annotation":"Edit Annotation",p,"Cancel");d.PrimaryButtonText="Save";if(position>=0)d.SecondaryButtonText="Delete…";
             var answer=await d.ShowAsync();if(answer==ContentDialogResult.None)return;
             bool delete=answer==ContentDialogResult.Secondary;

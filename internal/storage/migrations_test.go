@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"flag"
+	"github.com/sirily11/ai-grader/internal/localfs"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -345,7 +346,9 @@ func TestReadOnlyProbeDeadline(t *testing.T) {
 
 func TestExplicitSQLiteCLIModes(t *testing.T) {
 	file := filepath.Join(t.TempDir(), "fixture.db")
-	uri := (&url.URL{Scheme: "file", Path: file, RawQuery: "mode=rwc"}).String()
+	location := localfs.FileURL(file)
+	location.RawQuery = "mode=rwc"
+	uri := location.String()
 	for _, name := range []string{":memory:", "file:fixture?mode=memory&cache=shared", uri} {
 		s, versions, err := ActivateSQLiteCLI(t.Context(), name)
 		if err != nil || len(versions) != currentVersion {

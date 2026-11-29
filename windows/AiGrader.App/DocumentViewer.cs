@@ -42,6 +42,7 @@ internal sealed class DocumentViewer : Grid
         SetRow(preview,1);Children.Add(preview);
         AutomationProperties.SetName(files,"Submission file");AutomationProperties.SetName(zoom,"Zoom");
         AutomationProperties.SetName(text,"Submission passage");AutomationProperties.SetName(pages,"Submission pages");
+        AutomationProperties.SetAutomationId(text,"submission-passage");AutomationProperties.SetAutomationId(add,"mark-selection");
         files.SelectionChanged+=async(_,_)=>await Load();
         passages.Checked+=async(_,_)=>await Load();passages.Unchecked+=async(_,_)=>await Load();
         add.Click+=async(_,_)=>{

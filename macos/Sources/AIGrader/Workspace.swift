@@ -104,6 +104,8 @@ final class Workspace: ObservableObject {
             defer { waiting = false; handoff = nil }
             do {
                 try await client.unlock { url in await MainActor.run { NSWorkspace.shared.open(url) } }
+                NSApp.activate(ignoringOtherApps: true)
+                NSApp.mainWindow?.makeKeyAndOrderFront(nil)
                 try await refreshDatabase()
                 if let key = state?.active, state?.state != "Ready" { try await activate(["key":key]) }
                 else if state?.state != "Ready" { sheet = .database }

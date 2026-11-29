@@ -30,7 +30,7 @@ struct SubmissionView: View {
                     Picker("File",selection:Binding(get:{file?.id ?? -1},set:{fileID = $0})) {ForEach(files) {Text($0.name).tag($0.id)}}.labelsHidden()
                     if f.kind == "document" { Toggle("Passages",isOn:$passage).toggleStyle(.button) }
                     if ["pdf","document","text"].contains(f.kind) {
-                        Toggle("Mark",isOn:$marking).toggleStyle(.button).disabled(model.review.current?.record == -1)
+                        Toggle("Mark",isOn:$marking).toggleStyle(.button).accessibilityIdentifier("mark-selection").disabled(model.review.current?.record == -1)
                     }
                     if f.kind == "pdf" || f.kind == "document" {
                         Button { export(f) } label:{ Label("Save Annotated PDF…",systemImage:"square.and.arrow.down") }.labelStyle(.iconOnly)
@@ -155,6 +155,8 @@ private struct NativeText: NSViewRepresentable {
     let select:(String,Int)->Void
     func makeNSView(context:Context) -> NSScrollView {
         let scroll = NSScrollView(); let t = PassageView()
+        t.setAccessibilityIdentifier("submission-passage")
+        t.setAccessibilityLabel("Submission passage")
         t.isEditable = false; t.isSelectable = true; t.isVerticallyResizable = true; t.autoresizingMask = [.width]
         t.textContainer?.widthTracksTextView = true; t.font = .systemFont(ofSize:15); t.textContainerInset = NSSize(width:14,height:12)
         scroll.hasVerticalScroller = true; scroll.documentView = t; return scroll

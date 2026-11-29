@@ -12,6 +12,8 @@ The embedded build record contains the version, full source commit, channel, bui
 
 ## Configure distribution
 
+The x64 Windows prototype has a separate local test-signing build. From a Visual Studio Developer PowerShell prompt, run `./scripts/build-windows.ps1`. Supply `-BuildRecord` to package a particular build and `-CertificateThumbprint` to select an existing prototype signing certificate. The package maps the build counter to the last three components of its four-part version. For an upgrade test, install two ascending builds signed by the same certificate. The Windows CI artifact contains the MSIX and the public test certificate.
+
 The private `rxtech-lab/ai-grader` repository holds the tagged source and GitHub Releases. Its public GitHub Pages site serves the signed update feed and downloads. The desktop app fetches them without GitHub credentials. The stable feed is [AI Grader’s appcast](https://rxtech-lab.github.io/ai-grader/appcast.xml).
 
 The repository’s Pages publishing source is **GitHub Actions**. The publication workflow uploads a freshly assembled site containing the signed release files. It verifies the repository is private and Pages is public before staging. The versioned download path is `/ai-grader/releases/<tag>/` on `rxtech-lab.github.io`.
