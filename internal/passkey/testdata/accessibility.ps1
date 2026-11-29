@@ -7,12 +7,13 @@ $window = [System.Windows.Automation.AutomationElement]::RootElement.FindFirst(
 if (!$window) { 'false'; return }
 if ($Action -eq 'resize') {
     Add-Type -TypeDefinition 'using System; using System.Runtime.InteropServices; public static class GraderWindow { [DllImport("user32")] public static extern uint GetDpiForWindow(IntPtr hwnd); [DllImport("user32")] public static extern bool SetWindowPos(IntPtr hwnd, IntPtr top, int x, int y, int w, int h, uint flags); }'
+    $null = [GraderWindow]::SetThreadDpiAwarenessContext([IntPtr](-4))
     $handle = [IntPtr]$window.Current.NativeWindowHandle
     $scale = [GraderWindow]::GetDpiForWindow($handle) / 96.0
     if (![GraderWindow]::SetWindowPos($handle,[IntPtr]::Zero,0,0,[int]([double]$Control*$scale),[int](730*$scale),6)) { throw 'Window resize failed' }
     "scale=$scale";return
 }
-if ($Action -eq 'key') {
+if ($Action -in 'key','selectedText') {
     Add-Type -TypeDefinition @'
 using System;
 using System.ComponentModel;
@@ -43,6 +44,21 @@ public static class GraderKeyboard {
     }
 }
 '@
+    if ($Action -eq 'selectedText') {
+        $previous = [Windows.Forms.Clipboard]::GetDataObject()
+        try {
+            [Windows.Forms.Clipboard]::Clear()
+            if (![GraderKeyboard]::Send([IntPtr]$window.Current.NativeWindowHandle,[byte[]]@(17,67))) { return }
+            for ($i=0; $i -lt 12; $i++) {
+                if ([Windows.Forms.Clipboard]::ContainsText()) { [Windows.Forms.Clipboard]::GetText(); return }
+                Start-Sleep -Milliseconds 50
+            }
+        } finally {
+            if ($previous) { [Windows.Forms.Clipboard]::SetDataObject($previous,$true) }
+            else { [Windows.Forms.Clipboard]::Clear() }
+        }
+        return
+    }
     $keys = @{next=@(17,18,40);previous=@(17,18,38);return=@(13);grades=@(17,71);escape=@(27);back=@(18,37);search=@(17,70);quit=@(18,115)}
     if (![GraderKeyboard]::Send([IntPtr]$window.Current.NativeWindowHandle,[byte[]]$keys[$Control])) { 'false'; return }
     'true'; return
@@ -55,7 +71,13 @@ if (!$e) { 'false'; return }
 switch ($Action) {
     'focused' { $e.Current.HasKeyboardFocus.ToString().ToLowerInvariant(); return }
     'value' { $e.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).Current.Value;return }
-    'focus' { $e.SetFocus() }
+    'focus' {
+        if (!$e.Current.IsKeyboardFocusable) {
+            $child = $e.FindFirst([System.Windows.Automation.TreeScope]::Descendants,[System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::IsKeyboardFocusableProperty,$true))
+            if (!$child) { 'false'; return }
+            $child.SetFocus()
+        } else { $e.SetFocus() }
+    }
     'set' {
         $pattern = $null
         if ($e.TryGetCurrentPattern([System.Windows.Automation.RangeValuePattern]::Pattern,[ref]$pattern)) { $pattern.SetValue([double]$Value) }
@@ -72,7 +94,6 @@ switch ($Action) {
         }
         $range.Select()
     }
-    'selectedText' { $e.GetCurrentPattern([System.Windows.Automation.TextPattern]::Pattern).GetSelection()[0].GetText(-1);return }
     'press' {
         $pattern = $null
         if ($e.TryGetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern,[ref]$pattern)) { $pattern.Invoke() }

@@ -60,6 +60,10 @@ jobs:
           scripts/release/fetch-sparkle.sh "$SPARKLE_DIR"
           python3 -B scripts/release/test-gate.py
           make desktop ARCHS='arm64 x86_64'
+          for binary in "$APP_OUT/Contents/MacOS/AI Grader" "$APP_OUT/Contents/MacOS/grader-service"; do
+            lipo -verify_arch x86_64 arm64 "$binary"
+          done
+          codesign --verify --deep --strict "$APP_OUT"
           python3 scripts/test-packaged-assets.py "$APP_OUT"
           test "$(plutil -extract SUFeedURL raw -o - "$APP_OUT/Contents/Info.plist")" = "https://${GITHUB_REPOSITORY%/*}.github.io/${GITHUB_REPOSITORY#*/}/appcast.xml"
           "$APP_OUT/Contents/MacOS/AI Grader" --build-info > "$RUNNER_TEMP/actual.json"

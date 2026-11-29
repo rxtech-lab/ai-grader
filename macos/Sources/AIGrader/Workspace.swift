@@ -88,6 +88,9 @@ final class Workspace: ObservableObject {
     stop()
     connectionEnded = true
     status = reason
+    NSApp.activate(ignoringOtherApps: true)
+    let window = NSApp.mainWindow ?? NSApp.windows.first { $0.canBecomeMain && !$0.isSheet }
+    window?.makeKeyAndOrderFront(nil)
     state = nil
     sheet = nil
     waiting = false

@@ -73,6 +73,12 @@ async function windowsAppearanceChecks(hw) {
 async function windowsResizeChecks(hw) {
   accessibility("resize","1350");
   await control("select","student-002");
+  accessibility("resize","1000");
+  await until(()=>!ax("student-002"),"queue moves to the medium-width overlay");
+  await control("exists","score-002-0");await control("key","search");await control("focused","Search students");
+  await control("exists","student-002");await control("key","back");
+  accessibility("resize","1350");
+  await control("exists","student-002");
   await control("focus","submission-passage");await control("range","submission-passage","3","6");
   await control("focus","score-002-0");await control("set","score-002-0","09.5");await control("range","score-002-0","1","2");
   const selection=accessibility("selectedText","score-002-0");
@@ -110,6 +116,54 @@ async function request(method,url,payload){
     const res=await fetch(url,{method,headers:{"Content-Type":"application/json","X-Grader-Session":await localSession(),"X-Grader-Generation":state.generation},body:payload===undefined?undefined:JSON.stringify(payload)});
     if(!res.ok)throw Error(await res.text());return res.json();
   },{method,url,payload});
+}
+async function documentChecks(hw,student){
+  const {PDFDocument,PDFName,PDFDict,PDFRawStream,degrees}=require("../../input/third_party/pdf-lib/pdf-lib.min.js");
+  const fixture=require("../../input/testdata/review-rotations.json");
+  const folder=path.join(dir,"Reviewed pages 文檔");
+  await fs.mkdir(folder);
+  const pdf=await PDFDocument.create();
+  for(const {rotation} of fixture.pages){
+    const sheet=pdf.addPage([300,400]);
+    sheet.setCropBox(...fixture.crop);sheet.setRotation(degrees(rotation));
+  }
+  const person={ "001":"Ada","002":"Bo","003":"Cam" }[student];
+  await fs.writeFile(path.join(folder,person+"_"+student+"_a.pdf"),await pdf.save());
+  await fs.copyFile(path.join(__dirname,"../../viewer/testdata/illustrated-table.docx"),path.join(folder,person+"_"+student+"_b.docx"));
+  await request("POST",hw+"/source",{path:folder});
+  const session=await request("GET",hw),db=await request("GET","/api/database");
+  const owner=session.rows.find(row=>row.id===student);
+  const files=session.files.filter(file=>file.submission===owner.submission);
+  const rotated=files.find(file=>file.kind==="pdf"),office=files.find(file=>file.kind==="document");
+  assert(rotated && office,"both native review files were imported");
+  for(const [index,info] of fixture.pages.entries()){
+    await request("POST",hw+"/annotation",{studentId:student,index:0,position:-1,operationId:require("node:crypto").randomUUID(),gradebookId:db.gradebookId,
+      annotation:{file:rotated.key,page:index+1,bounds:fixture.bounds,note:"Rotation "+info.rotation}});
+  }
+  await control("exists","Rotation 270");
+  async function download(file,kind){
+    const route=hw+"/files/"+file.id+"/"+kind+"?student="+encodeURIComponent(student)+"&homeworkGeneration="+session.generation;
+    const bytes=await page.evaluate(async route=>{
+      const api=await import("/proof-client.js"),db=await api.localPost("/api/database",{},"GET");
+      const response=await fetch(route,{headers:{"X-Grader-Session":await api.localSession(),"X-Grader-Generation":db.generation}});
+      if(!response.ok)throw Error(await response.text());
+      return Array.from(new Uint8Array(await response.arrayBuffer()));
+    },route);
+    return PDFDocument.load(new Uint8Array(bytes));
+  }
+  const output=await download(rotated,"annotated");
+  for(const [index,sheet] of output.getPages().entries()){
+    const annotations=sheet.node.Annots();
+    assert.equal(annotations.size(),1);
+    const mark=annotations.lookup(0,PDFDict);
+    assert.deepEqual(mark.get(PDFName.of("Rect")).asArray().map(n=>n.asNumber()),fixture.pages[index].rect);
+    assert(mark.get(PDFName.of("Contents")).decodeText().includes("Rotation "+fixture.pages[index].rotation));
+  }
+  const layout=await download(office,"pdf");
+  assert(layout.getPageCount()>=1);
+  assert(layout.context.enumerateIndirectObjects().some(([,obj])=>obj instanceof PDFRawStream && obj.dict.get(PDFName.of("Subtype"))===PDFName.of("Image")),"Office preview lost the embedded illustration");
+  await control("press","Rotation 270");await control("exists","annotation-comment");await control("press",windows?"Cancel":"Close");
+  console.log("The installed service converted the illustrated Office fixture and exported all four cropped PDF rotations at their original bounds. The native inspector reopened the saved page mark.");
 }
 async function test(){
   browser=await chromium.launch({channel:process.env.CHROME_CHANNEL||"chrome"});
@@ -170,11 +224,21 @@ async function test(){
     console.log("The native launcher found Poppler, LibreOffice and a runnable Codex CLI from the graphical system PATH.");
   }
   await control("press","unlock-gradebook");await file("delivered");
+  const unsupported=await browser.newPage();
+  try {
+    await unsupported.addInitScript(()=>Object.defineProperty(window,"PublicKeyCredential",{value:undefined}));
+    const handoff=new URL(await file("handoff"));
+    await unsupported.goto(origin+"/passkey?proof=1"+handoff.hash);
+    await unsupported.getByRole("button",{name:"Use passkey"}).click();
+    await unsupported.getByText(/does not support passkeys/i).waitFor();
+  } finally { await unsupported.close(); }
   await control("press",windows?"Cancel":"Cancel Unlock");
   await until(()=>fs.stat(path.join(dir,"canceled-handoff")),"service canceled native handoff");
   await fs.rm(path.join(dir,"delivered"),{force:true});await fs.rm(path.join(dir,"origin"),{force:true});
   await fs.writeFile(path.join(dir,"stop-during-unlock"),"");
-  await control("press","unlock-gradebook");await control("press","Restart Service");origin=await file("origin");
+  await control("press","unlock-gradebook");
+  await until(()=>fs.stat(path.join(dir,"stopped-during-unlock")),"service termination during native passkey polling");
+  await control("press","Restart Service");origin=await file("origin");
   if(process.env.GRADER_TEST_HANDOFF_EXPIRY){
     await fs.rm(path.join(dir,"canceled-handoff"),{force:true});
     await control("press","unlock-gradebook");
@@ -286,6 +350,7 @@ async function test(){
   assert.equal((await request("GET",hw)).running,1);
   await fs.writeFile(path.join(dir,"finish-grade"),"");
   await until(async()=>(await request("GET",hw)).running===0,"finished grade");
+  if(process.env.GRADER_TEST_DISCOVERY)await documentChecks(hw,selected);
   assert.equal(await relaunchGate(),true);
   console.log("Reconnecting during a new homework generation replaced the previous running job and restored its current score.");
   console.log("Closing during grading offered to keep working. The relaunch gate opened only after the active job finished.");

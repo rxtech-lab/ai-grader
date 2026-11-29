@@ -161,6 +161,7 @@ func main() {
 			return
 		}
 		if r.URL.Path == "/api/passkey/complete" && os.Remove(filepath.Join(probe, "stop-during-unlock")) == nil {
+			_ = os.WriteFile(filepath.Join(probe, "stopped-during-unlock"), nil, 0600)
 			os.Exit(86)
 		}
 		if r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/score") {
