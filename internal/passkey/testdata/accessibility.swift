@@ -40,6 +40,21 @@ while let element = queue.popLast() {
       ok =
         AXUIElementSetAttributeValue(element, kAXValueAttribute as CFString, args[4] as CFString)
         == .success
+    case "select":
+      var target: AXUIElement? = element
+      ok = false
+      while let row = target {
+        if attribute(row, kAXRoleAttribute) as? String == kAXRowRole {
+          ok =
+            AXUIElementSetAttributeValue(row, kAXSelectedAttribute as CFString, kCFBooleanTrue)
+            == .success
+          break
+        }
+        guard let parent = attribute(row, kAXParentAttribute),
+          CFGetTypeID(parent) == AXUIElementGetTypeID()
+        else { break }
+        target = (parent as! AXUIElement)
+      }
     case "range":
       var range = CFRange(location: Int(args[4])!, length: Int(args[5])!)
       ok =

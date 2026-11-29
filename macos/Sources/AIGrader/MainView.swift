@@ -25,8 +25,29 @@ enum Editor: String, Identifiable {
   case containerSettings = "Container Settings"
   var id: Self { self }
 }
+private struct WorkspaceWindow: NSViewRepresentable {
+  let attach: (NSWindow) -> Void
+  final class Observer: NSView {
+    var attach: ((NSWindow) -> Void)?
+    override func viewDidMoveToWindow() {
+      super.viewDidMoveToWindow()
+      if let window { attach?(window) }
+    }
+  }
+  func makeNSView(context: Context) -> Observer {
+    let view = Observer()
+    view.attach = attach
+    return view
+  }
+  func updateNSView(_ view: Observer, context: Context) {
+    view.attach = attach
+    if let window = view.window { attach(window) }
+  }
+}
+
 struct MainView: View {
   @ObservedObject var model: Workspace
+  @Environment(\.openWindow) private var openWindow
   @SceneStorage("grader.gradebook") private var savedBook = ""
   @SceneStorage("grader.course") private var savedCourse = -1
   @SceneStorage("grader.homework") private var savedRoute = ""
@@ -70,6 +91,12 @@ struct MainView: View {
     }
     .frame(minWidth: 820, minHeight: 520)
     .task { if model.client == nil && !model.connectionEnded { model.start() } }
+    .background(
+      WorkspaceWindow { window in
+        model.window = window
+        model.openWorkspace = { openWindow(id: "grader") }
+      }
+    )
     .onChange(of: model.client != nil) { _, ready in
       if ready && !UserDefaults.standard.bool(forKey: ackKey) { model.sheet = .release }
     }

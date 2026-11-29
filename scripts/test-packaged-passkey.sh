@@ -9,7 +9,7 @@ mkdir "$work/support"
 chmod 700 "$work/support"
 ditto "$app" "$work/Grader Proof.app"
 mac="$work/Grader Proof.app/Contents/MacOS"
-plutil -replace CFBundleIdentifier -string io.rxlab.ai-grader.passkey-proof "$work/Grader Proof.app/Contents/Info.plist"
+plutil -replace CFBundleIdentifier -string "io.rxlab.ai-grader.proof.${work##*.}" "$work/Grader Proof.app/Contents/Info.plist"
 go build -tags grader_fault_test -o "$work/probe" ./internal/passkey/testdata/probe
 mv -f "$work/probe" "$mac/grader-service"
 codesign --force -s - "$mac/grader-service"

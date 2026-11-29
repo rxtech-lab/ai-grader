@@ -40,6 +40,22 @@ final class Workspace: ObservableObject {
       .appendingPathComponent("AI Grader")
     return Journal(support: url)
   }
+  weak var window: NSWindow?
+  var openWorkspace: (() -> Void)?
+  private func showWorkspace() {
+    NSApp.unhide(nil)
+    NSApp.activate(ignoringOtherApps: true)
+    guard let window else {
+      openWorkspace?()
+      return
+    }
+    if window.isMiniaturized { window.deminiaturize(nil) }
+    if !window.collectionBehavior.contains(.canJoinAllSpaces) {
+      window.collectionBehavior.insert(.moveToActiveSpace)
+    }
+    window.makeKeyAndOrderFront(nil)
+    if !window.isVisible { openWorkspace?() }
+  }
   func stop() {
     startup?.cancel()
     cancelUnlock()
@@ -88,9 +104,7 @@ final class Workspace: ObservableObject {
     stop()
     connectionEnded = true
     status = reason
-    NSApp.activate(ignoringOtherApps: true)
-    let window = NSApp.mainWindow ?? NSApp.windows.first { $0.canBecomeMain && !$0.isSheet }
-    window?.makeKeyAndOrderFront(nil)
+    showWorkspace()
     state = nil
     sheet = nil
     waiting = false
@@ -149,8 +163,7 @@ final class Workspace: ObservableObject {
       }
       do {
         try await client.unlock { url in await MainActor.run { NSWorkspace.shared.open(url) } }
-        NSApp.activate(ignoringOtherApps: true)
-        NSApp.mainWindow?.makeKeyAndOrderFront(nil)
+        showWorkspace()
         try await refreshDatabase()
         if let key = state?.active, state?.state != "Ready" {
           try await activate(["key": key])

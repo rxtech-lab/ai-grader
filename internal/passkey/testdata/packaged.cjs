@@ -17,12 +17,18 @@ async function until(check,label,ms=20000){
     try{const v=await check();if(v)return v;}catch(e){last=e;}
     await sleep(150);
   }
-  if (app && app.exitCode === null) console.error(accessibility("dump").slice(0, 4800));
+  if (app && app.exitCode === null) {
+    try { console.error(accessibility("dump").slice(0,4800)); } catch { console.error("Could not read the full accessibility tree."); }
+  }
   throw Error("Timed out: "+label+(last?" ("+last.message+")":""));
 }
 async function file(name){return until(()=>fs.readFile(path.join(dir,name),"utf8"),name);}
 function accessibility(action, name="", ...values) {
   if(windows) return execFileSync("powershell.exe",["-NoProfile","-NonInteractive","-ExecutionPolicy","Bypass","-File",path.join(__dirname,"accessibility.ps1"),String(appPID),action,name,...values],{encoding:"utf8",timeout:9000}).trim();
+  if(action==="activate"){
+    execFileSync("open",["-a",path.resolve(path.dirname(binary),"../..")],{timeout:5000});
+    return "true";
+  }
   if(action==="key"){
     const key = name==="next" ? "125 using {command down, option down}" : name==="previous" ? "126 using {command down, option down}" : name==="quit" ? "12 using {command down}" : "36";
     const script = `tell application "System Events" to tell (first application process whose unix id is ${app.pid})
@@ -71,7 +77,8 @@ async function windowsAppearanceChecks(hw) {
   }
 }
 async function windowsResizeChecks(hw) {
-  accessibility("resize","1350");
+  console.log("Windows wide workspace:",accessibility("resize","1350"));
+  if (!ax("student-002")) await control("press","Students");
   await control("select","student-002");
   accessibility("resize","1000");
   await until(()=>!ax("student-002"),"queue moves to the medium-width overlay");
@@ -224,20 +231,19 @@ async function test(){
     console.log("The native launcher found Poppler, LibreOffice and a runnable Codex CLI from the graphical system PATH.");
   }
   await control("press","unlock-gradebook");await file("delivered");
-  const unsupported=await browser.newPage();
-  try {
-    await unsupported.addInitScript(()=>Object.defineProperty(window,"PublicKeyCredential",{value:undefined}));
-    const handoff=new URL(await file("handoff"));
-    await unsupported.goto(origin+"/passkey?proof=1"+handoff.hash);
-    await unsupported.getByRole("button",{name:"Use passkey"}).click();
-    await unsupported.getByText(/does not support passkeys/i).waitFor();
-  } finally { await unsupported.close(); }
+  const unsupportedURL=new URL(await file("handoff"));
+  await page.goto(origin+"/passkey?proof=1"+unsupportedURL.hash);
+  await page.evaluate(()=>Object.defineProperty(window,"PublicKeyCredential",{value:undefined,configurable:true}));
+  await page.getByRole("button",{name:"Use passkey"}).click();
+  await page.getByText(/does not support passkeys/i).waitFor();
+  if(!windows)await control("activate","");
   await control("press",windows?"Cancel":"Cancel Unlock");
   await until(()=>fs.stat(path.join(dir,"canceled-handoff")),"service canceled native handoff");
   await fs.rm(path.join(dir,"delivered"),{force:true});await fs.rm(path.join(dir,"origin"),{force:true});
   await fs.writeFile(path.join(dir,"stop-during-unlock"),"");
   await control("press","unlock-gradebook");
   await until(()=>fs.stat(path.join(dir,"stopped-during-unlock")),"service termination during native passkey polling");
+  if(!windows)await control("activate","");
   await control("press","Restart Service");origin=await file("origin");
   if(process.env.GRADER_TEST_HANDOFF_EXPIRY){
     await fs.rm(path.join(dir,"canceled-handoff"),{force:true});
@@ -254,6 +260,7 @@ async function test(){
   console.log("The native app opened the existing passkey vault, class 1, and student 002 through a system-browser handoff.");
   if(windows)await control("press","Queue filter");
   await control("press","To grade");
+  if(!ax("score-001-0"))await control("select","student-001");
   await control("focus","score-001-0");
   await control("set","score-001-0","7");
   await control("key","next");

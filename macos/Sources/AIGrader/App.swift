@@ -92,12 +92,12 @@ final class Lifecycle: NSObject, NSApplicationDelegate, ObservableObject {
     ) -> Bool {
       Task {
         do {
-          try await model.relaunch.prepare(model.options,for:item.versionString) {
+          try await model.relaunch.prepare(model.options, for: item.versionString) {
             guard let client = self.model.client else { return self.model.connectionEnded }
             return (try? await client.canRelaunch()) == true
           }
           install()
-        } catch {model.error = error.localizedDescription}
+        } catch { model.error = error.localizedDescription }
       }
       return true
     }
