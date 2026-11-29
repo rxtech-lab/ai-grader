@@ -202,7 +202,7 @@ async function save(kind, first = false) {
   await fill(kind);
   if (kind === "sqlite" && first) await page.getByLabel("SQLite file path").fill("grader.db");
   await button("Test connection").click();
-  await page.getByText(/Gradebook schema 2/).waitFor();
+  await page.getByText(/Gradebook schema 3/).waitFor();
   await button("Save and use").click();
   await expectState("Ready", kind);
   await page.getByRole("dialog").waitFor({ state: "hidden" });

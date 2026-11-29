@@ -4,13 +4,14 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/sirily11/ai-grader/internal/storage"
 	"io"
 	"math"
 	"net/http"
 	"os"
 	"path/filepath"
 	"reflect"
-	"slices"
+	"regexp"
 	"strings"
 
 	"github.com/sirily11/ai-grader/internal/agent"
@@ -86,92 +87,96 @@ func (s *Server) saveScore(r *http.Request, in struct {
 // saveAnnotation adds (position -1), replaces or deletes (nil annotation) one
 // mark. A mark's deduction is independent of the question score unless
 // adjustScore asks to apply the change in deduction to the score as well.
-func (s *Server) saveAnnotation(r *http.Request, in struct {
-	StudentID   string                `json:"studentId"`
-	Index       int                   `json:"index"`
-	Position    int                   `json:"position"`
-	Expected    *grader.PDFAnnotation `json:"expected"`
-	Annotation  *grader.PDFAnnotation `json:"annotation"`
-	AdjustScore bool                  `json:"adjustScore"`
-}) (any, error) {
+var operationID = regexp.MustCompile(`^[A-Za-z0-9_-]{16,128}$`)
+
+func (s *Server) saveAnnotation(r *http.Request, in storage.AnnotationEdit) (any, error) {
 	sess, err := s.session(r)
 	if err != nil {
 		return nil, err
 	}
-	sess.mu.Lock()
-	hw, files := sess.hw, sess.files
-	rw, grade, err := sess.editable(in.StudentID, in.Index, true)
-	var marks grader.PDFAnnotations
-	var score float64
-	if err == nil {
-		marks, score = slices.Clone(grade.Annotations), grade.Score
+	var result storage.AnnotationResult
+	err = func() error {
+		sess.mu.Lock()
+		defer sess.mu.Unlock()
+		hw := sess.hw
+		fingerprint := in.Fingerprint(hw.GradebookID())
+		if in.OperationID != "" {
+			if !operationID.MatchString(in.OperationID) {
+				return errors.New("invalid annotation operation ID")
+			}
+			id, err := s.db.Identity(r.Context())
+			if err != nil {
+				return httpError(http.StatusServiceUnavailable, "could not confirm the active gradebook; retry this edit")
+			}
+			if id != in.GradebookID {
+				return httpError(http.StatusConflict, "the edit belongs to another gradebook")
+			}
+			saved, err := s.db.AnnotationReceipt(r.Context(), in.OperationID, fingerprint)
+			if err != nil {
+				if !errors.Is(err, storage.ErrAnnotationConflict) {
+					return httpError(http.StatusServiceUnavailable, "could not read the annotation receipt; retry this edit")
+				}
+				return err
+			}
+			if saved != nil {
+				result = *saved
+				return nil
+			}
+		}
+		rw, grade, err := sess.editable(in.StudentID, in.Index, true)
+		if err != nil {
+			return err
+		}
+		if a := in.Annotation; a != nil {
+			possible := hw.Questions[in.Index].TotalPoints
+			a.Note, a.Part = strings.TrimSpace(a.Note), strings.TrimSpace(a.Part)
+			if a.Bounds != nil && !a.Bounds.Valid() {
+				return errors.New("select a rectangle inside the page")
+			}
+			if a.Deducted != nil {
+				if *a.Deducted < 0 || *a.Deducted > possible {
+					return fmt.Errorf("a deduction must be between 0 and %g", possible)
+				}
+				if *a.Deducted == 0 {
+					a.Deducted = nil
+				}
+			}
+			if rw.Submission < 0 {
+				return errors.New("choose the submissions folder to annotate this student's files")
+			}
+			if err := sess.files.CheckAnnotation(r.Context(), rw.Submission, a); err != nil {
+				return err
+			}
+		} else {
+			if in.Position < 0 || in.Position >= len(grade.Annotations) || in.Expected != nil && !reflect.DeepEqual(grade.Annotations[in.Position], *in.Expected) {
+				return storage.ErrAnnotationConflict
+			}
+			if err = s.confirmDelete(r); err != nil {
+				return err
+			}
+		}
+		result, err = s.db.ApplyAnnotation(r.Context(), hw, in, fingerprint)
+		if in.OperationID != "" && err != nil && !errors.Is(err, storage.ErrAnnotationConflict) {
+			return httpError(http.StatusServiceUnavailable, "could not confirm the annotation transaction; retry this edit")
+		}
+		return err
+	}()
+	if errors.Is(err, storage.ErrAnnotationConflict) {
+		return nil, httpError(http.StatusConflict, err.Error())
 	}
-	sess.mu.Unlock()
 	if err != nil {
 		return nil, err
 	}
-	possible := hw.Questions[in.Index].TotalPoints
-	pos := in.Position
-	if pos < -1 || pos >= len(marks) || (pos == -1 && in.Annotation == nil) ||
-		(pos >= 0 && in.Expected != nil && !reflect.DeepEqual(marks[pos], *in.Expected)) {
-		return nil, httpError(http.StatusConflict, "this annotation changed; reopen it to edit")
-	}
-	if in.Annotation == nil {
-		if err := s.confirmDelete(r); err != nil {
-			return nil, err
+	if err = sess.reload(r.Context()); err != nil {
+		if in.OperationID != "" {
+			return nil, httpError(http.StatusServiceUnavailable, "annotation saved; retry to refresh the gradebook")
 		}
-		if in.Expected == nil {
-			return nil, httpError(http.StatusConflict, "reopen this annotation before deleting it")
-		}
-		if err := s.db.DeleteAnnotation(r.Context(), hw, in.StudentID, in.Index, pos, *in.Expected, in.AdjustScore); err != nil {
-			return nil, err
-		}
-		return nil, sess.reload(r.Context())
-	}
-	if a := in.Annotation; a != nil {
-		a.Note, a.Part = strings.TrimSpace(a.Note), strings.TrimSpace(a.Part)
-		if a.Bounds != nil && !a.Bounds.Valid() {
-			return nil, errors.New("select a rectangle inside the page")
-		}
-		if a.Deducted != nil {
-			if d := *a.Deducted; math.IsNaN(d) || d < 0 || d > possible {
-				return nil, fmt.Errorf("a deduction must be between 0 and %g", possible)
-			}
-			if *a.Deducted == 0 {
-				a.Deducted = nil
-			}
-		}
-		if rw.Submission < 0 {
-			return nil, errors.New("choose the submissions folder to annotate this student's files")
-		}
-		if err := files.CheckAnnotation(r.Context(), rw.Submission, a); err != nil {
-			return nil, err
-		}
-	}
-	deducted := func(a *grader.PDFAnnotation) float64 {
-		if a == nil || a.Deducted == nil {
-			return 0
-		}
-		return *a.Deducted
-	}
-	var before float64
-	switch {
-	case pos == -1:
-		marks = append(marks, *in.Annotation)
-	default:
-		before = deducted(&marks[pos])
-		marks[pos] = *in.Annotation
-	}
-	if err := s.db.UpdateAnnotationsForHomework(r.Context(), hw, in.StudentID, in.Index, marks); err != nil {
 		return nil, err
 	}
-	if delta := before - deducted(in.Annotation); in.AdjustScore && math.Abs(delta) > 1e-9 {
-		next := math.Round(max(0, min(possible, score+delta))*1e6) / 1e6
-		if err := s.db.UpdateScoreForHomework(r.Context(), hw, in.StudentID, in.Index, next); err != nil {
-			return nil, err
-		}
+	if in.OperationID == "" {
+		return nil, nil
 	}
-	return nil, sess.reload(r.Context())
+	return result, nil
 }
 
 // --- exports ---

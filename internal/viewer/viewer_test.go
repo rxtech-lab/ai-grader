@@ -12,12 +12,54 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 	"testing"
 
 	"github.com/sirily11/ai-grader/internal/grader"
 )
+
+func TestNativeOfficePreviewPreservesIllustratedTable(t *testing.T) {
+	source, err := filepath.Abs("testdata/illustrated-table.docx")
+	if err != nil {
+		t.Fatal(err)
+	}
+	files, err := NewFiles([][]string{{source}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer files.Close()
+	text, err := files.text(t.Context(), 0)
+	if err != nil || !strings.Contains(text, "Proof step") {
+		t.Fatalf("passage preview: %q %v", text, err)
+	}
+	pdf, err := files.PDF(t.Context(), 0)
+	if err != nil && strings.Contains(err.Error(), "Install LibreOffice") {
+		response := httptest.NewRecorder()
+		files.servePDF(response, httptest.NewRequest(http.MethodGet, "/0/pdf", nil), 0)
+		if response.Code != 422 || !strings.Contains(response.Body.String(), "LibreOffice") {
+			t.Fatal(response.Code, response.Body.String())
+		}
+		t.Skip("LibreOffice missing; verified the actionable conversion error")
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tool := range []string{"pdfimages", "pdftotext"} {
+		if _, err := exec.LookPath(tool); err != nil {
+			t.Skip("Poppler missing")
+		}
+	}
+	images, err := exec.Command("pdfimages", "-list", pdf).CombinedOutput()
+	if err != nil || !regexp.MustCompile(`(?m)^\s*1\s+0\s+image\s+`).Match(images) {
+		t.Fatalf("image missing: %s %v", images, err)
+	}
+	layout, err := exec.Command("pdftotext", "-layout", pdf, "-").CombinedOutput()
+	if err != nil || !regexp.MustCompile(`Criterion +Evidence\s+Reasoning +Proof step`).Match(layout) {
+		t.Fatalf("table layout: %s %v", layout, err)
+	}
+}
 
 func TestViewerRendersPDFWithStaleCatalog(t *testing.T) {
 	for _, bin := range []string{"pdftoppm", "pdfinfo"} {

@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/sirily11/ai-grader/internal/localfs"
 	"io"
 	"maps"
 	"net/url"
@@ -202,7 +203,7 @@ func Read(dir string) (*Envelope, error) {
 	if err != nil {
 		return nil, err
 	}
-	if !fi.Mode().IsRegular() || fi.Mode().Perm()&0077 != 0 || fi.Size() > maxSize {
+	if !fi.Mode().IsRegular() || !localfs.Private(path, fi) || fi.Size() > maxSize {
 		return nil, errors.New("the connection vault must be a private regular file")
 	}
 	data, err := os.ReadFile(path)
@@ -216,14 +217,7 @@ func Read(dir string) (*Envelope, error) {
 	return &e, e.validate()
 }
 
-func syncDir(dir string) error {
-	file, err := os.Open(dir)
-	if err != nil {
-		return err
-	}
-	defer file.Close()
-	return file.Sync()
-}
+func syncDir(dir string) error { return localfs.SyncDirectory(dir) }
 
 func (v *Opened) Save(dir string, next Contents) error {
 	return v.save(dir, next, syncDir)
@@ -296,7 +290,7 @@ func replaceEnvelope(dir string, encoded []byte) error {
 	if err != nil {
 		return err
 	}
-	return os.Rename(tmp.Name(), filepath.Join(dir, name))
+	return localfs.Replace(tmp.Name(), filepath.Join(dir, name))
 }
 
 // DiscardTemps removes interrupted writes. They never become a recovery source.

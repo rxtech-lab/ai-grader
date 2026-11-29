@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"encoding/json"
 	"errors"
+	"github.com/sirily11/ai-grader/internal/localfs"
 	"os"
 	"path/filepath"
 	"testing"
@@ -18,7 +19,10 @@ func testHeader() Header {
 }
 
 func TestEncryptedInventoryAndReset(t *testing.T) {
-	dir := t.TempDir()
+	dir := filepath.Join(t.TempDir(), "support")
+	if err := localfs.EnsureDirectory(dir); err != nil {
+		t.Fatal(err)
+	}
 	p := Profile{Kind: "turso", Location: "libsql://unpublished-grades.example", Token: "test-only-credential"}
 	want := Contents{Active: p.Key(), Profiles: map[string]Profile{p.Key(): p}}
 	want = want.WithSource(p.Key(), "hw1", SubmissionSource{Path: "/private/hand-ins", Reference: "/private/reference"})
@@ -47,7 +51,7 @@ func TestEncryptedInventoryAndReset(t *testing.T) {
 		}
 	}
 	info, _ := os.Stat(path)
-	if info.Mode().Perm() != 0600 {
+	if !localfs.Private(path, info) {
 		t.Fatalf("mode = %o", info.Mode().Perm())
 	}
 	if err = f.Save(dir, want); err != nil {
@@ -95,7 +99,10 @@ func TestEncryptedInventoryAndReset(t *testing.T) {
 }
 
 func TestSelectionAndSourcesSurviveFailedDirectoryCommit(t *testing.T) {
-	dir := t.TempDir()
+	dir := filepath.Join(t.TempDir(), "support")
+	if err := localfs.EnsureDirectory(dir); err != nil {
+		t.Fatal(err)
+	}
 	key := make([]byte, 32)
 	local := Profile{Kind: "sqlite", Location: "/one/gradebook"}
 	remote := Profile{Kind: "turso", Location: "libsql://example.test"}
@@ -158,7 +165,10 @@ func TestSelectionAndSourcesSurviveFailedDirectoryCommit(t *testing.T) {
 }
 
 func TestVaultRejectsCorruptionAndUnsafeFiles(t *testing.T) {
-	dir := t.TempDir()
+	dir := filepath.Join(t.TempDir(), "support")
+	if err := localfs.EnsureDirectory(dir); err != nil {
+		t.Fatal(err)
+	}
 	p := filepath.Join(dir, name)
 	if err := os.WriteFile(p, []byte("{"), 0600); err != nil {
 		t.Fatal(err)
@@ -171,7 +181,9 @@ func TestVaultRejectsCorruptionAndUnsafeFiles(t *testing.T) {
 	if err := os.WriteFile(p, data, 0600); err != nil {
 		t.Fatal(err)
 	}
-	os.Chmod(p, 0644)
+	if err := makePublic(p); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := Read(dir); err == nil {
 		t.Fatal("public vault accepted")
 	}

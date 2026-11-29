@@ -1,7 +1,5 @@
 name: Check
-on:
-  push:
-  pull_request:
+on: push
 
 permissions:
   contents: read
@@ -23,10 +21,10 @@ jobs:
         with:
           node-version: 24
           cache: npm
-          cache-dependency-path: ui/package-lock.json
+          cache-dependency-path: web/package-lock.json
       - uses: actions/setup-python@v6
         with:
-          python-version: '3.13'
+          python-version: "3.13"
       - name: Install preview and grading test tools
         run: brew install poppler
       - name: Build UI and service from the push record
@@ -47,23 +45,35 @@ jobs:
         env:
           BROWSER_TOOLS: ${{ runner.temp }}/browser
         run: |
-          npm install --prefix "$BROWSER_TOOLS" --no-save playwright@1.60.0
+          npm install --prefix "$BROWSER_TOOLS" --no-save playwright@1.60.0 esbuild
           "$BROWSER_TOOLS/node_modules/.bin/playwright" install chromium
           node scripts/release/test-ui.cjs ./grader
+          node scripts/test-review.cjs ./grader
+          node scripts/test-pdf-marks.mjs
       - name: Build and inspect universal desktop
         env:
           GH_TOKEN: ${{ github.token }}
           SPARKLE_DIR: ${{ runner.temp }}/sparkle
           APP_OUT: ${{ runner.temp }}/AI Grader.app
         run: |
-          xcrun swiftc desktop/UpdateLaunch.swift desktop/tests/main.swift -o "$RUNNER_TEMP/test-update-launch"
-          "$RUNNER_TEMP/test-update-launch"
+          swift test --package-path macos
           scripts/release/fetch-sparkle.sh "$SPARKLE_DIR"
           python3 -B scripts/release/test-gate.py
           make desktop ARCHS='arm64 x86_64'
+          for binary in "$APP_OUT/Contents/MacOS/AI Grader" "$APP_OUT/Contents/MacOS/grader-service"; do
+            python3 -c 'import subprocess,sys; sys.exit(set(subprocess.check_output(["lipo","-archs",sys.argv[1]],text=True).split()) != {"arm64","x86_64"})' "$binary"
+          done
+          codesign --verify --deep --strict "$APP_OUT"
+          python3 scripts/test-packaged-assets.py "$APP_OUT"
           test "$(plutil -extract SUFeedURL raw -o - "$APP_OUT/Contents/Info.plist")" = "https://${GITHUB_REPOSITORY%/*}.github.io/${GITHUB_REPOSITORY#*/}/appcast.xml"
           "$APP_OUT/Contents/MacOS/AI Grader" --build-info > "$RUNNER_TEMP/actual.json"
           python3 scripts/release/release.py compare --record "$BUILD_RECORD" --actual "$RUNNER_TEMP/actual.json"
+      - name: Probe hosted accessibility and exercise native appearance and VoiceOver
+        env:
+          GRADER_TEST_NATIVE_FILES: "1"
+          APP_OUT: ${{ runner.temp }}/AI Grader.app
+          BROWSER_TOOLS: ${{ runner.temp }}/browser
+        run: scripts/test-macos-appearance.sh "$APP_OUT"
   runner:
     strategy:
       fail-fast: false
@@ -89,6 +99,69 @@ jobs:
           go-version-file: go.mod
       - name: Exercise scoped grading tools and cleanup
         env:
-          GRADER_TEST_DOCKER: '1'
-          GRADER_TEST_PUBLIC_FETCH: '1'
+          GRADER_TEST_DOCKER: "1"
+          GRADER_TEST_PUBLIC_FETCH: "1"
         run: go test ./internal/runner -count=1
+
+  windows:
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "8.0.x"
+      - uses: microsoft/setup-msbuild@v2
+      - name: Verify native state, vault replacement and recovery
+        run: |
+          dotnet test windows/AiGrader.Tests
+          go test ./internal/localfs ./internal/vault ./internal/passkey
+      - name: Build and inspect self-contained x64 MSIX
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $record = Join-Path $env:RUNNER_TEMP 'windows-build.json'
+          python scripts/release/release.py record --record $record
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          ./scripts/build-windows.ps1 -BuildRecord $record
+      - uses: actions/upload-artifact@v4
+        with:
+          name: AI-Grader-Windows-x64
+          path: dist/windows/
+      - name: Install and launch the test-signed app
+        shell: powershell
+        run: |
+          Import-Certificate -FilePath dist/windows/AI-Grader-Development.cer -CertStoreLocation Cert:/LocalMachine/TrustedPeople
+          Add-AppxPackage (Get-ChildItem dist/windows/*.msix).FullName
+          $app = Get-AppxPackage RxLab.AIGrader
+          python scripts/test-packaged-assets.py AiGrader.App.exe --app-id "$($app.PackageFamilyName)!Grader"
+          if ($LASTEXITCODE) {
+            Get-WinEvent -FilterHashtable @{LogName='Application';StartTime=(Get-Date).AddMinutes(-3)} -ErrorAction SilentlyContinue | Where-Object {$_.Message -match 'AiGrader.App'} | Select-Object -First 4 -ExpandProperty Message
+            exit 1
+          }
+      - name: Install graphical grading prerequisites in the disposable Windows account
+        shell: pwsh
+        run: |
+          choco install libreoffice-fresh poppler -y --no-progress
+          if ($LASTEXITCODE -notin 0,1641,3010) { throw 'Could not install LibreOffice and Poppler.' }
+          npm install --global --prefix "$env:APPDATA/npm" @openai/codex@0.172.0
+          if ($LASTEXITCODE) { throw 'Could not install the grading CLI.' }
+      - name: Exercise installed upgrade, passkey, grading and annotation recovery
+        env:
+          GRADER_TEST_DISCOVERY: "1"
+          GRADER_TEST_HANDOFF_EXPIRY: "1"
+          GRADER_TEST_WINDOWS_DISPLAY: "1"
+          GRADER_TEST_NATIVE_FILES: "1"
+        shell: pwsh
+        run: ./scripts/test-packaged-passkey.ps1

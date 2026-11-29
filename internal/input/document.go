@@ -7,8 +7,8 @@ import (
 	"encoding/xml"
 	"errors"
 	"fmt"
+	"github.com/sirily11/ai-grader/internal/localfs"
 	"io"
-	"net/url"
 	"os"
 	"os/exec"
 	"path"
@@ -42,7 +42,7 @@ func IsDocument(name string) bool {
 // owned by the caller. A fresh profile isolates the headless process from any
 // running LibreOffice instance.
 func DocumentPDF(ctx context.Context, src, name, dir string) (string, error) {
-	office := officeBinary()
+	office := OfficeExecutable()
 	if office == "" {
 		return "", errors.New("Install LibreOffice to preview the original document layout")
 	}
@@ -62,11 +62,7 @@ func DocumentPDF(ctx context.Context, src, name, dir string) (string, error) {
 	if err := errors.Join(err, out.Close()); err != nil {
 		return "", err
 	}
-	profilePath := filepath.ToSlash(filepath.Join(dir, "profile"))
-	if !strings.HasPrefix(profilePath, "/") {
-		profilePath = "/" + profilePath
-	}
-	profile := url.URL{Scheme: "file", Path: profilePath}
+	profile := localfs.FileURL(filepath.Join(dir, "profile"))
 	cmd := exec.CommandContext(ctx, office, "-env:UserInstallation="+profile.String(),
 		"--headless", "--convert-to", "pdf", "--outdir", dir, staged)
 	if err := cmd.Run(); err != nil {
@@ -504,7 +500,7 @@ func convertWithTool(ctx context.Context, ext string, data []byte) (string, erro
 		}
 		tried = append(tried, "textutil")
 	}
-	if office := officeBinary(); office != "" {
+	if office := OfficeExecutable(); office != "" {
 		cmd := exec.CommandContext(ctx, office, "--headless", "--convert-to", "txt:Text", "--outdir", dir, src)
 		if cmd.Run() == nil {
 			if out, err := os.ReadFile(filepath.Join(dir, "document.txt")); err == nil {
@@ -526,10 +522,21 @@ func convertWithTool(ctx context.Context, ext string, data []byte) (string, erro
 	return "", fmt.Errorf("convert %s: install LibreOffice or antiword (tried %s)", ext, strings.Join(tried, ", "))
 }
 
-func officeBinary() string {
+// OfficeExecutable locates the converter used for formatted native previews.
+func OfficeExecutable() string {
 	for _, name := range []string{"soffice", "libreoffice"} {
 		if p, err := exec.LookPath(name); err == nil {
 			return p
+		}
+	}
+	if runtime.GOOS == "windows" {
+		for _, env := range []string{"ProgramW6432", "ProgramFiles", "ProgramFiles(x86)"} {
+			if root := os.Getenv(env); root != "" {
+				binary := filepath.Join(root, "LibreOffice", "program", "soffice.exe")
+				if info, err := os.Stat(binary); err == nil && info.Mode().IsRegular() {
+					return binary
+				}
+			}
 		}
 	}
 	if runtime.GOOS == "darwin" {

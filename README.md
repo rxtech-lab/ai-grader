@@ -1,6 +1,6 @@
 # AI Grader
 
-AI Grader is a local desktop web app for grading homework with Codex. Grade many submissions in parallel, review scores beside each PDF, adjust marks and deductions, chat with a local agent, and export gradebooks. A single Go binary serves the API and the bundled React interface on `127.0.0.1`.
+AI Grader has a React browser interface, a SwiftUI app for macOS, and a WinUI 3 app for Windows. Each desktop app starts a private loopback Go service. All three clients use that service to grade submissions, save marks and deductions, and export gradebooks.
 
 ## Run
 
@@ -30,7 +30,20 @@ Choose **Local SQLite**, **Turso**, or **PostgreSQL** in the first-launch dialog
 
 On macOS the vault lives in `~/Library/Application Support/AI Grader`. The desktop app completes passkey verification through your system browser. Browser clients use `localhost` on the service’s actual port. If you lose the passkey, **Reset saved connections** deletes the vault. Enter the original connection details to reopen your existing grades. **Import legacy connection** reads recognized database fields on request. After a verified save, remove those fields from the plaintext file shown in the dialog.
 
-Run `make desktop` on macOS to build `dist/AI Grader.app`. **Admin → About** shows the bundled release notes offline. To check the signed GitHub Pages feed, choose **AI Grader → Check for Updates…** in the macOS menu bar, or **Check for Updates…** in the desktop About dialog. Sparkle waits for active grading to finish before relaunching.
+With Xcode installed, run `make run-desktop` from the repository root to build and open `dist/AI Grader.app`. If AI Grader is already open, quit it before running the command to load the new build. The desktop app and `./grader` share the default data directory, so quit the CLI service first if it is running. Use `make desktop` to build the app on its own.
+
+On macOS, **Admin → Release Notes** opens the bundled notes offline. **AI Grader → About AI Grader** shows the application credits. **AI Grader → Check for Updates…** checks the signed Sparkle feed. Sparkle waits for active grading to finish before relaunching.
+
+### Native desktop builds
+
+| Platform | Build and test | Installation and data |
+| --- | --- | --- |
+| macOS 14 or later | Install Xcode, Go, Node.js and npm. Run `swift test --package-path macos` and `make desktop ARCHS='arm64 x86_64'`. | Open `dist/AI Grader.app`. The bundle ID, Sparkle trust key and application-support location are shared with the previous Mac app. |
+| Windows x64 | Install Git for Windows, Go, Node.js, Python 3, PowerShell 7, .NET 8 SDK and Visual Studio 2022 with MSBuild and the Windows SDK. Run `dotnet test windows/AiGrader.Tests` and `./scripts/build-windows.ps1` from a Developer PowerShell prompt. | The script writes an MSIX and the test signer's public certificate to `dist/windows`. Trust that certificate in **Local Machine → Trusted People** on the test machine, then open the MSIX in App Installer. The app stores its private data in `%LOCALAPPDATA%\RxLab\AI Grader`. |
+
+The desktop apps use system file pickers. Windows keeps the student queue in an overlay below 1,200 effective pixels and the Grades inspector in a right overlay below 840. On Mac, use **Option–Command–↓/↑** to move students from a score field and **Option–Command–I** to toggle Grades. On Windows use **Ctrl–Alt–↓/↑**, **Ctrl–G** for Grades and **Ctrl–F** to search. Return saves a score and keeps focus in its field.
+
+Install LibreOffice for formatted Office previews, Poppler for page inspection and grading, and Node.js or Bun for annotated PDF export. Make Codex or Claude available to the graphical app's user account and sign in to the selected provider. The Windows package includes the .NET and Windows App SDK runtimes.
 
 The vault remembers each saved gradebook’s submission folders. Grading model and concurrency settings use the workspace preferences file. Explicit `--db` sessions also use that file for submission folders.
 
@@ -42,9 +55,11 @@ Browsers cannot reveal real file paths, so every **Choose…** button opens the 
 
 1. On **Classes**, choose **New class**, enter the name, course number, term, and year, and optionally import a roster CSV.
 2. Open the class and choose **New homework** to write a rubric, or **Import rubric** to load YAML or JSON. [Rubric schema](homework_schema.json)
-3. Open the homework and select **Choose submissions**. Pick a folder (searched recursively), an archive, or a single file. Name each upload `Name_StudentID.ext` or `Name_StudentID_suffix.ext`; files with the same student ID are graded together. Canvas late uploads such as `Lee_LATE_0017_42_homework.pdf` belong to student `0017`.
+3. Open the homework and select **Choose submissions**. Pick a folder (searched recursively), an archive, or a single file. Name each upload `Name_StudentID.ext` or `Name_StudentID_suffix.ext`. Files for a student are grouped together by attempt. Canvas uploads such as `Lee_LATE_0017_42_homework.pdf` belong to student `0017` and display a **Late** badge.
 4. If a hand-in could belong to more than one roster student, a dialog asks you to choose the official student or keep the recorded name.
 5. Choose **Grade ungraded**. Submissions run in parallel, up to the number shown on the **parallel** button. Select students with the checkboxes to regrade just those, use the play button on a row to grade one, or **Stop all** to cancel. Individual question grades are saved as they arrive.
+
+To review multiple attempts for an individual assignment, put each attempt’s files in a numbered folder such as `attempt-1` or `attempt-2` inside the submissions folder. Grader opens and grades the highest-numbered attempt for each student. Use **Latest submission** above the preview to open the attempt picker. Earlier attempts are available for review. The picker shows local file modification times when available. Canvas bulk downloads include only the latest attempt, so earlier files must be downloaded separately. [Canvas instructor guide](https://community.instructure.com/en/instructure/kb/articles/660850-how-do-i-download-all-student-submissions-for-an-assignment-in-the-gradebook)
 
 ```yaml
 id: arithmetic
@@ -109,7 +124,7 @@ go test ./...
 go vet ./...
 ```
 
-The UI lives in `ui/` (Vite, React, Material UI, Motion) and is embedded from `ui/dist` by `ui/embed.go`. Without a build, the binary serves a placeholder page. The HTTP API is in `internal/web`; it accepts only loopback hosts and same-origin requests.
+The browser UI lives in `web/` and is embedded from `web/dist` by `web/embed.go`. The native clients live in `macos/` and `windows/`. The HTTP API in `internal/web` accepts loopback hosts and same-origin requests. [Native workflow and grading fixtures](docs/architecture/native-workflows.md)
 
 The web server depends on `agent.Provider`, which accepts a context, grading request, and progress callback and returns a validated grading result. Optional interfaces add the model catalog (`agent.ModelCatalog`), export chat (`agent.ExportPlanner`), and the assistant (`agent.Chatter`). Codex protocol messages and subprocess management stay inside `internal/agent`.
 

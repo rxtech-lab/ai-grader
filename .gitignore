@@ -4,8 +4,8 @@ node_modules
 # output
 out
 /dist
-ui/dist/*
-!ui/dist/.gitkeep
+web/dist/*
+!web/dist/.gitkeep
 *.tgz
 
 # code coverage
@@ -25,6 +25,7 @@ report.[0-9]_.[0-9]_.[0-9]_.[0-9]_.json
 .env.local
 
 # caches
+__pycache__/
 .eslintcache
 .cache
 *.tsbuildinfo
@@ -59,3 +60,9 @@ grade-*.yaml
 # Web UI preferences saved in the launch directory
 .grader-web.json
 /.playwright-mcp/
+
+macos/.build/
+macos/.swiftpm/
+windows/**/bin/
+windows/**/obj/
+windows/.vs/

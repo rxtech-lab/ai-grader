@@ -22,7 +22,7 @@ in the selected SQLite, Turso or PostgreSQL gradebook.
 | --- | --- | --- |
 | CLI | `main.go` | Starts the local setup, unlock, recovery and gradebook service |
 | Web API | `internal/web/` | Serves the UI and JSON API, runs the parallel grading queue, streams live progress over server-sent events, and provides the local file picker |
-| UI | `ui/` | Vite, React, and Material UI interface embedded in the binary |
+| UI | `web/` | Vite, React, and Material UI interface embedded in the binary |
 | Submission files | `internal/viewer/` | Lists hand-in files and archive members and renders PDF pages for review |
 | Input | `internal/input/`, `internal/agent/input.go` | Reads rubrics, finds submissions, and prepares text and image inputs for Codex |
 | Grading | `internal/agent/` | Defines the provider interface, queries models, manages Codex turns, and validates structured grades |

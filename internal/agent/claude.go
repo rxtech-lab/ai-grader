@@ -29,7 +29,7 @@ func (p Claude) command(ctx context.Context, dir string, args ...string) *exec.C
 	base := []string{"--print", "--output-format", "stream-json", "--verbose", "--no-session-persistence",
 		"--setting-sources", "", "--disable-slash-commands", "--no-chrome", "--tools", "",
 		"--permission-mode", "dontAsk", "--strict-mcp-config"}
-	cmd := exec.CommandContext(ctx, p.Binary, append(base, args...)...)
+	cmd := CLICommand(ctx, p.Binary, "claude", append(base, args...)...)
 	cmd.Dir = dir
 	cmd.Env = append(cmd.Environ(), "ENABLE_TOOL_SEARCH=false", "CLAUDE_CODE_DISABLE_AUTO_MEMORY=1")
 	return cmd

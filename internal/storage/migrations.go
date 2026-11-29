@@ -2,6 +2,7 @@ package storage
 
 import (
 	"context"
+	"crypto/rand"
 	"database/sql/driver"
 	"errors"
 	"fmt"
@@ -12,7 +13,7 @@ import (
 	"github.com/sirily11/ai-grader/internal/vault"
 )
 
-const currentVersion = 2
+const currentVersion = 3
 const probeTimeout = 8 * time.Second
 
 type ProbeResult struct {
@@ -44,6 +45,7 @@ var legacyColumns = map[string]string{
 	"usage":             "id homework_id student_id input_tokens output_tokens cache_read_tokens cache_creation_tokens total_cost_usd model created_at",
 }
 var managedColumns = map[string]string{
+	"gradebook_identity": "singleton id", "annotation_receipts": "operation_id fingerprint result",
 	"workspace_specs": "workspace homework_id", "classes": "id name",
 	"class_offerings":  "class_id course_number term year display_name",
 	"student_profiles": "student_id name first_name last_name email", "deleted_students": "student_id name deleted_at",
@@ -324,6 +326,66 @@ func (s *Store) Migrate(ctx context.Context, create bool) (versions []int, err e
 	}
 	ctx, cancel := context.WithTimeout(ctx, 45*time.Second)
 	defer cancel()
+	for attempt := 1; ; attempt++ {
+		versions, err = s.migrateOnce(ctx, create)
+		var commit errCommit
+		if errors.As(err, &commit) {
+			return versions, commit.error
+		}
+		if !s.turso || !transient(err) {
+			return versions, err
+		}
+		if attempt == transactionAttempts {
+			return nil, fmt.Errorf("opening the Turso gradebook: %w", errConnectionLost)
+		}
+		select {
+		case <-time.After(retryDelay(attempt)):
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+	}
+}
+
+type migrationStatement struct {
+	sql  string
+	args []any
+}
+
+func (s *Store) applyMigration(ctx context.Context, q *queries, statements []migrationStatement) error {
+	if !s.turso {
+		for _, stmt := range statements {
+			if _, err := q.ExecContext(ctx, stmt.sql, stmt.args...); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+
+	// Keep each version to one HTTP request. libSQL exposes batch errors
+	// when advancing result sets, so reserve the first result for SELECT 1.
+	sql := []string{"SELECT 1"}
+	var args []any
+	for _, stmt := range statements {
+		sql = append(sql, stmt.sql)
+		args = append(args, stmt.args...)
+	}
+	rows, err := q.QueryContext(ctx, strings.Join(sql, ";\n"), args...)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	for range statements {
+		if !rows.NextResultSet() {
+			if err := rows.Err(); err != nil {
+				return err
+			}
+			return errors.New("the Turso migration batch returned incomplete results")
+		}
+	}
+	return rows.Close()
+}
+
+func (s *Store) migrateOnce(ctx context.Context, create bool) (versions []int, err error) {
 	conn, err := s.db.Conn(ctx)
 	if err != nil {
 		return nil, err
@@ -335,6 +397,9 @@ func (s *Store) Migrate(ctx context.Context, create bool) (versions []int, err e
 		begin = "BEGIN"
 	}
 	if _, err = q.ExecContext(ctx, begin); err != nil {
+		if transient(err) || ctx.Err() != nil {
+			conn.Raw(func(any) error { return driver.ErrBadConn })
+		}
 		return nil, err
 	}
 	finished := false
@@ -379,6 +444,7 @@ func (s *Store) Migrate(ctx context.Context, create bool) (versions []int, err e
 		}
 	}
 	for version := target.Version + 1; version <= currentVersion; version++ {
+		var statements []migrationStatement
 		switch version {
 		case 1:
 			ddl := schema
@@ -386,15 +452,11 @@ func (s *Store) Migrate(ctx context.Context, create bool) (versions []int, err e
 				ddl = postgresSchema
 			}
 			for stmt := range strings.SplitSeq(ddl, ";") {
-				if strings.TrimSpace(stmt) != "" {
-					if _, err = q.ExecContext(ctx, stmt); err != nil {
-						return nil, fmt.Errorf("migration 1: %w", err)
-					}
+				if stmt = strings.TrimSpace(stmt); stmt != "" {
+					statements = append(statements, migrationStatement{sql: stmt})
 				}
 			}
-			if _, err = q.ExecContext(ctx, "CREATE TABLE grader_migrations(version INTEGER PRIMARY KEY CHECK(version>0), applied_at BIGINT NOT NULL)"); err != nil {
-				return nil, err
-			}
+			statements = append(statements, migrationStatement{sql: "CREATE TABLE grader_migrations(version INTEGER PRIMARY KEY CHECK(version>0), applied_at BIGINT NOT NULL)"})
 		case 2:
 			current, err := inspectCatalog(ctx, q)
 			if err != nil {
@@ -405,14 +467,22 @@ func (s *Store) Migrate(ctx context.Context, create bool) (versions []int, err e
 				{"homeworks", "deleted_at", "BIGINT"}, {"classes", "deleted_at", "BIGINT"}, {"graded_questions", "pdf_annotation", "TEXT"},
 			} {
 				if !current.has(add.table, add.col) {
-					if _, err = q.ExecContext(ctx, "ALTER TABLE "+add.table+" ADD COLUMN "+add.col+" "+add.definition); err != nil {
-						return nil, fmt.Errorf("migration 2: %w", err)
-					}
+					statements = append(statements, migrationStatement{sql: "ALTER TABLE " + add.table + " ADD COLUMN " + add.col + " " + add.definition})
 				}
 			}
+		case 3:
+			statements = []migrationStatement{
+				{sql: "CREATE TABLE gradebook_identity(singleton INTEGER PRIMARY KEY CHECK(singleton=1), id TEXT NOT NULL)"},
+				{sql: "CREATE TABLE annotation_receipts(operation_id TEXT PRIMARY KEY, fingerprint TEXT NOT NULL, result TEXT NOT NULL)"},
+				{sql: "INSERT INTO gradebook_identity(singleton,id) VALUES(1,?)", args: []any{rand.Text()}},
+			}
 		}
-		if _, err = q.ExecContext(ctx, "INSERT INTO grader_migrations(version,applied_at) VALUES(?,?)", version, time.Now().Unix()); err != nil {
-			return nil, err
+		statements = append(statements, migrationStatement{
+			sql:  "INSERT INTO grader_migrations(version,applied_at) VALUES(?,?)",
+			args: []any{version, time.Now().Unix()},
+		})
+		if err := s.applyMigration(ctx, q, statements); err != nil {
+			return nil, fmt.Errorf("migration %d: %w", version, err)
 		}
 		versions = append(versions, version)
 	}
@@ -422,6 +492,9 @@ func (s *Store) Migrate(ctx context.Context, create bool) (versions []int, err e
 		conn.Raw(func(any) error { return driver.ErrBadConn })
 		conn.Close()
 		finished = true
+		if transient(err) {
+			err = errConnectionLost
+		}
 		if len(versions) > 0 {
 			check, done := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
 			defer done()
@@ -429,10 +502,10 @@ func (s *Store) Migrate(ctx context.Context, create bool) (versions []int, err e
 			errRead := s.queries().QueryRowContext(check, "SELECT count(*) FROM grader_migrations WHERE version BETWEEN ? AND ?",
 				versions[0], versions[len(versions)-1]).Scan(&visible)
 			if errRead == nil && visible == len(versions) {
-				return versions, fmt.Errorf("connection lost during activation; migrations confirmed on the candidate: %w", err)
+				return versions, errCommit{fmt.Errorf("connection lost during activation; migrations confirmed on the candidate: %w", err)}
 			}
 		}
-		return nil, fmt.Errorf("could not confirm migration commit; probe the candidate again: %w", err)
+		return nil, errCommit{fmt.Errorf("could not confirm migration commit; probe the candidate again: %w", err)}
 	}
 	finished = true
 	return versions, nil

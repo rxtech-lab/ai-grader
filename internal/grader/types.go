@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"time"
 )
 
 type Homework struct {
@@ -83,7 +84,17 @@ type Submission struct {
 	Student         Student
 	Path            string // First upload, also used by single-file callers.
 	AdditionalPaths []string
-	CanvasLate      bool // At least one upload used Canvas's Name_LATE_NumericID filename.
+	CanvasLate      bool // The current submission has a Canvas late upload.
+	AttemptNumber   int
+	ModifiedAt      time.Time
+	EarlierAttempts []SubmissionAttempt
+}
+
+type SubmissionAttempt struct {
+	Number     int
+	Paths      []string
+	ModifiedAt time.Time
+	CanvasLate bool
 }
 
 func (s Submission) Files() []string {

@@ -29,6 +29,7 @@ type Store struct {
 	db            *sql.DB
 	authToken     string
 	postgres      bool
+	turso         bool
 	readOnlyToken bool
 }
 

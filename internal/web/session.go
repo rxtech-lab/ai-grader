@@ -81,6 +81,14 @@ type row struct {
 	Queue      int    `json:"queue"`      // Index of the gradable hand-in, or -1.
 	Record     int    `json:"record"`     // Index into records, or -1.
 	Kind       string `json:"kind"`       // student, group, record, roster
+	Late       bool   `json:"late,omitempty"`
+}
+
+type submissionAttempt struct {
+	Index      int   `json:"index"` // Index into the viewable submissions.
+	Number     int   `json:"number"`
+	ModifiedAt int64 `json:"modifiedAt"` // Local file modification time in milliseconds.
+	Late       bool  `json:"late"`
 }
 
 type pendingMatch struct {
@@ -114,7 +122,10 @@ type session struct {
 	prepared       bool
 	closed         bool
 	queue          []grader.Submission
-	extras         [][]string // Saved group uploads outside the queue, viewable only.
+	filePaths      [][]string            // Current submissions first, then earlier attempts.
+	attempts       [][]submissionAttempt // Indexed by queue position, newest first.
+	previousOwners map[int]int           // Viewable index of an earlier attempt to its queue position.
+	extras         [][]string            // Saved group uploads outside the queue, viewable only.
 	files          *viewer.Files
 	rows           []row
 	jobs           []*job
@@ -275,15 +286,25 @@ func (sess *session) discover(source, reference string) ([]grader.Submission, er
 
 // install replaces the queue. Callers hold op but not mu.
 func (sess *session) install(source, reference string, subs []grader.Submission, prepared bool) {
-	var paths [][]string
-	for _, sub := range subs {
-		paths = append(paths, sub.Files())
+	paths := make([][]string, len(subs))
+	attempts := make([][]submissionAttempt, len(subs))
+	owners := make(map[int]int)
+	for i, sub := range subs {
+		paths[i] = sub.Files()
+		attempts[i] = []submissionAttempt{{Index: i, Number: sub.AttemptNumber, ModifiedAt: sub.ModifiedAt.UnixMilli(), Late: sub.CanvasLate}}
+		for _, previous := range sub.EarlierAttempts {
+			index := len(paths)
+			owners[index] = i
+			paths = append(paths, previous.Paths)
+			attempts[i] = append(attempts[i], submissionAttempt{Index: index, Number: previous.Number, ModifiedAt: previous.ModifiedAt.UnixMilli(), Late: previous.CanvasLate})
+		}
 	}
 	files, _ := viewer.NewFiles(paths)
 	sess.mu.Lock()
 	defer sess.mu.Unlock()
 	old := sess.files
 	sess.source, sess.reference, sess.queue, sess.prepared = source, reference, subs, prepared
+	sess.filePaths, sess.attempts, sess.previousOwners = paths, attempts, owners
 	sess.jobs = make([]*job, len(subs))
 	for i := range sess.jobs {
 		sess.jobs[i] = &job{status: jobIdle}
@@ -325,13 +346,14 @@ func (sess *session) rebuild() {
 	}
 	recordRow := func(i, submission, queue int, kind string) row {
 		st := sess.records[i].Student
-		return row{ID: st.ID, Name: st.Name, DisplayID: st.DisplayID(), Submission: submission, Queue: queue, Record: i, Kind: kind}
+		return row{ID: st.ID, Name: st.Name, DisplayID: st.DisplayID(), Submission: submission, Queue: queue, Record: i, Kind: kind,
+			Late: queue >= 0 && sess.queue[queue].CanvasLate}
 	}
 	for i, sub := range sess.queue {
 		if sess.hw.GroupWork {
 			members := groups[sub.GroupKey()]
 			if len(members) == 0 {
-				rows = append(rows, row{ID: fmt.Sprintf("\x1egroup/%d", i), Name: filepath.Base(sub.Path), Submission: i, Queue: i, Record: -1, Kind: "group"})
+				rows = append(rows, row{ID: fmt.Sprintf("\x1egroup/%d", i), Name: filepath.Base(sub.Path), Submission: i, Queue: i, Record: -1, Kind: "group", Late: sub.CanvasLate})
 			}
 			for _, r := range members {
 				add(recordRow(r, i, i, "student"))
@@ -344,7 +366,7 @@ func (sess *session) rebuild() {
 		if r, ok := byID[sub.Student.ID]; ok {
 			add(recordRow(r, i, i, "student"))
 		} else {
-			add(row{ID: sub.Student.ID, Name: sub.Student.Name, DisplayID: sub.Student.DisplayID(), Submission: i, Queue: i, Record: -1, Kind: "student"})
+			add(row{ID: sub.Student.ID, Name: sub.Student.Name, DisplayID: sub.Student.DisplayID(), Submission: i, Queue: i, Record: -1, Kind: "student", Late: sub.CanvasLate})
 		}
 	}
 	// Saved group grades retain the absolute path to the shared upload.
@@ -360,18 +382,14 @@ func (sess *session) rebuild() {
 				submission = pos
 			} else if info, err := os.Stat(p); err == nil && info.Mode().IsRegular() {
 				extras = append(extras, []string{p})
-				submission = len(sess.queue) + len(extras) - 1
+				submission = len(sess.filePaths) + len(extras) - 1
 				extraIndex[p] = submission
 			}
 		}
 		add(recordRow(i, submission, -1, "record"))
 	}
-	if len(extras) > 0 && !slices.EqualFunc(extras, sess.extras, slices.Equal) {
-		all := make([][]string, 0, len(sess.queue)+len(extras))
-		for _, sub := range sess.queue {
-			all = append(all, sub.Files())
-		}
-		all = append(all, extras...)
+	if !slices.EqualFunc(extras, sess.extras, slices.Equal) {
+		all := append(slices.Clone(sess.filePaths), extras...)
 		if files, err := viewer.NewFiles(all); err == nil {
 			sess.files.Close()
 			sess.files = files
@@ -390,18 +408,26 @@ func (sess *session) hiddenSubmission(i int) bool {
 	return !sess.hw.GroupWork && i >= 0 && i < len(sess.queue) && sess.hiddenStudents[sess.queue[i].Student.ID]
 }
 
+func (sess *session) hiddenFiles(submission int) bool {
+	if owner, ok := sess.previousOwners[submission]; ok {
+		submission = owner
+	}
+	return sess.hiddenSubmission(submission)
+}
+
 func (sess *session) snapshot() map[string]any {
 	type submission struct {
-		Index   int        `json:"index"`
-		Student studentDTO `json:"student"`
-		Files   []string   `json:"files"`
+		Index    int                 `json:"index"`
+		Student  studentDTO          `json:"student"`
+		Files    []string            `json:"files"`
+		Attempts []submissionAttempt `json:"attempts"`
 	}
 	subs := make([]submission, 0, len(sess.queue))
 	for i, sub := range sess.queue {
 		if sess.hiddenSubmission(i) {
 			continue
 		}
-		subs = append(subs, submission{i, studentOf(sub.Student), sub.Files()})
+		subs = append(subs, submission{i, studentOf(sub.Student), sub.Files(), sess.attempts[i]})
 	}
 	var class any
 	if sess.class.ID != 0 {
@@ -412,7 +438,7 @@ func (sess *session) snapshot() map[string]any {
 		match = map[string]any{"unresolved": studentsOf(m.unresolved), "members": studentsOf(sess.class.Members), "matches": m.matches}
 	}
 	files := slices.DeleteFunc(sess.files.List(), func(file viewer.File) bool {
-		return sess.hiddenSubmission(file.Submission)
+		return sess.hiddenFiles(file.Submission)
 	})
 	model, concurrency := sess.srv.gradingSettings()
 	return map[string]any{
@@ -1092,7 +1118,84 @@ func (s *Server) serveFiles(w http.ResponseWriter, r *http.Request) {
 	fileID, _, _ := strings.Cut(rest, "/")
 	index, parseErr := strconv.Atoi(fileID)
 	list := files.List()
-	hidden := parseErr == nil && index >= 0 && index < len(list) && sess.hiddenSubmission(list[index].Submission)
+	hidden := parseErr == nil && index >= 0 && index < len(list) && sess.hiddenFiles(list[index].Submission)
+	if want := r.URL.Query().Get("homeworkGeneration"); want != "" && want != strconv.FormatUint(sess.generation, 10) {
+		sess.mu.Unlock()
+		http.Error(w, "the submission changed; reopen the file", http.StatusConflict)
+		return
+	}
+	if rest == fileID+"/annotated" && !hidden && parseErr == nil && index >= 0 && index < len(list) {
+		file := list[index]
+		owner := file.Submission
+		includeMarks := true
+		if latest, previous := sess.previousOwners[file.Submission]; previous {
+			owner = latest
+			// Earlier attempts may reuse the same filename. Only an unambiguous key
+			// can attach a saved mark to a historical file.
+			for _, other := range list {
+				if other.ID == file.ID || other.Key != file.Key {
+					continue
+				}
+				group, earlier := sess.previousOwners[other.Submission]
+				if other.Submission == owner || earlier && group == owner {
+					includeMarks = false
+					break
+				}
+			}
+		}
+		marks := []input.ExportMark{}
+		found := false
+		for _, row := range sess.rows {
+			if row.ID != r.URL.Query().Get("student") || row.Submission != owner || row.Record < 0 {
+				continue
+			}
+			found = true
+			if !includeMarks {
+				break
+			}
+			for _, g := range sess.records[row.Record].Grades {
+				for _, m := range g.Annotations {
+					if m.File != file.Key || m.TextStart != nil {
+						continue
+					}
+					title := fmt.Sprintf("Q%d", g.Index+1)
+					if m.Part != "" {
+						title += " · " + m.Part
+					}
+					if m.Deducted != nil && *m.Deducted > 0 {
+						unit := "pts"
+						if *m.Deducted == 1 {
+							unit = "pt"
+						}
+						title += fmt.Sprintf(" · −%g %s", *m.Deducted, unit)
+					}
+					if g.Index >= 0 && g.Index < len(sess.hw.Questions) {
+						title += " · " + sess.hw.Questions[g.Index].Title
+					}
+					marks = append(marks, input.ExportMark{Mark: m, Title: title, Feedback: g.Feedback})
+				}
+			}
+		}
+		sess.mu.Unlock()
+		if !found {
+			http.NotFound(w, r)
+			return
+		}
+		src, err := files.PDF(r.Context(), index)
+		if err != nil {
+			respond(w, nil, err)
+			return
+		}
+		pdf, err := input.AnnotatedPDF(r.Context(), src, marks)
+		if err != nil {
+			respond(w, nil, err)
+			return
+		}
+		w.Header().Set("Content-Type", "application/pdf")
+		w.Header().Set("Cache-Control", "no-store")
+		w.Write(pdf)
+		return
+	}
 	sess.mu.Unlock()
 	if files == nil || hidden {
 		http.NotFound(w, r)

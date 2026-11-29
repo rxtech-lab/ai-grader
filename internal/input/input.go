@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 
 	"github.com/bmatcuk/doublestar/v4"
@@ -170,7 +171,7 @@ func requiredFields(fields map[string]json.RawMessage, homework bool) error {
 	return nil
 }
 
-// Submissions groups all uploads by the student ID in the LMS filename.
+// Submissions groups uploads by student and keeps numbered attempts newest first.
 func Submissions(path string) ([]grader.Submission, error) {
 	return discover(path, nil, nil)
 }
@@ -206,6 +207,7 @@ func discover(path string, groupAccounts map[string]bool, exclude []string) ([]g
 		return nil, err
 	}
 	var files []string
+	attemptRoot := abs
 	info, statErr := os.Stat(abs)
 	switch {
 	case statErr == nil && info.IsDir():
@@ -229,7 +231,9 @@ func discover(path string, groupAccounts map[string]bool, exclude []string) ([]g
 		}
 	case statErr == nil && info.Mode().IsRegular():
 		files = []string{abs}
+		attemptRoot = filepath.Dir(abs)
 	case os.IsNotExist(statErr) && strings.ContainsAny(abs, "*?[]{"):
+		attemptRoot = filepath.Dir(abs[:strings.IndexAny(abs, "*?[]{")])
 		files, err = doublestar.FilepathGlob(abs, doublestar.WithFilesOnly(), doublestar.WithNoFollow(), doublestar.WithFailOnIOErrors())
 		if err != nil {
 			return nil, err
@@ -250,8 +254,12 @@ func discover(path string, groupAccounts map[string]bool, exclude []string) ([]g
 			excluded[p] = true
 		}
 	}
-	byID := make(map[string]int)
-	var subs []grader.Submission
+	type handIn struct {
+		student  grader.Student
+		attempts map[int]*grader.SubmissionAttempt
+	}
+	byID := make(map[string]*handIn)
+	var handIns []*handIn
 	for _, file := range files {
 		if excluded[file] {
 			continue
@@ -277,7 +285,8 @@ func discover(path string, groupAccounts map[string]bool, exclude []string) ([]g
 			stem = strings.TrimSuffix(stem, filepath.Ext(stem))
 		}
 		parts := strings.SplitN(stem, "_", 4)
-		sub := grader.Submission{Path: file}
+		var student grader.Student
+		late := false
 		if len(parts) < 2 || strings.TrimSpace(parts[0]) == "" || strings.TrimSpace(parts[1]) == "" {
 			if groupAccounts == nil {
 				if info != nil && info.IsDir() && !strings.EqualFold(filepath.Ext(base), ".pdf") {
@@ -286,33 +295,73 @@ func discover(path string, groupAccounts map[string]bool, exclude []string) ([]g
 				return nil, fmt.Errorf("%q must be named Name_StudentID.ext (an underscore suffix is optional)", base)
 			}
 		} else {
-			sub.Student = grader.Student{Name: parts[0], ID: parts[1]}
+			student = grader.Student{Name: parts[0], ID: parts[1]}
 			// Canvas inserts LATE before its numeric user ID. Keep the ID as
 			// text, including leading zeroes, when combining uploads.
 			if parts[1] == grader.CanvasLateMarker && len(parts) >= 3 && parts[2] != "" && strings.Trim(parts[2], "0123456789") == "" {
-				sub.Student.ID, sub.CanvasLate = parts[2], true
+				student.ID, late = parts[2], true
 			}
 		}
-		id := sub.Student.ID
+		id := student.ID
+		number := 0
+		if groupAccounts == nil {
+			number = submissionAttemptNumber(attemptRoot, file)
+		}
 		// Team filenames may freely contain underscores. Only combine separate
 		// group uploads when the account is known to the attached class.
-		if groupAccounts != nil && !groupAccounts[id] {
-			subs = append(subs, sub)
-			continue
-		}
+		combine := groupAccounts == nil || groupAccounts[id]
 		if groupAccounts != nil {
-			id = sub.Student.Name + "\x00" + id
+			id = student.Name + "\x00" + id
 		}
-		if i, ok := byID[id]; ok {
-			subs[i].AdditionalPaths = append(subs[i].AdditionalPaths, file)
-			subs[i].CanvasLate = subs[i].CanvasLate || sub.CanvasLate
-			continue
+		handInEntry := byID[id]
+		if handInEntry == nil {
+			handInEntry = &handIn{student: student, attempts: make(map[int]*grader.SubmissionAttempt)}
+			handIns = append(handIns, handInEntry)
+			if combine {
+				byID[id] = handInEntry
+			}
 		}
-		byID[id] = len(subs)
-		subs = append(subs, sub)
+		attempt := handInEntry.attempts[number]
+		if attempt == nil {
+			attempt = &grader.SubmissionAttempt{Number: number}
+			handInEntry.attempts[number] = attempt
+		}
+		attempt.Paths = append(attempt.Paths, file)
+		attempt.CanvasLate = attempt.CanvasLate || late
+		if modified := entry.ModTime(); modified.After(attempt.ModifiedAt) {
+			attempt.ModifiedAt = modified
+		}
 	}
-	if len(subs) == 0 {
+	if len(handIns) == 0 {
 		return nil, fmt.Errorf("no submissions found for %q", path)
 	}
+	subs := make([]grader.Submission, 0, len(handIns))
+	for _, handInEntry := range handIns {
+		attempts := make([]grader.SubmissionAttempt, 0, len(handInEntry.attempts))
+		for _, attempt := range handInEntry.attempts {
+			attempts = append(attempts, *attempt)
+		}
+		sort.Slice(attempts, func(i, j int) bool { return attempts[i].Number > attempts[j].Number })
+		latest := attempts[0]
+		subs = append(subs, grader.Submission{Student: handInEntry.student, Path: latest.Paths[0], AdditionalPaths: latest.Paths[1:],
+			CanvasLate: latest.CanvasLate, AttemptNumber: latest.Number, ModifiedAt: latest.ModifiedAt, EarlierAttempts: attempts[1:]})
+	}
 	return subs, nil
+}
+
+// A Canvas file ID identifies an attachment. A numbered folder identifies the
+// attempt so several attachments can stay together even if their times differ.
+func submissionAttemptNumber(root, file string) int {
+	path, err := filepath.Rel(root, file)
+	if err != nil || !filepath.IsLocal(path) {
+		return 0
+	}
+	for dir := filepath.Dir(path); dir != "."; dir = filepath.Dir(dir) {
+		if suffix, ok := strings.CutPrefix(filepath.Base(dir), "attempt-"); ok {
+			if n, err := strconv.Atoi(suffix); err == nil && n > 0 {
+				return n
+			}
+		}
+	}
+	return 0
 }

@@ -16,9 +16,10 @@ import (
 	"time"
 
 	"github.com/lib/pq"
+	"github.com/sirily11/ai-grader/internal/localfs"
 	"github.com/sirily11/ai-grader/internal/vault"
 	"github.com/tursodatabase/libsql-client-go/libsql"
-	"golang.org/x/sys/unix"
+
 	_ "modernc.org/sqlite"
 )
 
@@ -89,7 +90,7 @@ func inspectPath(path string) (missing, writable bool, err error) {
 		if !st.Mode().IsRegular() {
 			return false, false, errors.New("choose a regular SQLite file")
 		}
-		return false, unix.Access(path, unix.W_OK) == nil && unix.Access(filepath.Dir(path), unix.W_OK|unix.X_OK) == nil, nil
+		return false, canWrite(path, false) && canWrite(filepath.Dir(path), true), nil
 	case !errors.Is(err, os.ErrNotExist):
 		return false, false, err
 	}
@@ -101,7 +102,7 @@ func inspectPath(path string) (missing, writable bool, err error) {
 	if err != nil || !st.IsDir() {
 		return false, false, errors.New("choose a file in an existing directory")
 	}
-	return true, unix.Access(parent, unix.W_OK|unix.X_OK) == nil, nil
+	return true, canWrite(parent, true), nil
 }
 
 // Connect opens an existing target without applying migrations or creating it.
@@ -124,7 +125,9 @@ func connect(ctx context.Context, p vault.Profile, readOnly bool) (*Store, error
 			values.Set("mode", "ro")
 			values.Add("_pragma", "query_only(1)")
 		}
-		dsn := (&url.URL{Scheme: "file", Path: filepath.ToSlash(path), RawQuery: values.Encode()}).String()
+		uri := localfs.FileURL(path)
+		uri.RawQuery = values.Encode()
+		dsn := uri.String()
 		db, err = sql.Open("sqlite", dsn)
 		if err == nil {
 			db.SetMaxOpenConns(1)
@@ -143,6 +146,7 @@ func connect(ctx context.Context, p vault.Profile, readOnly bool) (*Store, error
 			return nil, errors.New("invalid libSQL connection settings")
 		}
 		s.authToken = p.Token
+		s.turso = true
 		s.readOnlyToken = readOnlyLibSQLToken(p.Token)
 		db = sql.OpenDB(resilientConnector{conn})
 		db.SetConnMaxIdleTime(30 * time.Second)

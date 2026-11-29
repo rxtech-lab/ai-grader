@@ -26,7 +26,7 @@ ARCHIVE = "AI-Grader-macOS-universal.zip"
 BINARIES = ["grader-darwin-arm64", "grader-darwin-amd64"]
 PAYLOAD = [ARCHIVE, *BINARIES, "appcast.xml"]
 ASSETS = [*PAYLOAD, "SHA256SUMS", "SHA256SUMS.sig"]
-TRUST = Path(__file__).resolve().parents[2] / "desktop/SparklePublicKey.txt"
+TRUST = Path(__file__).resolve().parents[2] / "macos/SparklePublicKey.txt"
 
 
 def expect(value, message):

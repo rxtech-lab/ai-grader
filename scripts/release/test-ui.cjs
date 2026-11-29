@@ -77,7 +77,7 @@ async function check() {
     await page.waitForFunction(() => document.documentElement.dataset.updateChecked === "yes");
     const fixture = path.join(dir, "record.json"), credits = path.join(dir, "Credits.html");
     fs.writeFileSync(fixture, JSON.stringify(record));
-    execFileSync(process.execPath, [path.resolve(__dirname, "../../ui/scripts/render-native-release-notes.mjs"), fixture, credits]);
+    execFileSync(process.execPath, [path.resolve(__dirname, "../../web/scripts/render-native-release-notes.mjs"), fixture, credits]);
     await page.setContent(fs.readFileSync(credits, "utf8"));
     await checkMarkup(page.locator("body"));
   } finally {
