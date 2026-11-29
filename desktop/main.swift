@@ -71,35 +71,13 @@ final class Desktop: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKSc
     }
 
     @objc private func showAbout(_ sender: Any?) {
-        // Use the same offline build record as the web About dialog. Opening the
-        // native panel leaves any connection draft in the main window in place.
-        guard let executable = Bundle.main.url(forAuxiliaryExecutable: "grader-service") else {
-            NSApp.orderFrontStandardAboutPanel(sender); return
+        var options: [NSApplication.AboutPanelOptionKey: Any] = [:]
+        if let version = Bundle.main.object(forInfoDictionaryKey: "GraderVersion") as? String {
+            options[.applicationVersion] = version
         }
-        DispatchQueue.global().async {
-            struct Build: Decodable { let version, notes: String }
-            let process = Process(), pipe = Pipe()
-            process.executableURL = executable
-            process.arguments = ["--build-info"]
-            process.standardOutput = pipe
-            var record: Build?
-            if (try? process.run()) != nil {
-                let data = pipe.fileHandleForReading.readDataToEndOfFile()
-                process.waitUntilExit()
-                if process.terminationStatus == 0 { record = try? JSONDecoder().decode(Build.self, from: data) }
-            }
-            let build = record
-            DispatchQueue.main.async {
-                var options: [NSApplication.AboutPanelOptionKey: Any] = [:]
-                if let build {
-                    options[.applicationVersion] = build.version
-                    if !build.notes.isEmpty {
-                        options[.credits] = (try? NSAttributedString(markdown: build.notes)) ?? NSAttributedString(string: build.notes)
-                    }
-                }
-                NSApp.orderFrontStandardAboutPanel(options: options)
-            }
-        }
+        // AppKit loads Credits.html from this bundle. The separate panel preserves
+        // any database connection draft in the main window.
+        NSApp.orderFrontStandardAboutPanel(options: options)
     }
 
     private func launch() throws {

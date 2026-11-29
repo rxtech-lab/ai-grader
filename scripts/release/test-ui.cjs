@@ -1,13 +1,11 @@
-const { spawn } = require("node:child_process");
+const { execFileSync, spawn } = require("node:child_process");
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
 const { chromium } = require(require.resolve("playwright", { paths: [process.env.BROWSER_TOOLS] }));
 
-async function checkNotes(page, title) {
-  const dialog = page.getByRole("dialog", { name: title });
-  const notes = dialog.getByRole("article", { name: "Bundled release notes" });
+async function checkMarkup(notes) {
   await notes.getByRole("heading", { name: "Grading improvements", level: 2 }).waitFor();
   assert.equal(await notes.getByRole("listitem").count(), 2);
   assert.equal(await notes.locator("strong").textContent(), "gradebooks");
@@ -15,6 +13,10 @@ async function checkNotes(page, title) {
   assert.equal(await notes.getByRole("link", { name: "Release guide" }).getAttribute("href"), "https://github.com/rxtech-lab/ai-grader/blob/v1.2.3/docs/guides/releases.md");
   assert.equal(await notes.getByRole("table").count(), 1);
   assert.equal(await notes.locator("aside").count(), 0);
+}
+
+function checkNotes(page, title) {
+  return checkMarkup(page.getByRole("dialog", { name: title }).getByRole("article", { name: "Bundled release notes" }));
 }
 
 async function check() {
@@ -73,6 +75,11 @@ async function check() {
     await page.getByRole("button", { name: "About", exact: true }).click();
     await checkUpdates.click();
     await page.waitForFunction(() => document.documentElement.dataset.updateChecked === "yes");
+    const fixture = path.join(dir, "record.json"), credits = path.join(dir, "Credits.html");
+    fs.writeFileSync(fixture, JSON.stringify(record));
+    execFileSync(process.execPath, [path.resolve(__dirname, "../../ui/scripts/render-native-release-notes.mjs"), fixture, credits]);
+    await page.setContent(fs.readFileSync(credits, "utf8"));
+    await checkMarkup(page.locator("body"));
   } finally {
     try { await browser?.close(); } finally {
       server.kill("SIGTERM");
