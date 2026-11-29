@@ -10,16 +10,25 @@ internal static class Program
     static void Main()
     {
         WinRT.ComWrappersSupport.InitializeComWrappers();
-        Application.Start(initialization => {
-            SynchronizationContext.SetSynchronizationContext(new DispatcherQueueSynchronizationContext(DispatcherQueue.GetForCurrentThread()));
+        Application.Start(initialization =>
+        {
+            SynchronizationContext.SetSynchronizationContext(
+                new DispatcherQueueSynchronizationContext(DispatcherQueue.GetForCurrentThread())
+            );
             _ = new App();
         });
     }
 }
+
 internal sealed class App : Application
 {
     private MainWindow? main;
-    public App() { Resources.MergedDictionaries.Add(new XamlControlsResources()); }
+
+    public App()
+    {
+        Resources.MergedDictionaries.Add(new XamlControlsResources());
+    }
+
     protected override void OnLaunched(LaunchActivatedEventArgs args)
     {
         main = new MainWindow();

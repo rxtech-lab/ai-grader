@@ -7,7 +7,7 @@ $window = [System.Windows.Automation.AutomationElement]::RootElement.FindFirst(
 if (!$window) { 'false'; return }
 if ($Action -eq 'key') {
     $null = (New-Object -ComObject WScript.Shell).AppActivate($AppPid)
-    $keys = @{next='^%{DOWN}';return='{ENTER}';grades='^g';escape='{ESC}';back='%{LEFT}';search='^f'}
+    $keys = @{next='^%{DOWN}';previous='^%{UP}';return='{ENTER}';grades='^g';escape='{ESC}';back='%{LEFT}';search='^f'}
     [System.Windows.Forms.SendKeys]::SendWait($keys[$Control])
     'true'; return
 }
@@ -18,8 +18,13 @@ $e = $all | Where-Object { $_.Current.AutomationId -eq $Control -or $_.Current.N
 if (!$e) { 'false'; return }
 switch ($Action) {
     'focused' { $e.Current.HasKeyboardFocus.ToString().ToLowerInvariant(); return }
+    'value' { $e.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).Current.Value;return }
     'focus' { $e.SetFocus() }
-    'set' { $e.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).SetValue($Value) }
+    'set' {
+        $pattern = $null
+        if ($e.TryGetCurrentPattern([System.Windows.Automation.RangeValuePattern]::Pattern,[ref]$pattern)) { $pattern.SetValue([double]$Value) }
+        else { $e.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).SetValue($Value) }
+    }
     'range' {
         $range = $e.GetCurrentPattern([System.Windows.Automation.TextPattern]::Pattern).DocumentRange.FindText('answer',$false,$false)
         $range.Select()

@@ -18,6 +18,8 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strings"
+	"time"
 )
 
 type capture struct {
@@ -33,6 +35,13 @@ func main() {
 	flag.Bool("no-open", true, "native host opens browser")
 	flag.Parse()
 	probe := os.Getenv("GRADER_PROBE_DIR")
+	if probe == "" && *dir != "" {
+		parent := filepath.Dir(*dir)
+		if _, err := os.Stat(filepath.Join(parent, "verification-run")); err == nil {
+			probe = parent
+			_ = os.Setenv("GRADER_PROBE_DIR", probe)
+		}
+	}
 	if probe == "" || *dir == "" {
 		panic("missing disposable installation")
 	}
@@ -53,6 +62,25 @@ func main() {
 	}
 	defer app.Close()
 	wrapped := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/score") {
+			if os.Remove(filepath.Join(probe, "delay-score")) == nil {
+				_ = os.WriteFile(filepath.Join(probe, "score-in-flight"), nil, 0600)
+				for i := 0; i < 400; i++ {
+					if os.Remove(filepath.Join(probe, "fail-score")) == nil {
+						break
+					}
+					select {
+					case <-r.Context().Done():
+						return
+					case <-time.After(100 * time.Millisecond):
+					}
+				}
+				w.Header().Set("Content-Type", "application/json")
+				w.WriteHeader(http.StatusConflict)
+				_, _ = io.WriteString(w, `{"error":"Test score rejected"}`)
+				return
+			}
+		}
 		if r.URL.Path == "/api/passkey/handoff" {
 			c := &capture{ResponseWriter: w}
 			app.ServeHTTP(c, r)

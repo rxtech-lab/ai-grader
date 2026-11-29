@@ -1,142 +1,188 @@
+import CoreGraphics
 import Foundation
 
-package struct Course: Codable, Identifiable, Hashable { package let id: Int; package let name, label: String }
-package struct Catalog: Decodable { package let classes: [Course]; package let legacy: [Homework] }
+package struct Course: Codable, Identifiable, Hashable {
+  package let id: Int
+  package let name, label: String
+}
+package struct Catalog: Decodable {
+  package let classes: [Course]
+  package let legacy: [Homework]
+}
 package struct CourseDetail: Decodable {
-    package struct Entry: Decodable { package let homework: Homework }
-    package let homeworks: [Entry]
+  package struct Entry: Decodable { package let homework: Homework }
+  package let homeworks: [Entry]
 }
 package struct Question: Codable, Hashable {
-    package var title, description: String
-    package var totalPoints: Double
-    package var options: [String]?
-    package var answer: String?
-    package var questions: [Question]?
+  package var title, description: String
+  package var totalPoints: Double
+  package var options: [String]?
+  package var answer: String?
+  package var questions: [Question]?
 }
 package struct Homework: Codable, Identifiable, Hashable {
-    package let id, title, description, name: String
-    package let totalPoints: Double
-    package let groupWork: Bool?
-    package let classId: Int
-    package let questions: [Question]
-    package var route: String { "/api/classes/\(classId)/homeworks/" + segment(id) }
+  package let id, title, description, name: String
+  package let totalPoints: Double
+  package let groupWork: Bool?
+  package let classId: Int
+  package let questions: [Question]
+  package var route: String { "/api/classes/\(classId)/homeworks/" + segment(id) }
 }
-package func segment(_ id: String) -> String { id.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? "" }
+package func segment(_ id: String) -> String {
+  id.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? ""
+}
 package struct Row: Decodable, Identifiable, Equatable {
-    package let id, name, displayId, kind: String
-    package let record, submission, queue: Int
+  package let id, name, displayId, kind: String
+  package let record, submission, queue: Int
 }
 package struct Bounds: Codable, Equatable {
-    package let left, top, right, bottom: Double
-    package init(left: Double, top: Double, right: Double, bottom: Double) {
-        self.left = left; self.top = top; self.right = right; self.bottom = bottom
+  package let left, top, right, bottom: Double
+  package init(left: Double, top: Double, right: Double, bottom: Double) {
+    self.left = left
+    self.top = top
+    self.right = right
+    self.bottom = bottom
+  }
+  package func pdfRect(crop: CGRect, rotation: Int) -> CGRect {
+    let angle = (rotation % 360 + 360) % 360
+    func point(_ x: Double, _ y: Double) -> CGPoint {
+      switch angle {
+      case 90: return CGPoint(x: crop.minX + y * crop.width, y: crop.minY + x * crop.height)
+      case 180: return CGPoint(x: crop.maxX - x * crop.width, y: crop.minY + y * crop.height)
+      case 270: return CGPoint(x: crop.maxX - y * crop.width, y: crop.maxY - x * crop.height)
+      default: return CGPoint(x: crop.minX + x * crop.width, y: crop.maxY - y * crop.height)
+      }
     }
+    let a = point(left, top)
+    let b = point(right, bottom)
+    return CGRect(x: min(a.x, b.x), y: min(a.y, b.y), width: abs(a.x - b.x), height: abs(a.y - b.y))
+  }
 }
 package struct Mark: Codable, Equatable {
-    package var file: String
-    package var page: Int
-    package var note, part, quote: String?
-    package var textStart: Int?
-    package var bounds: Bounds?
-    package var deducted: Double?
-    package init(file: String, page: Int) { self.file = file; self.page = page }
+  package var file: String
+  package var page: Int
+  package var note, part, quote: String?
+  package var textStart: Int?
+  package var bounds: Bounds?
+  package var deducted: Double?
+  package init(file: String, page: Int) {
+    self.file = file
+    self.page = page
+  }
 }
 package struct Grade: Codable {
-    package let index: Int
-    package let score: Double
-    package let feedback: String
-    package let annotations: [Mark]?
+  package let index: Int
+  package let score: Double
+  package let feedback: String
+  package let annotations: [Mark]?
 }
 package struct Record: Decodable {
-    package let complete: Bool
-    package let grades: [Grade]
-    package let feedback: String
-    package let memberEvidence, groupFile: String?
+  package let complete: Bool
+  package let grades: [Grade]
+  package let feedback: String
+  package let memberEvidence, groupFile: String?
 }
 package struct LogLine: Decodable { package let kind, text: String }
 package struct Job: Decodable {
-    package let index: Int
-    package let status: String
-    package let error: String?
-    package let grades: [Grade]?
-    package let log: [LogLine]?
-    package let drawings: [String:[Mark]]?
-    package var active: Bool { ["grading", "canceling"].contains(status) }
+  package let index: Int
+  package let status: String
+  package let error: String?
+  package let grades: [Grade]?
+  package let log: [LogLine]?
+  package let drawings: [String: [Mark]]?
+  package var active: Bool { ["grading", "canceling"].contains(status) }
 }
 package struct SubmissionFile: Codable, Identifiable, Hashable {
-    package let id, submission: Int
-    package let key, name, kind: String
+  package let id, submission: Int
+  package let key, name, kind: String
 }
 package struct Snapshot: Decodable {
-    package let generation, queued, running: Int
-    package let homework: Homework
-    package let rows: [Row]
-    package let records: [Record]
-    package let files: [SubmissionFile]
-    package let jobs: [Job]?
-    package let source, reference, notice: String
+  package let generation, queued, running: Int
+  package let homework: Homework
+  package let rows: [Row]
+  package let records: [Record]
+  package let files: [SubmissionFile]
+  package let jobs: [Job]?
+  package let source, reference, notice: String
 }
 
-package enum QueueFilter: String, CaseIterable { case all = "All", todo = "To grade", graded = "Graded", issues = "Issues" }
+package enum QueueFilter: String, CaseIterable {
+  case all = "All"
+  case todo = "To grade"
+  case graded = "Graded"
+  case issues = "Issues"
+}
 package struct EditKey: Hashable, Codable {
-    package let book: String
-    package let route: String
-    package let row: String
-    package let criterion: Int
-    package init(book: String, route: String, row: String, criterion: Int) {
-        self.book = book; self.route = route; self.row = row; self.criterion = criterion
-    }
+  package let book: String
+  package let route: String
+  package let row: String
+  package let criterion: Int
+  package init(book: String, route: String, row: String, criterion: Int) {
+    self.book = book
+    self.route = route
+    self.row = row
+    self.criterion = criterion
+  }
 }
 package struct Draft {
-    package let raw: String
-    package var error: String?
-    package let revision = UUID()
-    package init(_ raw: String) { self.raw = raw }
+  package let raw: String
+  package var error: String?
+  package let revision = UUID()
+  package init(_ raw: String) { self.raw = raw }
 }
 
 package struct Review {
-    package private(set) var session: Snapshot?
-    package var jobs: [Int:Job] = [:]
-    package var selected: String?
-    package var search = ""
-    package var filter: QueueFilter = .all
-    package init() {}
-    package mutating func apply(_ next: Snapshot, reconnect: Bool = false) {
-        if reconnect || session?.generation != next.generation || next.jobs != nil { jobs.removeAll() }
-        for job in next.jobs ?? [] { jobs[job.index] = job }
-        session = next
-        if current == nil { selected = visible.first?.id }
+  package private(set) var session: Snapshot?
+  package var jobs: [Int: Job] = [:]
+  package var selected: String?
+  package var search = ""
+  package var filter: QueueFilter = .all
+  package init() {}
+  package mutating func apply(_ next: Snapshot, reconnect: Bool = false) {
+    if reconnect || session?.generation != next.generation || next.jobs != nil { jobs.removeAll() }
+    for job in next.jobs ?? [] { jobs[job.index] = job }
+    session = next
+    if current == nil { selected = visible.first?.id }
+  }
+  package var current: Row? { session?.rows.first { $0.id == selected } }
+  package func record(_ r: Row) -> Record? {
+    guard let records = session?.records, records.indices.contains(r.record) else { return nil }
+    return records[r.record]
+  }
+  package func grades(_ r: Row) -> [Grade] {
+    var result = Dictionary(uniqueKeysWithValues: (record(r)?.grades ?? []).map { ($0.index, $0) })
+    if let job = jobs[r.queue], job.active, session?.homework.groupWork != true || r.kind == "group"
+    {
+      for grade in job.grades ?? [] { result[grade.index] = grade }
     }
-    package var current: Row? { session?.rows.first { $0.id == selected } }
-    package func record(_ r: Row) -> Record? {
-        guard let records = session?.records, records.indices.contains(r.record) else { return nil }
-        return records[r.record]
+    return result.values.sorted { $0.index < $1.index }
+  }
+  package func matches(_ row: Row) -> Bool {
+    switch filter {
+    case .all: return true
+    case .todo: return row.queue >= 0 && record(row)?.complete != true
+    case .graded: return record(row)?.complete == true
+    case .issues:
+      return jobs[row.queue]?.status == "error"
+        || (record(row)?.complete == false && !grades(row).isEmpty)
     }
-    package func grades(_ r: Row) -> [Grade] {
-        var result = Dictionary(uniqueKeysWithValues: (record(r)?.grades ?? []).map { ($0.index,$0) })
-        if let job = jobs[r.queue], job.active, session?.homework.groupWork != true || r.kind == "group" {
-            for grade in job.grades ?? [] { result[grade.index] = grade }
-        }
-        return result.values.sorted { $0.index < $1.index }
+  }
+  package var visible: [Row] {
+    (session?.rows ?? []).filter { row in
+      row.id == selected
+        || (matches(row)
+          && (search.isEmpty
+            || (row.name + " " + row.displayId).localizedCaseInsensitiveContains(search)))
     }
-    package func matches(_ row: Row) -> Bool {
-        switch filter {
-        case .all: return true
-        case .todo: return row.queue >= 0 && record(row)?.complete != true
-        case .graded: return record(row)?.complete == true
-        case .issues: return jobs[row.queue]?.status == "error" || (record(row)?.complete == false && !grades(row).isEmpty)
-        }
-    }
-    package var visible: [Row] { (session?.rows ?? []).filter { row in
-        row.id == selected || (matches(row) && (search.isEmpty || (row.name+" "+row.displayId).localizedCaseInsensitiveContains(search)))
-    } }
-    package func neighbor(_ delta: Int) -> String? {
-        let list = visible
-        guard let i = list.firstIndex(where: { $0.id == selected }), list.indices.contains(i+delta) else { return nil }
-        return list[i+delta].id
-    }
+  }
+  package func neighbor(_ delta: Int) -> String? {
+    let list = visible
+    guard let i = list.firstIndex(where: { $0.id == selected }), list.indices.contains(i + delta)
+    else { return nil }
+    return list[i + delta].id
+  }
 }
 
 extension Course {
-    package static let unassigned = Course(id:0,name:"Unassigned",label:"Unassigned")
+  package static let unassigned = Course(id: 0, name: "Unassigned", label: "Unassigned")
 }

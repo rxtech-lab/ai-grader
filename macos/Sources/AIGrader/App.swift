@@ -1,100 +1,128 @@
 import AppKit
-import SwiftUI
 import GraderKit
+import SwiftUI
+
 #if canImport(Sparkle)
-import Sparkle
+  import Sparkle
 #endif
 
 @main
 enum Entry {
-    static func main() {
-        if CommandLine.arguments.contains("--build-info") {
-            guard let executable = Bundle.main.url(forAuxiliaryExecutable: "grader-service") else { exit(1) }
-            let child = Process()
-            child.executableURL = executable; child.arguments = ["--build-info"]
-            do { try child.run(); child.waitUntilExit(); exit(child.terminationStatus) } catch { exit(1) }
-        }
-        NativeApp.main()
+  static func main() {
+    if CommandLine.arguments.contains("--build-info") {
+      guard let executable = Bundle.main.url(forAuxiliaryExecutable: "grader-service") else {
+        exit(1)
+      }
+      let child = Process()
+      child.executableURL = executable
+      child.arguments = ["--build-info"]
+      do {
+        try child.run()
+        child.waitUntilExit()
+        exit(child.terminationStatus)
+      } catch { exit(1) }
     }
+    NativeApp.main()
+  }
 }
 
 @MainActor
 final class Lifecycle: NSObject, NSApplicationDelegate, ObservableObject {
-    let model = Workspace()
-    @Published var updateStatus = ""
-    #if canImport(Sparkle)
+  let model = Workspace()
+  @Published var updateStatus = ""
+  #if canImport(Sparkle)
     var updater: SPUStandardUpdaterController?
+  #endif
+  func applicationDidFinishLaunching(_ notification: Notification) {
+    NSApp.setActivationPolicy(.regular)
+    NSApp.activate(ignoringOtherApps: true)
+    #if canImport(Sparkle)
+      if Bundle.main.object(forInfoDictionaryKey: "SUFeedURL") != nil {
+        updater = SPUStandardUpdaterController(
+          startingUpdater: true, updaterDelegate: self, userDriverDelegate: nil)
+      }
     #endif
-    func applicationDidFinishLaunching(_ notification: Notification) {
-        NSApp.setActivationPolicy(.regular)
-        NSApp.activate(ignoringOtherApps: true)
-        #if canImport(Sparkle)
-        if Bundle.main.object(forInfoDictionaryKey: "SUFeedURL") != nil {
-            updater = SPUStandardUpdaterController(startingUpdater: true, updaterDelegate: self, userDriverDelegate: nil)
-        }
-        #endif
-    }
-    func checkUpdates() {
-        #if canImport(Sparkle)
-        updater?.checkForUpdates(nil)
-        #endif
-    }
-    func applicationWillTerminate(_ notification: Notification) { model.stop() }
-    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
+  }
+  func checkUpdates() {
+    #if canImport(Sparkle)
+      updater?.checkForUpdates(nil)
+    #endif
+  }
+  func applicationWillTerminate(_ notification: Notification) { model.stop() }
+  func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
 }
 #if canImport(Sparkle)
-extension Lifecycle: SPUUpdaterDelegate {
-    func updater(_ updater: SPUUpdater, didFindValidUpdate item: SUAppcastItem) { updateStatus = "Update available" }
-    func updaterDidNotFindUpdate(_ updater: SPUUpdater) { updateStatus = "Up to date" }
-    func updater(_ updater: SPUUpdater, didAbortWithError error: Error) { updateStatus = error.localizedDescription }
-    func updater(_ updater: SPUUpdater, shouldPostponeRelaunchForUpdate item: SUAppcastItem, untilInvokingBlock install: @escaping () -> Void) -> Bool {
-        Task {
-            while let client = model.client {
-                if (try? await client.canRelaunch()) == true {
-                    do { try model.relaunch.stage(model.options, for: item.versionString); install() }
-                    catch { model.error = error.localizedDescription }
-                    return
-                }
-                try? await Task.sleep(for: .seconds(1))
-            }
-        }
-        return true
+  extension Lifecycle: SPUUpdaterDelegate {
+    func updater(_ updater: SPUUpdater, didFindValidUpdate item: SUAppcastItem) {
+      updateStatus = "Update available"
     }
-}
+    func updaterDidNotFindUpdate(_ updater: SPUUpdater) { updateStatus = "Up to date" }
+    func updater(_ updater: SPUUpdater, didAbortWithError error: Error) {
+      updateStatus = error.localizedDescription
+    }
+    func updater(
+      _ updater: SPUUpdater, shouldPostponeRelaunchForUpdate item: SUAppcastItem,
+      untilInvokingBlock install: @escaping () -> Void
+    ) -> Bool {
+      Task {
+        while let client = model.client {
+          if (try? await client.canRelaunch()) == true {
+            do {
+              try model.relaunch.stage(model.options, for: item.versionString)
+              install()
+            } catch { model.error = error.localizedDescription }
+            return
+          }
+          try? await Task.sleep(for: .seconds(1))
+        }
+      }
+      return true
+    }
+  }
 #endif
 struct StudentActions {
-    var move: (Int) -> Void
-    var inspector: () -> Void
-    var grades: () -> Void
-    var submission: () -> Void
-    var grade: () -> Void
+  var move: (Int) -> Void
+  var inspector: () -> Void
+  var grades: () -> Void
+  var submission: () -> Void
+  var grade: () -> Void
 }
 private struct ActionsKey: FocusedValueKey { typealias Value = StudentActions }
-extension FocusedValues { var studentActions: StudentActions? { get { self[ActionsKey.self] } set { self[ActionsKey.self] = newValue } } }
+extension FocusedValues {
+  var studentActions: StudentActions? {
+    get { self[ActionsKey.self] }
+    set { self[ActionsKey.self] = newValue }
+  }
+}
 
 struct NativeApp: App {
-    @NSApplicationDelegateAdaptor(Lifecycle.self) private var app
-    @FocusedValue(\.studentActions) private var actions
-    var body: some Scene {
-        Window("AI Grader", id: "grader") {
-            MainView(model: app.model).environmentObject(app)
-        }.defaultSize(width: 1220, height: 800)
-        .commands {
-            CommandGroup(after: .appInfo) {
-                Button("Check for Updates…") { app.checkUpdates() }
-            }
-            CommandMenu("Student") { Group {
-                Button("Next Student") { actions?.move(1) }.keyboardShortcut(.downArrow, modifiers: [.option,.command])
-                Button("Previous Student") { actions?.move(-1) }.keyboardShortcut(.upArrow, modifiers: [.option,.command])
-                Divider()
-                Button("Grade / Regrade") { actions?.grade() }
-                Button("View Submissions") { actions?.submission() }
-                Button("View Grades") { actions?.grades() }
-            }.disabled(actions == nil) }
-            CommandGroup(after: .sidebar) {
-                Button("Show/Hide Grades") { actions?.inspector() }.keyboardShortcut("i", modifiers:[.option,.command])
-            }
+  @NSApplicationDelegateAdaptor(Lifecycle.self) private var app
+  @FocusedValue(\.studentActions) private var actions
+  var body: some Scene {
+    Window("AI Grader", id: "grader") {
+      MainView(model: app.model).environmentObject(app)
+    }.defaultSize(width: 1220, height: 800)
+      .commands {
+        CommandGroup(after: .appInfo) {
+          Button("Check for Updates…") { app.checkUpdates() }
         }
-        Settings { SettingsView(model: app.model).environmentObject(app) }
-    }
+        CommandMenu("Student") {
+          Group {
+            Button("Next Student") { actions?.move(1) }.keyboardShortcut(
+              .downArrow, modifiers: [.option, .command])
+            Button("Previous Student") { actions?.move(-1) }.keyboardShortcut(
+              .upArrow, modifiers: [.option, .command])
+            Divider()
+            Button("Grade / Regrade") { actions?.grade() }
+            Button("View Submissions") { actions?.submission() }
+            Button("View Grades") { actions?.grades() }
+          }.disabled(actions == nil)
+        }
+        CommandGroup(after: .sidebar) {
+          Button("Show/Hide Grades") { actions?.inspector() }.keyboardShortcut(
+            "i", modifiers: [.option, .command])
+        }
+      }
+    Settings { SettingsView(model: app.model).environmentObject(app) }
+  }
 }

@@ -146,6 +146,7 @@ func connect(ctx context.Context, p vault.Profile, readOnly bool) (*Store, error
 			return nil, errors.New("invalid libSQL connection settings")
 		}
 		s.authToken = p.Token
+		s.turso = true
 		s.readOnlyToken = readOnlyLibSQLToken(p.Token)
 		db = sql.OpenDB(resilientConnector{conn})
 		db.SetConnMaxIdleTime(30 * time.Second)

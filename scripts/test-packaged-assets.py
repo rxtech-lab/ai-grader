@@ -18,7 +18,7 @@ class Entry(HTMLParser):
             self.asset = attrs.get("src", "")
 
 
-def check(executable, key):
+def check(executable, key, app_id=None):
     if executable.suffix == ".app":
         contents = executable / "Contents"
         plist = plistlib.loads((contents / "Info.plist").read_bytes())
@@ -33,7 +33,12 @@ def check(executable, key):
             sock.bind(("127.0.0.1", 0))
             port = sock.getsockname()[1]
         origin = f"http://localhost:{port}"
-        child = subprocess.Popen([executable, "--addr", f"127.0.0.1:{port}", "--data-dir", str(pathlib.Path(scratch) / "support")], cwd=scratch)
+        options = ["--addr", f"127.0.0.1:{port}", "--data-dir", str(pathlib.Path(scratch) / "support")]
+        if app_id:
+            from windows_activation import InstalledApp
+            child = InstalledApp(app_id, options)
+        else:
+            child = subprocess.Popen([executable, *options], cwd=scratch)
         try:
             deadline = time.monotonic() + 30
             while True:
@@ -71,5 +76,6 @@ def check(executable, key):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("executable", type=pathlib.Path)
+    parser.add_argument("--app-id")
     args = parser.parse_args()
-    check(args.executable.resolve(), pathlib.Path(__file__).resolve().parents[1] / "macos/SparklePublicKey.txt")
+    check(args.executable.resolve(), pathlib.Path(__file__).resolve().parents[1] / "macos/SparklePublicKey.txt", args.app_id)
