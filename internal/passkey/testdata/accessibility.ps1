@@ -14,7 +14,7 @@ if ($Action -eq 'resize') {
     [void][GraderWindow]::GetClientRect($handle,[ref]$client)
     "scale=$scale width=$([Math]::Round($client.Right/$scale))";return
 }
-if ($Action -in 'key','mouse') {
+if ($Action -in 'key','mouse','selectedText' -or ($Action -eq 'range' -and $Control -like 'score-*')) {
     Add-Type -TypeDefinition @'
 using System;
 using System.ComponentModel;
@@ -28,6 +28,7 @@ public static class GraderKeyboard {
     [DllImport("user32.dll")] static extern bool SetForegroundWindow(IntPtr hwnd);
     [DllImport("user32.dll")] static extern bool BringWindowToTop(IntPtr hwnd);
     [DllImport("user32.dll")] static extern uint MapVirtualKey(uint vk,uint mode);
+    [DllImport("user32.dll")] public static extern uint GetClipboardSequenceNumber();
     [DllImport("user32.dll")] static extern void keybd_event(byte vk, byte scan, uint flags, UIntPtr extra);
     [StructLayout(LayoutKind.Sequential)] public struct Point { public int X,Y; }
     [StructLayout(LayoutKind.Sequential)] public struct Rect { public int Left,Top,Right,Bottom; }
@@ -60,16 +61,38 @@ public static class GraderKeyboard {
         finally { if (attached) AttachThreadInput(here,foreground,false); }
         Thread.Sleep(70);
         if (GetForegroundWindow() != hwnd) return false;
-        foreach (byte k in keys) { keybd_event(k, (byte)MapVirtualKey(k,0), k>=37 && k<=40 ? 1u : 0u, UIntPtr.Zero); Thread.Sleep(25); }
+        foreach (byte k in keys) { keybd_event(k, (byte)MapVirtualKey(k,0), k>=33 && k<=40 ? 1u : 0u, UIntPtr.Zero); Thread.Sleep(25); }
         for(int i=keys.Length-1;i>=0;i--) {
             byte k=keys[i];
-            keybd_event(k, (byte)MapVirtualKey(k,0), k>=37 && k<=40 ? 3u : 2u, UIntPtr.Zero);
+            keybd_event(k, (byte)MapVirtualKey(k,0), k>=33 && k<=40 ? 3u : 2u, UIntPtr.Zero);
         }
         return true;
     }
 }
 '@
     if ($Action -eq 'mouse') { [GraderKeyboard]::Mouse($handle,$Control -eq 'back').ToString().ToLowerInvariant(); return }
+    if ($Action -eq 'range') {
+        if (![GraderKeyboard]::Send($handle,[byte[]]@(36))) { 'false'; return }
+        for ($i=0; $i -lt [int]$Value; $i++) { if (![GraderKeyboard]::Send($handle,[byte[]]@(39))) { 'false'; return } }
+        for ($i=0; $i -lt [int]$Length; $i++) { if (![GraderKeyboard]::Send($handle,[byte[]]@(16,39))) { 'false'; return } }
+        'true'; return
+    }
+    if ($Action -eq 'selectedText') {
+        # The Windows test account is disposable. Materialize clipboard text before the copy.
+        $before = [Windows.Forms.Clipboard]::GetText()
+        $sequence = [GraderKeyboard]::GetClipboardSequenceNumber()
+        if (![GraderKeyboard]::Send($handle,[byte[]]@(17,67))) { return }
+        for ($i=0; $i -lt 20; $i++) {
+            if ([GraderKeyboard]::GetClipboardSequenceNumber() -ne $sequence) {
+                $valueRead = [Windows.Forms.Clipboard]::GetText()
+                if ($before) { [Windows.Forms.Clipboard]::SetDataObject($before,$true,8,75) }
+                else { [Windows.Forms.Clipboard]::Clear() }
+                $valueRead; return
+            }
+            Start-Sleep -Milliseconds 50
+        }
+        return
+    }
     $keys = @{next=@(17,18,40);previous=@(17,18,38);return=@(13);grades=@(17,71);escape=@(27);back=@(18,37);search=@(17,70);quit=@(18,115);tab=@(9);shiftTab=@(16,9)}
     if (![GraderKeyboard]::Send([IntPtr]$handle,[byte[]]$keys[$Control])) { 'false'; return }
     'true'; return
@@ -92,13 +115,6 @@ switch ($Action) {
     'focusedInside' {
         $focus = [System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::HasKeyboardFocusProperty,$true)
         ($null -ne $e.FindFirst([System.Windows.Automation.TreeScope]::Subtree,$focus)).ToString().ToLowerInvariant()
-        return
-    }
-    'selectionIs' {
-        $text = $e.GetCurrentPattern([System.Windows.Automation.TextPattern]::Pattern)
-        $selection = $text.GetSelection()
-        $expected = $text.DocumentRange.FindText($Value,$false,$false)
-        ($expected -and $selection.Count -eq 1 -and $selection[0].Compare($expected)).ToString().ToLowerInvariant()
         return
     }
     'focused' { $e.Current.HasKeyboardFocus.ToString().ToLowerInvariant(); return }
