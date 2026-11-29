@@ -5,6 +5,13 @@ $window = [System.Windows.Automation.AutomationElement]::RootElement.FindFirst(
     [System.Windows.Automation.TreeScope]::Children,
     [System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::ProcessIdProperty, $AppPid))
 if (!$window) { 'false'; return }
+if ($Action -eq 'resize') {
+    Add-Type -TypeDefinition 'using System; using System.Runtime.InteropServices; public static class GraderWindow { [DllImport("user32")] public static extern uint GetDpiForWindow(IntPtr hwnd); [DllImport("user32")] public static extern bool SetWindowPos(IntPtr hwnd, IntPtr top, int x, int y, int w, int h, uint flags); }'
+    $handle = [IntPtr]$window.Current.NativeWindowHandle
+    $scale = [GraderWindow]::GetDpiForWindow($handle) / 96.0
+    if (![GraderWindow]::SetWindowPos($handle,[IntPtr]::Zero,0,0,[int]([double]$Control*$scale),[int](730*$scale),6)) { throw 'Window resize failed' }
+    "scale=$scale";return
+}
 if ($Action -eq 'key') {
     $null = (New-Object -ComObject WScript.Shell).AppActivate($AppPid)
     $keys = @{next='^%{DOWN}';previous='^%{UP}';return='{ENTER}';grades='^g';escape='{ESC}';back='%{LEFT}';search='^f'}
@@ -26,9 +33,17 @@ switch ($Action) {
         else { $e.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).SetValue($Value) }
     }
     'range' {
-        $range = $e.GetCurrentPattern([System.Windows.Automation.TextPattern]::Pattern).DocumentRange.FindText('answer',$false,$false)
+        $pattern = $e.GetCurrentPattern([System.Windows.Automation.TextPattern]::Pattern)
+        if ($Control -eq 'submission-passage') { $range = $pattern.DocumentRange.FindText('answer',$false,$false) }
+        else {
+            $range = $pattern.DocumentRange.Clone()
+            $range.MoveEndpointByRange([System.Windows.Automation.TextPatternRangeEndpoint]::End,$range,[System.Windows.Automation.TextPatternRangeEndpoint]::Start)
+            $null = $range.Move([System.Windows.Automation.TextUnit]::Character,[int]$Value)
+            $null = $range.MoveEndpointByUnit([System.Windows.Automation.TextPatternRangeEndpoint]::End,[System.Windows.Automation.TextUnit]::Character,[int]$Length)
+        }
         $range.Select()
     }
+    'selectedText' { $e.GetCurrentPattern([System.Windows.Automation.TextPattern]::Pattern).GetSelection()[0].GetText(-1);return }
     'press' {
         $pattern = $null
         if ($e.TryGetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern,[ref]$pattern)) { $pattern.Invoke() }

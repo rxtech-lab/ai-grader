@@ -7,17 +7,16 @@ BIN ?= grader
 
 # Build the web UI, then embed it in a single Go binary.
 build: ui
-	./scripts/build-service.sh native "$(BIN)" "$(BUILD_RECORD)"
+	GRADER_WEB_BUILT=1 ./scripts/build-service.sh native "$(BIN)" "$(BUILD_RECORD)"
 
 desktop: ui
-	./scripts/build-desktop.sh
+	GRADER_WEB_BUILT=1 ./scripts/build-desktop.sh
 
 run-desktop: desktop
 	open "$${APP_OUT:-$(CURDIR)/dist/AI Grader.app}"
 
 ui: ui-deps
 	cd web && $(NPM) run build
-	touch web/dist/.gitkeep
 
 ui-deps:
 	@if [ ! -d web/node_modules ]; then cd web && $(NPM) ci; fi

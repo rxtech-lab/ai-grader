@@ -13,7 +13,6 @@ try {
     Push-Location web
     try { npm ci; Check 'Install browser dependencies'; npm run build; Check 'Build browser' }
     finally { Pop-Location }
-    New-Item web/dist/.gitkeep -ItemType File -Force | Out-Null
     if (!$BuildRecord) {
         $BuildRecord = Join-Path $scratch 'record.json'
         python scripts/local-build-record.py | Set-Content $BuildRecord -Encoding utf8NoBOM
@@ -26,7 +25,11 @@ try {
     $service = Join-Path $scratch 'grader-service.exe'
     $gitBash = Join-Path (Split-Path (Split-Path (Get-Command git).Source)) 'bin/bash.exe'
     if ($RecoveryTest) { go build -tags grader_fault_test -o $service ./internal/passkey/testdata/probe }
-    else { & $gitBash scripts/build-service.sh windows amd64 $service $BuildRecord }
+    else {
+        $previous = $env:GRADER_WEB_BUILT
+        try { $env:GRADER_WEB_BUILT = '1'; & $gitBash scripts/build-service.sh windows amd64 $service $BuildRecord }
+        finally { $env:GRADER_WEB_BUILT = $previous }
+    }
     Check 'Build Windows grading service'
     foreach ($name in 'AiGrader.App','AiGrader.Core') {
         $dest = Join-Path $scratch $name

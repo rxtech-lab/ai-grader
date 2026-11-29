@@ -27,6 +27,8 @@ export function TextPreview({ base, file, files, zoom, markdown, marks, selectin
   const [text, setText] = useState<string | null>(null);
   const [error, setError] = useState("");
   const source = useRef<HTMLPreElement>(null);
+  const textStart = focus?.textStart;
+  const focusNonce = focus?.nonce;
   useEffect(() => {
     const controller = new AbortController();
     fetch(url, { signal: controller.signal }).then(async (res) => {
@@ -36,10 +38,10 @@ export function TextPreview({ base, file, files, zoom, markdown, marks, selectin
     return () => controller.abort();
   }, [url]);
   useEffect(() => {
-    if (focus?.textStart != null) {
-      source.current?.querySelector(`[data-mark-start~="${focus.textStart}"]`)?.scrollIntoView({ behavior: "smooth", block: "center" });
+    if (textStart != null) {
+      source.current?.querySelector(`[data-mark-start~="${textStart}"]`)?.scrollIntoView({ behavior: focusNonce ? "smooth" : "instant", block: "center" });
     }
-  }, [focus, text, markdown]);
+  }, [textStart, focusNonce, text, markdown]);
 
   if (error) return <Alert severity="error" sx={{ m: 3 }}>{error}</Alert>;
   if (text === null) return <Box sx={{ display: "grid", placeItems: "center", py: 10 }}><CircularProgress /></Box>;

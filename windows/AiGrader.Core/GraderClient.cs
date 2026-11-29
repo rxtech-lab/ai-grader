@@ -180,6 +180,11 @@ public sealed class GraderClient : IDisposable
                 await Task.Delay(400, timeout.Token);
             }
         }
+        catch (OperationCanceledException)
+            when (!ct.IsCancellationRequested && timeout.IsCancellationRequested)
+        {
+            throw new TimeoutException("Browser unlock expired. Start a new passkey request.");
+        }
         finally
         {
             try

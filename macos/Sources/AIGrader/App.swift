@@ -30,10 +30,13 @@ enum Entry {
 final class Lifecycle: NSObject, NSApplicationDelegate, ObservableObject {
   let model = Workspace()
   @Published var updateStatus = ""
+  private var checkingQuit = false
+  private weak var mainWindow: NSWindow?
   #if canImport(Sparkle)
     var updater: SPUStandardUpdaterController?
   #endif
   func applicationDidFinishLaunching(_ notification: Notification) {
+    mainWindow = NSApp.mainWindow
     NSApp.setActivationPolicy(.regular)
     NSApp.activate(ignoringOtherApps: true)
     #if canImport(Sparkle)
@@ -49,6 +52,29 @@ final class Lifecycle: NSObject, NSApplicationDelegate, ObservableObject {
     #endif
   }
   func applicationWillTerminate(_ notification: Notification) { model.stop() }
+  func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+    guard let client = model.client else { return .terminateNow }
+    if checkingQuit { return .terminateLater }
+    checkingQuit = true
+    let window = sender.keyWindow ?? mainWindow
+    Task {
+      let state: [String: Bool]? = try? await client.get("/api/grading-active")
+      var quit = true
+      if state?["active"] == true {
+        let alert = NSAlert()
+        alert.messageText = "Stop grading and quit?"
+        alert.informativeText =
+          "Completed scores are saved. Quitting stops the remaining grading jobs."
+        alert.addButton(withTitle: "Continue Grading")
+        alert.addButton(withTitle: "Stop and Quit")
+        quit = alert.runModal() == .alertSecondButtonReturn
+        if !quit { window?.makeKeyAndOrderFront(nil) }
+      }
+      checkingQuit = false
+      sender.reply(toApplicationShouldTerminate: quit)
+    }
+    return .terminateLater
+  }
   func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
 }
 #if canImport(Sparkle)

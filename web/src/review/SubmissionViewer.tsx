@@ -32,14 +32,16 @@ export function SubmissionViewer({ session, view, focus, canEdit, onEditMark, on
 }) {
   const feedback = useFeedback();
   const files = useMemo(() => session.files.filter((f) => f.submission === view.row.submission), [session.files, view.row.submission]);
-  const [active, setActive] = useState(0);
+  const drawings = view.grading ? view.job?.drawings : null;
+  const fileMarks = useMemo(() => files.map((file) => marksOnFile(view.grades, drawings, file)), [files, view.grades, drawings]);
+  const [active, setActive] = useState<number | null>(null);
   const [draw, setDraw] = useState(false);
   const [zoom, setZoom] = useState(1);
   const [preview, setPreview] = useState<{ file: string; layout: boolean } | null>(null);
   const base = `${hwPath(session.homework.classId, session.homework.id)}/files`;
 
   const focusIndex = focus ? files.findIndex((f) => f.key === focus.file) : -1;
-  useEffect(() => { setActive(0); setDraw(false); setPreview(null); }, [view.row.id]);
+  useEffect(() => { setActive(null); setDraw(false); setPreview(null); }, [view.row.id]);
   useEffect(() => {
     if (focus && focusIndex >= 0) {
       setActive(focusIndex);
@@ -62,7 +64,9 @@ export function SubmissionViewer({ session, view, focus, canEdit, onEditMark, on
       </Box>
     );
   }
-  const file = files[Math.min(active, files.length - 1)];
+  const initialIndex = Math.max(0, fileMarks.findIndex((marks) => marks.some((m) => !m.pending)));
+  const fileIndex = active === null ? initialIndex : Math.min(active, files.length - 1);
+  const file = files[fileIndex];
   const path = `${base}/${file.id}`;
   const url = versionedURL(path);
   const isPDF = file.kind === "pdf";
@@ -70,17 +74,24 @@ export function SubmissionViewer({ session, view, focus, canEdit, onEditMark, on
   const isText = file.kind === "text";
   const markdown = isText && isMarkdown(file.key);
   const canAnnotate = isPDF || isDocument || isText;
-  const marks = marksOnFile(view.grades, view.grading ? view.job?.drawings : null, file);
-  const layout = preview?.file === file.key ? preview.layout : markdown && marks.length === 0;
+  const marks = fileMarks[fileIndex];
+  const defaultLayout = markdown && marks.length === 0 ||
+    isDocument && marks.length > 0 && marks.every((m) => m.mark.textStart == null);
+  const layout = preview?.file === file.key ? preview.layout : defaultLayout;
   const hasPages = isPDF || (isDocument && layout);
   const textMode = (isDocument || isText) && !hasPages && (!markdown || !layout);
-  const fileFocus = focus?.file === file.key ? focus : null;
+  const initialMark = active === null && preview === null
+    ? marks.find(({ mark, pending }) => !pending && (hasPages ? mark.textStart == null : textMode && mark.textStart != null))?.mark
+    : undefined;
+  const fileFocus = focus?.file === file.key ? focus : initialMark ? {
+    file: file.key, page: initialMark.page, textStart: initialMark.textStart, nonce: 0,
+  } : null;
   const download = () => feedback.run("Preparing annotated PDF…", () => downloadAnnotated(url, file, marks, session.homework, view.row.name), "Annotated PDF ready");
 
   return (
     <Box sx={{ height: "100%", display: "flex", flexDirection: "column", minHeight: 0 }}>
       <Box sx={{ display: "flex", alignItems: "center", borderBottom: 1, borderColor: "divider", px: 1, gap: 0.5, minHeight: 52 }}>
-        <Tabs value={Math.min(active, files.length - 1)} onChange={(_, v) => { setActive(v); setDraw(false); }} variant="scrollable" aria-label="Submission files" sx={{ flex: 1, minWidth: 0, minHeight: 44 }}>
+        <Tabs value={fileIndex} onChange={(_, v) => { setActive(v); setDraw(false); }} variant="scrollable" aria-label="Submission files" sx={{ flex: 1, minWidth: 0, minHeight: 44 }}>
           {files.map((f) => (
             <Tab key={f.id} label={<Box component="span" sx={{ maxWidth: "100%", overflowWrap: "anywhere" }}>{f.name}</Box>}
               sx={{ minHeight: 44, minWidth: "min(90px, 100%)", maxWidth: "min(320px, 100%)", alignItems: "flex-start", textAlign: "start" }} />
@@ -153,6 +164,8 @@ function PdfPages({ url, file, marks, zoom, draw, focusPage, onMark, onDraw }: {
   const [pages, setPages] = useState<number | null>(null);
   const [error, setError] = useState("");
   const refs = useRef<Record<number, HTMLDivElement | null>>({});
+  const focusedPage = focusPage?.page;
+  const focusNonce = focusPage?.nonce;
   useEffect(() => {
     const controller = new AbortController();
     fetch(versionedURL(`${url}/pages`), { signal: controller.signal }).then(async (r) => {
@@ -163,8 +176,8 @@ function PdfPages({ url, file, marks, zoom, draw, focusPage, onMark, onDraw }: {
     return () => controller.abort();
   }, [url]);
   useEffect(() => {
-    if (focusPage && pages) refs.current[focusPage.page]?.scrollIntoView({ behavior: "smooth", block: "start" });
-  }, [focusPage, pages]);
+    if (focusedPage != null && pages) refs.current[focusedPage]?.scrollIntoView({ behavior: focusNonce ? "smooth" : "instant", block: "start" });
+  }, [focusedPage, focusNonce, pages]);
   if (error) return <Alert severity="error" sx={{ m: 3 }}>Could not preview {file.name}. {error}</Alert>;
   if (pages === null) return <Box sx={{ display: "grid", placeItems: "center", py: 10 }}><CircularProgress /></Box>;
   return (

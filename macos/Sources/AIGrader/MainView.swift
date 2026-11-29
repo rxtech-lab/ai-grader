@@ -52,6 +52,9 @@ struct MainView: View {
         VStack(spacing: 18) {
           Image(systemName: "lock.rectangle").font(.system(size: 42))
           Text(model.state?.state ?? "Connecting").font(.title)
+          if let error = model.unlockError {
+            Text(error).accessibilityIdentifier("handoff-error").textSelection(.enabled)
+          }
           if model.waiting {
             ProgressView("Waiting for your browser")
             Button("Cancel Unlock") { model.cancelUnlock() }

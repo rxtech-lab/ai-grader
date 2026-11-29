@@ -41,6 +41,25 @@ function ax(name, press=false) {
 async function control(action, name, ...values) {
   return until(() => accessibility(action, name, ...values) === "true", action+" "+name);
 }
+async function windowsResizeChecks(hw) {
+  await control("focus","submission-passage");await control("range","submission-passage","3","6");
+  await control("focus","score-002-0");await control("set","score-002-0","09.5");await control("range","score-002-0","1","2");
+  const selection=accessibility("selectedText","score-002-0");
+  const scale=accessibility("resize","780");
+  await control("focused","score-002-0");
+  assert.equal(accessibility("value","score-002-0"),"09.5");assert.equal(accessibility("selectedText","score-002-0"),selection);
+  await control("set","score-002-0","22");await control("key","back");await control("focused","score-002-0");await control("exists","Enter a score from 0 to 10.");
+  await control("key","escape");assert.equal(accessibility("value","score-002-0"),"10");
+  await control("key","escape");await control("focused","submission-passage");
+  await control("range","submission-passage","3","6");await control("key","grades");await control("focused","score-002-0");
+  await control("set","score-002-0","9");await control("key","return");await control("focused","score-002-0");
+  await until(async()=>(await request("GET",hw)).records.find(r=>r.student.studentId==="002").grades[0]?.score===9,"Enter committed");
+  await control("set","score-002-0","10");await control("key","back");await control("focused","submission-passage");
+  assert.equal(accessibility("selectedText","submission-passage"),"answer");
+  await control("key","back");await control("exists","homework-proof");
+  console.log("Windows narrow editing, selection, Enter, Escape, Back and passage restoration passed at",scale);
+  accessibility("resize","1350");await control("press","homework-proof");
+}
 async function nativeUnlock(){
   await fs.rm(path.join(dir,"handoff"),{force:true});await fs.rm(path.join(dir,"delivered"),{force:true});
   await until(()=>ax("unlock-gradebook",true),"native unlock control");
@@ -66,8 +85,17 @@ async function test(){
   await page.route("**/proof-client.js",r=>r.fulfill({path:path.join(dir,"client.js"),contentType:"text/javascript"}));
   const cdp=await page.context().newCDPSession(page);await cdp.send("WebAuthn.enable");
   await cdp.send("WebAuthn.addVirtualAuthenticator",{options:{protocol:"ctap2",ctap2Version:"ctap2_1",transport:"internal",hasResidentKey:true,hasUserVerification:true,hasPrf:true,isUserVerified:true,automaticPresenceSimulation:true}});
-  cli=spawn(service,["--no-open","--addr","127.0.0.1:0","--data-dir",support],{cwd:dir,stdio:["ignore","pipe","inherit"]});
-  const line=(await once(cli.stdout,"data"))[0].toString();origin=line.match(/http:\/\/localhost:\d+/)[0];
+  if(!windows && process.env.GRADER_PREVIOUS_APP){
+    const socket=require("node:net").createServer();
+    socket.listen(0,"127.0.0.1");await once(socket,"listening");
+    const {port}=socket.address();await new Promise(resolve=>socket.close(resolve));
+    cli=spawn(path.join(process.env.GRADER_PREVIOUS_APP,"Contents/MacOS/AI Grader"),["--addr","127.0.0.1:"+port,"--data-dir",support],{cwd:dir,stdio:"ignore"});
+    origin="http://localhost:"+port;
+    await until(async()=>{const r=await fetch(origin);return r.ok;},"previous Mac installation");
+  } else {
+    cli=spawn(service,["--no-open","--addr","127.0.0.1:0","--data-dir",support],{cwd:dir,stdio:["ignore","pipe","inherit"]});
+    const line=(await once(cli.stdout,"data"))[0].toString();origin=line.match(/http:\/\/localhost:\d+/)[0];
+  }
   await page.goto(origin);await page.evaluate(async()=> (await import("/proof-client.js")).verifyPasskey());
   const state=await request("GET","/api/database");
   await request("POST","/api/database/activate",{generation:state.generation,profile:{kind:"sqlite",location:path.join(dir,"Saved grades.db")},create:true});
@@ -91,8 +119,23 @@ async function test(){
     appPID=Number((await Promise.race([once(app.stdout,"data"),once(app,"exit").then(()=>{throw Error("Package activation failed");})]))[0].toString().trim());
   } else {app=spawn(binary,args,{cwd:dir,env:{...process.env,GRADER_PROBE_DIR:dir},stdio:["ignore","ignore","inherit"]});appPID=app.pid;}
   app.on("exit",(code,signal)=>console.log("Test desktop exited",code??signal));
-  origin=await file("origin");await nativeUnlock();
+  origin=await file("origin");
+  await control("press","unlock-gradebook");await file("delivered");
+  await control("press",windows?"Cancel":"Cancel Unlock");
+  await until(()=>fs.stat(path.join(dir,"canceled-handoff")),"service canceled native handoff");
+  await fs.rm(path.join(dir,"delivered"),{force:true});await fs.rm(path.join(dir,"origin"),{force:true});
+  await fs.writeFile(path.join(dir,"stop-during-unlock"),"");
+  await control("press","unlock-gradebook");await control("press","Restart Service");origin=await file("origin");
+  if(process.env.GRADER_TEST_HANDOFF_EXPIRY){
+    await fs.rm(path.join(dir,"canceled-handoff"),{force:true});
+    await control("press","unlock-gradebook");
+    await until(()=>fs.stat(path.join(dir,"canceled-handoff")),"three-minute handoff expiry",210000);
+    if(windows)await control("press","Close");else await control("exists","handoff-error");
+    console.log("The expired browser handoff was canceled and the native window offered a fresh unlock.");
+  }
+  await nativeUnlock();
   await until(()=>ax("homework-proof",true),"native homework");
+  if(windows)accessibility("resize","1350");
   if(windows && !ax("student-002"))await control("press","Students");
   await until(()=>ax("student-002"),"Bo in native queue");
   console.log("The native app opened the existing passkey vault, class 1, and student 002 through a system-browser handoff.");
@@ -118,6 +161,7 @@ async function test(){
   await control("key","next");await control("focused","score-003-0");await control("exists","Test score rejected");
   assert.equal(accessibility("value","score-003-0"),"5");
   console.log("A live update and a delayed failed save kept Cam's draft and error bound to Cam.");
+  if(windows){await control("key","previous");await windowsResizeChecks(hw);}
   for(const stage of ["before","after"]){
     if(!["001","002","003"].some(id=>ax("score-"+id+"-0")))await control("press","homework-proof");
     if(windows){
@@ -155,5 +199,22 @@ async function test(){
     },{hw,old,confirmation});
   }
   console.log("Before-commit and lost-response restarts recovered one two-point mark and 8/10 in the gradebook and CSV.");
+  if(!["001","002","003"].some(id=>ax("score-"+id+"-0")))await control("press","homework-proof");
+  const selected=await until(()=>["001","002","003"].find(id=>ax("score-"+id+"-0")),"selected score");
+  const snapshot=await request("GET",hw), queue=snapshot.rows.find(r=>r.id===selected).queue, field="score-"+selected+"-0";
+  await request("POST",hw+"/grade",{indices:[queue],regradeInstruction:"Prior run"});
+  await until(()=>accessibility("value",field)==="4","native live grade");
+  await fs.writeFile(path.join(dir,"events-offline"),"");await until(()=>fs.stat(path.join(dir,"disconnected-stream")),"disconnected homework");
+  await request("POST",hw+"/cancel",{indices:[queue]});
+  await until(async()=>(await request("GET",hw)).running===0,"prior run stopped");
+  const replacement=path.join(dir,"Current submissions");await fs.cp(handins,replacement,{recursive:true});
+  await request("POST",hw+"/source",{path:replacement});
+  const current=await request("GET",hw);assert.notEqual(current.generation,snapshot.generation);
+  await request("POST",hw+"/grade",{indices:[current.rows.find(r=>r.id===selected).queue],regradeInstruction:"Current run"});
+  await fs.rm(path.join(dir,"events-offline"));
+  await until(()=>accessibility("value",field)==="9","reconnected native score");
+  assert(!ax("Prior run"),"obsolete job remained in the selected submission");
+  await fs.writeFile(path.join(dir,"finish-grade"),"");
+  console.log("Reconnecting during a new homework generation replaced the previous running job and restored its current score.");
 }
 test().catch(e=>{console.error(e);process.exitCode=1;}).finally(async()=>{if(windows)app?.stdin.end();else app?.kill();cli?.kill();await browser?.close();});

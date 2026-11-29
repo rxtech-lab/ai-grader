@@ -51,8 +51,13 @@ internal sealed partial class MainWindow : Window
         nav.Content = page;
         root.Children.Add(nav);
         overlay.Child = status;
-        overlay.Background = (Microsoft.UI.Xaml.Media.Brush)
-            Application.Current.Resources["SolidBackgroundFillColorBaseBrush"];
+        if (
+            Application.Current.Resources.TryGetValue(
+                "SolidBackgroundFillColorBaseBrush",
+                out var background
+            )
+        )
+            overlay.Background = background as Microsoft.UI.Xaml.Media.Brush;
         overlay.Visibility = Visibility.Collapsed;
         root.Children.Add(overlay);
         announcement.IsHitTestVisible = false;
@@ -88,7 +93,43 @@ internal sealed partial class MainWindow : Window
             lifetime.Cancel();
             Stop();
         };
+        AppWindow.Closing += async (_, e) =>
+        {
+            if (allowClose || api == null)
+                return;
+            e.Cancel = true;
+            if (checkingClose)
+                return;
+            checkingClose = true;
+            try
+            {
+                bool active = (await api.SendAsync<JsonElement>("/api/grading-active"))
+                    .GetProperty("active")
+                    .GetBoolean();
+                if (
+                    active
+                    && !await Confirm(
+                        "Stop grading and quit?",
+                        "Completed scores are saved. Quitting stops the remaining grading jobs.",
+                        "Stop and Quit"
+                    )
+                )
+                    return;
+            }
+            catch (HttpRequestException)
+            { /* The child has already disconnected. */
+            }
+            finally
+            {
+                checkingClose = false;
+            }
+            allowClose = true;
+            Close();
+        };
     }
+
+    bool checkingClose,
+        allowClose;
 
     static TextBlock Label(string text) => new() { Text = text, TextWrapping = TextWrapping.Wrap };
 

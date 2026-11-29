@@ -15,6 +15,7 @@ async function run() {
   await fs.writeFile(path.join(dir, "roster.csv"), roster);
   for (const name of ["Ada_001", "Bo_002", "Cam_003"])
     await fs.writeFile(path.join(handins, name + ".txt"), "🙂\r\nanswer answer\rthird");
+  await fs.writeFile(path.join(handins, "Bo_002_solution.txt"), "🙂\r\nanswer answer\rthird");
   const service = spawn(path.resolve(process.argv[2]), ["--db", path.join(dir, "grades.db"), "--addr", "127.0.0.1:0", "--no-open", "--data-dir", dir],
     { cwd: dir, stdio: ["ignore", "pipe", "inherit"] });
   const closed = once(service, "exit");
@@ -41,12 +42,20 @@ async function run() {
       await post(base+"/source", {path:handins}, h);
       await post(base+"/score", {studentId:"002",index:0,score:10}, h);
       const snap = await (await fetch(base, {headers:h})).json();
-      const file = snap.files.find(f => f.submission === snap.rows.find(r => r.id === "002").submission);
+      const file = snap.files.find(f => f.name === "Bo_002_solution.txt" && f.submission === snap.rows.find(r => r.id === "002").submission);
       await post(base+"/annotation",{studentId:"002",index:0,position:-1,adjustScore:true,annotation:{
         file:file.key,page:1,textStart:3,quote:"answer",note:"Explain this step.",deducted:2}}, h);
       await post(base+"/export",{path:dir+"/grades.csv",gradedOnly:true}, h);
     }, {dir, handins});
     await page.goto(origin + "/classes/1/homeworks/proof?student=002");
+    const files = page.getByRole("tablist", {name:"Submission files"});
+    const mark = page.getByRole("article", {name:"Bo_002_solution.txt"}).locator("mark[data-mark-start='3']");
+    await mark.waitFor({timeout:5000});
+    assert.equal(await mark.textContent(), "answer");
+    await files.getByRole("tab", {name:"Bo_002.txt",exact:true}).click();
+    await page.getByRole("article", {name:"Bo_002.txt"}).waitFor();
+    await page.getByText("Explain this step.").click();
+    await mark.waitFor();
     await page.getByRole("button", {name:"To grade",exact:true}).click();
     await page.getByText("Ada Alpha",{exact:true}).first().waitFor();
     await page.getByText("Cam Chen",{exact:true}).first().waitFor();

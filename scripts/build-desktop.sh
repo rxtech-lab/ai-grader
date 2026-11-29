@@ -1,6 +1,8 @@
 #!/bin/bash
 set -euo pipefail
 cd "$(dirname "$0")/.."
+if [[ ${GRADER_WEB_BUILT:-} != 1 || ! -s web/dist/index.html ]]; then make ui; fi
+export GRADER_WEB_BUILT=1
 out=${APP_OUT:-"$PWD/dist/AI Grader.app"}
 mkdir -p "$(dirname "$out")"
 work=$(mktemp -d "$(dirname "$out")/.grader-build.XXXXXX")

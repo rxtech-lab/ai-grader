@@ -1,7 +1,7 @@
 #!/bin/bash
 set -euo pipefail
 # New callers supply OS ARCH OUT [RECORD]. Preserve ARCH OUT [RECORD].
-target=darwin
+target=
 case "${1:-}" in darwin|windows|linux) target=$1; shift ;; esac
 arch=${1:?architecture required}
 out=${2:?output path required}
@@ -12,11 +12,12 @@ if [[ -z "$record" ]]; then
     python3 scripts/local-build-record.py > "$record"
 fi
 if [[ "$arch" == native ]]; then
-    target=$(go env GOOS)
+    target=${target:-$(go env GOOS)}
     arch=$(go env GOARCH)
 fi
 case "$arch" in arm64) goarch=arm64 ;; x86_64|amd64) goarch=amd64 ;; *) exit 2 ;; esac
-if [[ ! -s web/dist/index.html ]]; then
+target=${target:-darwin}
+if [[ ${GRADER_WEB_BUILT:-} != 1 || ! -s web/dist/index.html ]]; then
     make ui
 fi
 encoded=$(python3 -c 'import base64,json,sys; d=json.load(open(sys.argv[1])); assert all(k in d for k in ("version","commit","channel","build","notesVersion","notes")); print(base64.b64encode(json.dumps(d,ensure_ascii=False).encode()).decode())' "$record")

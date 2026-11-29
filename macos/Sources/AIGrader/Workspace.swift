@@ -15,6 +15,7 @@ final class Workspace: ObservableObject {
   @Published var status = ""
   @Published var offline: String?
   @Published var waiting = false
+  @Published var unlockError: String?
   @Published var connectionEnded = false
   @Published var focusCriterion: Int?
   @Published var focusRevision = 0
@@ -136,6 +137,7 @@ final class Workspace: ObservableObject {
   func unlock() {
     guard handoff == nil, let client else { return }
     waiting = true
+    unlockError = nil
     handoff = Task {
       defer {
         waiting = false
@@ -151,7 +153,14 @@ final class Workspace: ObservableObject {
         } else if state?.state != "Ready" {
           sheet = .database
         }
-      } catch { if !Task.isCancelled { self.error = error.localizedDescription } }
+      } catch {
+        if !Task.isCancelled {
+          unlockError = error.localizedDescription
+          NSApp.activate(ignoringOtherApps: true)
+          announce(error.localizedDescription)
+          if sheet == .database { self.error = error.localizedDescription }
+        }
+      }
     }
   }
   func cancelUnlock() { handoff?.cancel() }

@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"github.com/sirily11/ai-grader/internal/agent"
 	"github.com/sirily11/ai-grader/internal/bootstrap"
+	"github.com/sirily11/ai-grader/internal/grader"
 	"github.com/sirily11/ai-grader/internal/web"
 	frontend "github.com/sirily11/ai-grader/web"
 	"io"
@@ -25,6 +26,33 @@ import (
 type capture struct {
 	http.ResponseWriter
 	data bytes.Buffer
+}
+
+// The test controls when a grade completes so a real local event connection
+// can drop between two generations without relying on an external AI account.
+type gradingFixture struct{ dir string }
+
+func (fixture gradingFixture) Grade(ctx context.Context, request agent.Request, progress func(string)) (grader.Result, error) {
+	score := 4.0
+	if request.RegradeInstruction == "Current run" {
+		score = 9
+	}
+	grade := grader.Grade{Index: 0, Score: score, Feedback: request.RegradeInstruction}
+	if err := request.Events(agent.Event{Kind: agent.EventGrade, Grade: grade}); err != nil {
+		return grader.Result{}, err
+	}
+	ticker := time.NewTicker(60 * time.Millisecond)
+	defer ticker.Stop()
+	for {
+		if os.Remove(filepath.Join(fixture.dir, "finish-grade")) == nil {
+			return grader.Result{Grades: []grader.Grade{grade}, Feedback: grade.Feedback}, nil
+		}
+		select {
+		case <-ctx.Done():
+			return grader.Result{}, ctx.Err()
+		case <-ticker.C:
+		}
+	}
 }
 
 func (c *capture) Write(b []byte) (int, error) { c.data.Write(b); return c.ResponseWriter.Write(b) }
@@ -56,12 +84,47 @@ func main() {
 	defer func() { _ = os.Remove(filepath.Join(probe, "origin")) }()
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	app, err := bootstrap.New(ctx, web.Options{Workspace: probe, UI: frontend.FS(), Provider: agent.Codex{Binary: "codex"}}, *dir, origin, token)
+	app, err := bootstrap.New(ctx, web.Options{Workspace: probe, UI: frontend.FS(), Provider: gradingFixture{probe}}, *dir, origin, token)
 	if err != nil {
 		panic(err)
 	}
 	defer app.Close()
 	wrapped := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasSuffix(r.URL.Path, "/events") && strings.Contains(r.URL.Path, "/homeworks/") {
+			offline := filepath.Join(probe, "events-offline")
+			if _, err := os.Stat(offline); err == nil {
+				http.Error(w, "test connection offline", 503)
+				return
+			}
+			stream, stop := context.WithCancel(r.Context())
+			defer stop()
+			go func() {
+				ticker := time.NewTicker(50 * time.Millisecond)
+				defer ticker.Stop()
+				for {
+					select {
+					case <-stream.Done():
+						return
+					case <-ticker.C:
+						if _, err := os.Stat(offline); err == nil {
+							stop()
+							_ = os.WriteFile(filepath.Join(probe, "disconnected-stream"), nil, 0600)
+							return
+						}
+					}
+				}
+			}()
+			app.ServeHTTP(w, r.WithContext(stream))
+			return
+		}
+		if r.URL.Path == "/api/passkey/cancel" {
+			app.ServeHTTP(w, r)
+			_ = os.WriteFile(filepath.Join(probe, "canceled-handoff"), nil, 0600)
+			return
+		}
+		if r.URL.Path == "/api/passkey/complete" && os.Remove(filepath.Join(probe, "stop-during-unlock")) == nil {
+			os.Exit(86)
+		}
 		if r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/score") {
 			if os.Remove(filepath.Join(probe, "delay-score")) == nil {
 				_ = os.WriteFile(filepath.Join(probe, "score-in-flight"), nil, 0600)

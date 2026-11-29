@@ -36,6 +36,8 @@ def check(executable, key, app_id=None):
         options = ["--addr", f"127.0.0.1:{port}", "--data-dir", str(pathlib.Path(scratch) / "support")]
         if app_id:
             from windows_activation import InstalledApp
+            diagnostic = pathlib.Path(scratch) / "startup.log"
+            options += ["--startup-log", str(diagnostic)]
             child = InstalledApp(app_id, options)
         else:
             child = subprocess.Popen([executable, *options], cwd=scratch)
@@ -43,6 +45,8 @@ def check(executable, key, app_id=None):
             deadline = time.monotonic() + 30
             while True:
                 if child.poll() is not None:
+                    if app_id and diagnostic.exists():
+                        print(diagnostic.read_text(encoding="utf-8", errors="replace"), flush=True)
                     raise RuntimeError(f"Packaged app exited with status {child.returncode}")
                 try:
                     with urllib.request.urlopen(origin, timeout=2) as response:
