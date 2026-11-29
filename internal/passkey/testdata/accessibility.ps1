@@ -9,7 +9,7 @@ if ($Action -eq 'resize') {
     Add-Type -TypeDefinition 'using System; using System.Runtime.InteropServices; public static class GraderWindow { [DllImport("user32")] public static extern IntPtr SetThreadDpiAwarenessContext(IntPtr value); [StructLayout(LayoutKind.Sequential)] public struct Rect { public int Left,Top,Right,Bottom; } [DllImport("user32")] public static extern bool GetClientRect(IntPtr hwnd,out Rect rect); [DllImport("user32")] public static extern uint GetDpiForWindow(IntPtr hwnd); [DllImport("user32")] public static extern bool SetWindowPos(IntPtr hwnd, IntPtr top, int x, int y, int w, int h, uint flags); }'
     $null = [GraderWindow]::SetThreadDpiAwarenessContext([IntPtr](-4))
     $scale = [GraderWindow]::GetDpiForWindow($handle) / 96.0
-    if (![GraderWindow]::SetWindowPos($handle,[IntPtr]::Zero,0,0,[int]([double]$Control*$scale),[int](730*$scale),6)) { throw 'Window resize failed' }
+    if (![GraderWindow]::SetWindowPos($handle,[IntPtr]::Zero,16,16,[int]([double]$Control*$scale),[int](730*$scale),4)) { throw 'Window resize failed' }
     $client = New-Object GraderWindow+Rect
     [void][GraderWindow]::GetClientRect($handle,[ref]$client)
     "scale=$scale width=$([Math]::Round($client.Right/$scale))";return

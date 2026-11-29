@@ -59,7 +59,7 @@ if ($Action -eq 'theme') {
     return
 }
 if ((Dpi) -eq [int]$Value) { 'true'; return }
-Start-Process 'ms-settings:display'
+try { Start-Process 'ms-settings:display' -ErrorAction Stop } catch { 'unavailable'; return }
 $settings = $null
 try {
     $root = [System.Windows.Automation.AutomationElement]::RootElement
@@ -79,9 +79,14 @@ try {
     if (!$selector) { 'unavailable'; return }
     $selector.GetCurrentPattern([System.Windows.Automation.ExpandCollapsePattern]::Pattern).Expand()
     Start-Sleep -Milliseconds 300
-    $option = $settings.FindAll($scope::Descendants,$any) | Where-Object {
-        $_.Current.ControlType -eq [System.Windows.Automation.ControlType]::ListItem -and $_.Current.Name -match "^$Value\s*%"
-    } | Select-Object -First 1
+    $sameProcess = [System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::ProcessIdProperty,$selector.Current.ProcessId)
+    $surfaces = @($settings) + @($root.FindAll($scope::Children,$sameProcess))
+    foreach ($surface in $surfaces) {
+        $option = $surface.FindAll($scope::Descendants,$any) | Where-Object {
+            $_.Current.ControlType -eq [System.Windows.Automation.ControlType]::ListItem -and $_.Current.Name -match "^$Value\s*%"
+        } | Select-Object -First 1
+        if ($option) { break }
+    }
     if (!$option) { 'unavailable'; return }
     $option.GetCurrentPattern([System.Windows.Automation.SelectionItemPattern]::Pattern).Select()
     for($i=0; $i -lt 12; $i++) {

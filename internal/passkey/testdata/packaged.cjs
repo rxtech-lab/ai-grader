@@ -52,15 +52,26 @@ function display(action,value="") {
 }
 async function windowsAppearanceChecks(hw) {
   const dpi=display("dpi"), contrast=display("getContrast"), theme=display("getTheme");
+  const failures=[];
+  async function check(label,work){
+    try { await work(); } catch (error) {
+      failures.push(error);
+      console.error(label+":",error.message);
+      await readyWindowsEditor();
+    }
+  }
   try {
     for (const scale of ["125","150","200"]) {
       if(display("scale",scale)!=="true"){
         console.log("The runner display did not expose "+scale+"% scaling. Its measured scale is "+display("dpi")+"%.");
         continue;
       }
-      await windowsResizeChecks(hw);
-      assert.equal(display("dpi"),scale);
+      await check(scale+"% scale",async()=>{
+        await windowsResizeChecks(hw);
+        assert.equal(display("dpi"),scale);
+      });
     }
+    await readyWindowsEditor();
     for (const mode of ["0","1"]) {
       display("theme",mode);
       await control("select","student-002");
@@ -68,18 +79,29 @@ async function windowsAppearanceChecks(hw) {
       assert.equal(accessibility("value","score-002-0"),"10");
       assert.equal(display("getTheme"),mode);
     }
-    display("contrast","1");
-    assert.equal(display("getContrast"),"1");
-    await control("focus","score-002-0");await control("key","next");await control("focused","score-003-0");
-    console.log("Windows light, dark and high-contrast settings retained accessible score fields and keyboard navigation.");
+    await check("High contrast",async()=>{
+      display("contrast","1");
+      assert.equal(display("getContrast"),"1");
+      await control("focus","score-002-0");await control("key","next");await control("focused","score-003-0");
+      console.log("Windows light, dark and high-contrast settings retained accessible score fields and keyboard navigation.");
+    });
     const reader=display("startReader");
     try {
+      await control("select","student-003");
       await control("focus","score-003-0");await control("key","previous");await control("focused","score-002-0");
       console.log("With Windows Narrator running, keyboard navigation placed focus on Bo’s matching score field.");
     } finally { display("stopReader",reader); }
   } finally {
     display("contrast",contrast);display("theme",theme);display("scale",dpi);
   }
+  if(failures.length)throw failures[0];
+}
+async function readyWindowsEditor(){
+  accessibility("resize","1350");
+  if(ax("homework-proof"))await control("press","homework-proof");
+  if(!ax("student-002"))await control("press","Students");
+  await control("select","student-002");await control("focus","score-002-0");
+  await control("set","score-002-0","10");await control("key","return");
 }
 async function windowsResizeChecks(hw) {
   console.log("Windows wide workspace:",accessibility("resize","1350"));
@@ -100,6 +122,7 @@ async function windowsResizeChecks(hw) {
   await control("set","score-002-0","22");await control("key","back");await control("focused","score-002-0");await control("exists","Enter a score from 0 to 10.");
   await control("key","escape");assert.equal(accessibility("value","score-002-0"),"10");
   await control("key","escape");await control("focused","submission-passage");
+  assert.equal(accessibility("selectedText","submission-passage"),"answer","passage selection after snapping and Escape");
   await control("range","submission-passage","3","6");await control("key","grades");await control("focused","score-002-0");
   for(const key of ["tab","tab","tab","tab","shiftTab","shiftTab"]){
     await control("key",key);
@@ -313,15 +336,14 @@ async function test(){
   let layoutFailure;
   if(windows){
     await control("key","previous");
-    try {
-      await windowsResizeChecks(hw);
-      if(process.env.GRADER_TEST_WINDOWS_DISPLAY)await windowsAppearanceChecks(hw);
-    }
+    try { await windowsResizeChecks(hw); }
     catch(error) {
       layoutFailure=error;
       console.error("Windows layout check:",error.message);
-      accessibility("resize","1350");
+      await readyWindowsEditor();
     }
+    if(process.env.GRADER_TEST_WINDOWS_DISPLAY)try { await windowsAppearanceChecks(hw); }
+    catch(error){layoutFailure??=error;console.error("Windows display check:",error.message);await readyWindowsEditor();}
   }
   for(const stage of ["before","after"]){
     if(!["001","002","003"].some(id=>ax("score-"+id+"-0")))await control("press","homework-proof");
