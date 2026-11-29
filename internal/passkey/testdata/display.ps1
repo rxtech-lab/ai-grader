@@ -1,4 +1,4 @@
-param([ValidateSet('scale','dpi','getContrast','contrast','getTheme','theme','startReader','stopReader')][string]$Action, [int]$AppPid, [string]$Value)
+param([ValidateSet('scale','dpi','getContrast','contrast','getTheme','theme','startReader','stopReader','resolution','setResolution')][string]$Action, [int]$AppPid, [string]$Value)
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName UIAutomationClient,UIAutomationTypes
 Add-Type -TypeDefinition @'
@@ -13,6 +13,11 @@ public static class GraderDisplay {
 }
 '@
 $personalize = 'HKCU:/Software/Microsoft/Windows/CurrentVersion/Themes/Personalize'
+if ($Action -in 'resolution','setResolution') {
+    Add-Type -Path (Join-Path $PSScriptRoot 'DisplayScale.cs')
+    if ($Action -eq 'resolution') { [GraderDisplayScale]::Resolution() } else { [GraderDisplayScale]::SetResolution($Value) }
+    return
+}
 function Dpi {
     $window = [System.Diagnostics.Process]::GetProcessById($AppPid).MainWindowHandle
     return [int]([GraderDisplay]::GetDpiForWindow($window)*100/96)

@@ -10,7 +10,7 @@ const [dir,binary,service] = process.argv.slice(2);
 const windows=process.platform==="win32";
 const support=path.join(dir,"support");
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
-let app,appPID,cli,browser,page,origin,sparkle,updatedPID;
+let app,appPID,cli,browser,page,origin,sparkle,updatedPID,originalResolution;
 async function until(check,label,ms=20000){
   let last;
   for(let start=Date.now();Date.now()-start<ms;){
@@ -201,11 +201,12 @@ async function nativeExport(output){
         delay 0.5
         keystroke (item 2 of argv)
         key code 36
-        delay 0.6
-        key code 36
       end tell
     end run`;
     execFileSync("osascript",["-e",script,String(appPID),path.dirname(output),path.basename(output)],{timeout:9000});
+    const targetFolder=path.basename(path.dirname(output));
+    await until(()=>accessibility("value","where popup")===targetFolder || (!ax("where popup") && ax(targetFolder)),"selected folder in the native Save panel");
+    await control("press","OKButton");
   }
   const csv=await until(()=>fs.readFile(output,"utf8"),"the native Save dialog exported the gradebook");
   assert.match(csv,/^002,Bo Beta,8,10,8,10,8$/m);
@@ -320,6 +321,10 @@ async function test(){
   }
   app.on("exit",(code,signal)=>console.log("Test desktop exited",code??signal));
   origin=await file("origin");
+  if(windows && process.env.GRADER_TEST_WINDOWS_DISPLAY){
+    originalResolution=display("resolution");
+    console.log("Windows test desktop resolution:",originalResolution,"→",display("setResolution","largest"));
+  }
   if(process.env.GRADER_TEST_DISCOVERY){
     const tools=JSON.parse(await file("graphical-tools"));
     for(const tool of ["codex","pdftoppm","soffice","codex version"])assert.equal(tools[tool],true,tool);
@@ -499,6 +504,7 @@ test().catch(async e=>{
   if(windows)try{console.error(await fs.readFile(path.join(dir,"native-errors.log"),"utf8"));}catch{}
   process.exitCode=1;
 }).finally(async()=>{
+  if(windows && originalResolution)display("setResolution",originalResolution);
   if(windows)app?.stdin.end();else app?.kill();
   if(updatedPID)try{process.kill(updatedPID);}catch{}
   cli?.kill();sparkle?.close();await browser?.close();

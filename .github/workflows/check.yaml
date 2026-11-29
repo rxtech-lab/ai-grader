@@ -153,12 +153,6 @@ jobs:
       - name: Install graphical grading prerequisites in the disposable Windows account
         shell: pwsh
         run: |
-          if (Get-Command Set-DisplayResolution -ErrorAction SilentlyContinue) {
-            foreach ($resolution in @(@(3840,2160),@(2560,1600),@(1920,1080))) {
-              try { Set-DisplayResolution -Width $resolution[0] -Height $resolution[1] -Force -ErrorAction Stop; break }
-              catch { Write-Host "Desktop resolution: $($_.Exception.Message)" }
-            }
-          }
           choco install libreoffice-fresh poppler -y --no-progress
           if ($LASTEXITCODE -notin 0,1641,3010) { throw 'Could not install LibreOffice and Poppler.' }
           npm install --global --prefix "$env:APPDATA/npm" @openai/codex@0.172.0

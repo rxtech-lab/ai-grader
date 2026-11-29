@@ -4,6 +4,43 @@ using System.Runtime.InteropServices;
 // Used only by the disposable single-display Windows acceptance runner.
 public static class GraderDisplayScale
 {
+    [StructLayout(LayoutKind.Explicit, CharSet=CharSet.Unicode, Size=220)]
+    struct DisplayMode
+    {
+        [FieldOffset(68)] public ushort Size;
+        [FieldOffset(168)] public uint BitsPerPixel;
+        [FieldOffset(172)] public uint Width;
+        [FieldOffset(176)] public uint Height;
+    }
+    [DllImport("user32", CharSet=CharSet.Unicode)] static extern bool EnumDisplaySettings(string device, int index, ref DisplayMode mode);
+    [DllImport("user32", CharSet=CharSet.Unicode)] static extern int ChangeDisplaySettings(ref DisplayMode mode, uint flags);
+
+    public static string Resolution()
+    {
+        var current = new DisplayMode { Size = 220 };
+        return EnumDisplaySettings(null,-1,ref current) ? current.Width+"x"+current.Height : "";
+    }
+
+    public static string SetResolution(string size)
+    {
+        var current = new DisplayMode { Size = 220 };
+        if (!EnumDisplaySettings(null,-1,ref current)) return Resolution();
+        var best = current;
+        for (int i=0; ; i++)
+        {
+            var mode = new DisplayMode { Size = 220 };
+            if (!EnumDisplaySettings(null,i,ref mode)) break;
+            if (mode.BitsPerPixel != current.BitsPerPixel) continue;
+            if (size == "largest")
+            {
+                if (mode.Width > 4096 || mode.Height > 2400 || mode.Height < best.Height || mode.Width < best.Width) continue;
+            }
+            else if (size != mode.Width+"x"+mode.Height) continue;
+            if (ChangeDisplaySettings(ref mode,2)==0) best=mode;
+        }
+        if (best.Width!=current.Width || best.Height!=current.Height) ChangeDisplaySettings(ref best,0);
+        return Resolution();
+    }
     [StructLayout(LayoutKind.Sequential)]
     struct Adapter { public uint Low; public int High; }
     [StructLayout(LayoutKind.Sequential)]

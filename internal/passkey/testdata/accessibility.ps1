@@ -26,7 +26,8 @@ if ($Action -eq 'resize') {
     Add-Type -TypeDefinition 'using System; using System.Runtime.InteropServices; public static class GraderWindow { [DllImport("user32")] public static extern IntPtr SetThreadDpiAwarenessContext(IntPtr value); [StructLayout(LayoutKind.Sequential)] public struct Rect { public int Left,Top,Right,Bottom; } [DllImport("user32")] public static extern bool GetClientRect(IntPtr hwnd,out Rect rect); [DllImport("user32")] public static extern uint GetDpiForWindow(IntPtr hwnd); [DllImport("user32")] public static extern bool SetWindowPos(IntPtr hwnd, IntPtr top, int x, int y, int w, int h, uint flags); }'
     $null = [GraderWindow]::SetThreadDpiAwarenessContext([IntPtr](-4))
     $scale = [GraderWindow]::GetDpiForWindow($handle) / 96.0
-    if (![GraderWindow]::SetWindowPos($handle,[IntPtr]::Zero,16,16,[int]([double]$Control*$scale),[int](730*$scale),4)) { throw 'Window resize failed' }
+    # Keep the top-left origin and request the actual client transition even on a small virtual monitor.
+    if (![GraderWindow]::SetWindowPos($handle,[IntPtr]::Zero,0,0,[int]([double]$Control*$scale),[int](730*$scale),1046)) { throw 'Window resize failed' }
     $client = New-Object GraderWindow+Rect
     [void][GraderWindow]::GetClientRect($handle,[ref]$client)
     "scale=$scale width=$([Math]::Round($client.Right/$scale))";return
@@ -52,6 +53,8 @@ public static class GraderKeyboard {
     [DllImport("user32")] static extern bool GetCursorPos(out Point point);
     [DllImport("user32")] static extern bool SetCursorPos(int x,int y);
     [DllImport("user32")] static extern bool GetWindowRect(IntPtr hwnd,out Rect rect);
+    [DllImport("user32")] static extern int GetSystemMetrics(int index);
+    [DllImport("user32")] static extern bool SetWindowPos(IntPtr hwnd, IntPtr top, int x, int y, int w, int h, uint flags);
     [DllImport("user32")] static extern void mouse_event(uint flags,uint dx,uint dy,uint data,UIntPtr extra);
     public static bool Mouse(IntPtr hwnd, bool back) {
         if (!Send(hwnd,new byte[0])) return false;
@@ -61,6 +64,13 @@ public static class GraderKeyboard {
         if (!GetCursorPos(out old) || !GetWindowRect(hwnd,out rect)) return false;
         int x=rect.Left+(int)((rect.Right-rect.Left)*(back ? 0.75 : 0.35));
         int y=rect.Top+(int)((rect.Bottom-rect.Top)*0.55);
+        int screenX=GetSystemMetrics(76), screenY=GetSystemMetrics(77);
+        int visibleX=Math.Max(screenX+8,Math.Min(x,screenX+GetSystemMetrics(78)-8));
+        int visibleY=Math.Max(screenY+8,Math.Min(y,screenY+GetSystemMetrics(79)-8));
+        if (visibleX!=x || visibleY!=y) {
+            if (!SetWindowPos(hwnd,IntPtr.Zero,rect.Left+visibleX-x,rect.Top+visibleY-y,0,0,1045)) return false;
+            x=visibleX; y=visibleY;
+        }
         if (!SetCursorPos(x,y)) return false;
         try {
             Thread.Sleep(50);
