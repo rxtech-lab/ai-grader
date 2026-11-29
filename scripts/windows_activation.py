@@ -1,6 +1,7 @@
 """Launch an installed desktop MSIX through its registered application ID."""
 import ctypes
 from ctypes import wintypes
+import os
 import subprocess
 import sys
 import threading
@@ -62,7 +63,8 @@ if __name__ == "__main__":
     app = InstalledApp(sys.argv[1], sys.argv[2:])
     print(app.pid, flush=True)
     def close_on_eof():
-        sys.stdin.buffer.read()
+        while os.read(0, 1024):
+            pass
         app.kill()
     threading.Thread(target=close_on_eof, daemon=True).start()
     sys.exit(app.wait())

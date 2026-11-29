@@ -961,11 +961,21 @@ internal sealed partial class MainWindow
                 catch (Exception failure)
                     when (failure is HttpRequestException or TaskCanceledException)
                 {
-                    if (
-                        api == null
-                        || closing
-                        || !await Confirm("Retry Annotation?", failure.Message, "Retry")
-                    )
+                    var client = api;
+                    if (client == null || closing)
+                        return;
+                    try
+                    {
+                        await client.SendAsync<DatabaseState>("/api/database");
+                    }
+                    catch (Exception unavailable)
+                        when (unavailable is HttpRequestException or OperationCanceledException or ObjectDisposedException)
+                    {
+                        if (!closing && api == client)
+                            Disconnected("The grading service disconnected. Restart it to recover the pending annotation.");
+                        return;
+                    }
+                    if (api != client || !await Confirm("Retry Annotation?", failure.Message, "Retry"))
                         return;
                 }
             }

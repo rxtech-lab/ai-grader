@@ -173,14 +173,25 @@ internal sealed partial class MainWindow : Window
         peer?.RaiseAutomationEvent(AutomationEvents.LiveRegionChanged);
     }
 
-    ContentDialog Dialog(string title, object content, string close = "Close") =>
-        new()
+    ContentDialog? activeDialog;
+
+    ContentDialog Dialog(string title, object content, string close = "Close")
+    {
+        var dialog = new ContentDialog
         {
             Title = title,
             Content = content,
             CloseButtonText = close,
             XamlRoot = root.XamlRoot,
         };
+        dialog.Opened += (_, _) => activeDialog = dialog;
+        dialog.Closed += (_, _) =>
+        {
+            if (activeDialog == dialog)
+                activeDialog = null;
+        };
+        return dialog;
+    }
 
     async Task Error(Exception ex)
     {
@@ -194,6 +205,7 @@ internal sealed partial class MainWindow : Window
     {
         LeaveHomework();
         handoff?.Cancel();
+        activeDialog?.Hide();
         service?.Dispose();
         service = null;
         api?.Dispose();
@@ -338,7 +350,8 @@ internal sealed partial class MainWindow : Window
 
     async Task Unlock()
     {
-        if (handoff != null || api == null)
+        var client = api;
+        if (handoff != null || client == null)
             return;
         using var cancel = CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token);
         handoff = cancel;
@@ -351,7 +364,11 @@ internal sealed partial class MainWindow : Window
         var visible = dialog.ShowAsync().AsTask();
         try
         {
-            await api.UnlockAsync(u => Launcher.LaunchUriAsync(u).AsTask(), cancel.Token);
+            await client.UnlockAsync(u => Launcher.LaunchUriAsync(u).AsTask(), cancel.Token);
+        }
+        catch (Exception) when (cancel.IsCancellationRequested || client != api)
+        {
+            return;
         }
         finally
         {
@@ -359,9 +376,11 @@ internal sealed partial class MainWindow : Window
             await visible;
             handoff = null;
         }
-        db = await api.SendAsync<DatabaseState>("/api/database");
+        if (client != api || cancel.IsCancellationRequested)
+            return;
+        db = await client.SendAsync<DatabaseState>("/api/database");
         if (db.Active != null)
-            await api.SendAsync<JsonElement>(
+            await client.SendAsync<JsonElement>(
                 "/api/database/activate",
                 new { generation = Gen, key = db.Active }
             );

@@ -14,7 +14,7 @@ if ($Action -eq 'resize') {
     [void][GraderWindow]::GetClientRect($handle,[ref]$client)
     "scale=$scale width=$([Math]::Round($client.Right/$scale))";return
 }
-if ($Action -in 'key','selectedText') {
+if ($Action -eq 'key') {
     Add-Type -TypeDefinition @'
 using System;
 using System.ComponentModel;
@@ -45,21 +45,6 @@ public static class GraderKeyboard {
     }
 }
 '@
-    if ($Action -eq 'selectedText') {
-        $previous = [Windows.Forms.Clipboard]::GetDataObject()
-        try {
-            [Windows.Forms.Clipboard]::Clear()
-            if (![GraderKeyboard]::Send([IntPtr]$handle,[byte[]]@(17,67))) { return }
-            for ($i=0; $i -lt 12; $i++) {
-                if ([Windows.Forms.Clipboard]::ContainsText()) { [Windows.Forms.Clipboard]::GetText(); return }
-                Start-Sleep -Milliseconds 50
-            }
-        } finally {
-            if ($previous) { [Windows.Forms.Clipboard]::SetDataObject($previous,$true) }
-            else { [Windows.Forms.Clipboard]::Clear() }
-        }
-        return
-    }
     $keys = @{next=@(17,18,40);previous=@(17,18,38);return=@(13);grades=@(17,71);escape=@(27);back=@(18,37);search=@(17,70);quit=@(18,115)}
     if (![GraderKeyboard]::Send([IntPtr]$handle,[byte[]]$keys[$Control])) { 'false'; return }
     'true'; return
@@ -79,6 +64,13 @@ if (!$e) {
 }
 if (!$e) { 'false'; return }
 switch ($Action) {
+    'selectionIs' {
+        $text = $e.GetCurrentPattern([System.Windows.Automation.TextPattern]::Pattern)
+        $selection = $text.GetSelection()
+        $expected = $text.DocumentRange.FindText($Value,$false,$false)
+        ($expected -and $selection.Count -eq 1 -and $selection[0].Compare($expected)).ToString().ToLowerInvariant()
+        return
+    }
     'focused' { $e.Current.HasKeyboardFocus.ToString().ToLowerInvariant(); return }
     'value' { $e.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).Current.Value;return }
     'focus' {

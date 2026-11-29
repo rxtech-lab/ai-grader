@@ -472,6 +472,10 @@ internal sealed class DocumentViewer : Grid
         if (File?.Id != p.File)
             return;
         zoom.Value = p.Zoom;
+        if (preview.Content is Control control)
+            control.Focus(FocusState.Keyboard);
+        else
+            invoker?.Focus(FocusState.Keyboard);
         if (ReferenceEquals(preview.Content, text))
             text.Select(
                 Math.Min(p.Offset, text.Text.Length),
@@ -483,10 +487,6 @@ internal sealed class DocumentViewer : Grid
             pages.ScrollIntoView(pages.Items[p.Page]);
         }
         Scroller(preview)?.ChangeView(null, p.Scroll, null, true);
-        if (preview.Content is Control c)
-            c.Focus(FocusState.Keyboard);
-        else
-            invoker?.Focus(FocusState.Keyboard);
     }
 
     public void FocusPassage()

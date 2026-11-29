@@ -93,11 +93,10 @@ async function windowsResizeChecks(hw) {
   await control("exists","student-002");
   await control("focus","submission-passage");await control("range","submission-passage","3","6");
   await control("focus","score-002-0");await control("set","score-002-0","09.5");await control("range","score-002-0","1","2");
-  const selection=accessibility("selectedText","score-002-0");
-  assert.equal(selection,"9.","the Windows score field must expose the selected characters");
+  await control("selectionIs","score-002-0","9.");
   const scale=accessibility("resize","780");
   await control("focused","score-002-0");
-  assert.equal(accessibility("value","score-002-0"),"09.5");assert.equal(accessibility("selectedText","score-002-0"),selection);
+  assert.equal(accessibility("value","score-002-0"),"09.5");await control("selectionIs","score-002-0","9.");
   await control("set","score-002-0","22");await control("key","back");await control("focused","score-002-0");await control("exists","Enter a score from 0 to 10.");
   await control("key","escape");assert.equal(accessibility("value","score-002-0"),"10");
   await control("key","escape");await control("focused","submission-passage");
@@ -105,7 +104,7 @@ async function windowsResizeChecks(hw) {
   await control("set","score-002-0","9");await control("key","return");await control("focused","score-002-0");
   await until(async()=>(await request("GET",hw)).records.find(r=>r.student.studentId==="002").grades[0]?.score===9,"Enter committed");
   await control("set","score-002-0","10");await control("key","back");await control("focused","submission-passage");
-  assert.equal(accessibility("selectedText","submission-passage"),"answer");
+  await control("selectionIs","submission-passage","answer");
   await control("key","back");await control("exists","homework-proof");
   console.log("Windows narrow editing, selection, Enter, Escape, Back and passage restoration passed at",scale);
   accessibility("resize","1350");await control("press","homework-proof");
@@ -138,6 +137,7 @@ async function documentChecks(hw,student){
   for(const {rotation} of fixture.pages){
     const sheet=pdf.addPage([300,400]);
     sheet.setCropBox(...fixture.crop);sheet.setRotation(degrees(rotation));
+    sheet.drawText("Reviewed page at "+rotation+" degrees",{x:42,y:110,size:12});
   }
   const person={ "001":"Ada","002":"Bo","003":"Cam" }[student];
   await fs.writeFile(path.join(folder,person+"_"+student+"_a.pdf"),await pdf.save());
@@ -219,6 +219,7 @@ async function test(){
     args.push("-AcknowledgedNotes."+value("GraderVersion")+"."+value("CFBundleVersion"),"YES");
   }
   if(windows){
+    args.push("--startup-log",path.join(dir,"native-errors.log"));
     if(process.env.GRADER_TEST_DISCOVERY)await fs.writeFile(path.join(dir,"check-graphical-tools"),"");
     await fs.writeFile(path.join(dir,"verification-run"),"");
     app=spawn("python",[path.join(__dirname,"../../../scripts/windows_activation.py"),binary,...args],{cwd:dir,stdio:["pipe","pipe","inherit"]});
@@ -378,4 +379,8 @@ async function test(){
   console.log("Closing during grading offered to keep working. The relaunch gate opened only after the active job finished.");
   if(layoutFailure)throw layoutFailure;
 }
-test().catch(e=>{console.error(e);process.exitCode=1;}).finally(async()=>{if(windows)app?.stdin.end();else app?.kill();cli?.kill();await browser?.close();});
+test().catch(async e=>{
+  console.error(e);
+  if(windows)try{console.error(await fs.readFile(path.join(dir,"native-errors.log"),"utf8"));}catch{}
+  process.exitCode=1;
+}).finally(async()=>{if(windows)app?.stdin.end();else app?.kill();cli?.kill();await browser?.close();});

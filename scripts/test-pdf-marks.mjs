@@ -10,6 +10,7 @@ for (const {rotation} of fixture.pages) {
   const page = pdf.addPage([300,400]);
   page.setCropBox(...fixture.crop);
   page.setRotation(degrees(rotation));
+  page.drawText("Reviewed page at "+rotation+" degrees",{x:42,y:110,size:12});
 }
 const marks = fixture.pages.map(({rotation},i) => ({
   mark: {page:i+1,bounds:fixture.bounds,note:"Review at "+rotation,deducted:2},title:"Reasoning",feedback:""
