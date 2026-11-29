@@ -6,7 +6,10 @@ umask 077
 scratch=$(mktemp -d)
 keychain="$scratch/grader.keychain-db"
 pass=$(openssl rand -hex 32)
+original_keychains=()
+while IFS= read -r path; do original_keychains+=("$path"); done < <(security list-keychains -d user | sed -E 's/^[[:space:]]*"(.*)"[[:space:]]*$/\1/')
 cleanup() {
+  if (( ${#original_keychains[@]} )); then security list-keychains -d user -s "${original_keychains[@]}"; fi
   security delete-keychain "$keychain" 2>/dev/null || true
   rm -rf -- "$scratch"
 }
@@ -14,7 +17,8 @@ trap cleanup EXIT
 security create-keychain -p "$pass" "$keychain"
 security set-keychain-settings -lut 21600 "$keychain"
 security unlock-keychain -p "$pass" "$keychain"
-python3 -c 'import base64,os,sys; open(sys.argv[1],"wb").write(base64.b64decode(os.environ["BUILD_CERTIFICATE_BASE64"],validate=True))' "$scratch/cert.p12"
+security list-keychains -d user -s "$keychain" ${original_keychains[@]+"${original_keychains[@]}"}
+python3 -c 'import base64,os,sys; open(sys.argv[1],"wb").write(base64.b64decode("".join(os.environ["BUILD_CERTIFICATE_BASE64"].split()),validate=True))' "$scratch/cert.p12"
 security import "$scratch/cert.p12" -k "$keychain" -P "$P12_PASSWORD" -T /usr/bin/codesign
 security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$pass" "$keychain" >/dev/null
 security find-identity -v -p codesigning "$keychain" | grep -F -- "$SIGNING_CERTIFICATE_NAME" >/dev/null
@@ -29,6 +33,9 @@ notarize() {
 }
 sparkle_sign() { printf '%s\n' "$SPARKLE_KEY" | "$SPARKLE_DIR/bin/sign_update" --ed-key-file - "$@"; }
 
+# The credential directory remains owner-only. The distributed app must also
+# be executable by other local users when installed in /Applications.
+umask 022
 mkdir -p "$OUTPUT" "$scratch/cli"
 app="$scratch/AI Grader.app"
 make desktop APP_OUT="$app" ARCHS="arm64 x86_64"

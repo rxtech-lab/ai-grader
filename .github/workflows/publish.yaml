@@ -58,6 +58,7 @@ jobs:
     runs-on: macos-15
     permissions:
       contents: write
+      pages: read
     steps:
       - uses: actions/checkout@v6
         with:
