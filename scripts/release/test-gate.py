@@ -1,11 +1,13 @@
 """Exercise the promotion gates with disposable release metadata and signing keys."""
 import base64
+import html
 import os
 from pathlib import Path
 import shutil
 import subprocess
 import tempfile
 import unittest
+import xml.etree.ElementTree as ET
 from unittest.mock import patch
 import release
 
@@ -47,6 +49,7 @@ console.log(sign(null,fs.readFileSync(0),fs.readFileSync(process.argv[1])).toStr
         repo = "rxtech-lab/ai-grader"
         private = self.dir / "private"
         old = dict(self.record, version="v1.0.0", build=49)
+        self.record["notes"] = "## Changes\n\n- Updated **grading** and `code`\n- [Guide](https://example.org/?a=1&b=2)\n"
         releases = []
         for record in (old, self.record):
             tag = record["version"]
@@ -56,6 +59,14 @@ console.log(sign(null,fs.readFileSync(0),fs.readFileSync(process.argv[1])).toStr
                 (dest / name).write_text(tag + name)
             archive = dest / release.ARCHIVE
             raw = release.make_feed(record, repo, archive, self.signature(archive.read_bytes()))
+            tree = ET.fromstring(raw)
+            description = tree.find("./channel/item/description")
+            self.assertEqual(description.get(release.NS + "format"), "markdown")
+            self.assertEqual(release.normalized(description.text), release.normalized(record["notes"]))
+            if tag == old["version"]:
+                description.attrib.clear()
+                description.text = "<pre>" + html.escape(record["notes"]) + "</pre>"
+                raw = ET.tostring(tree, encoding="utf-8", xml_declaration=True) + b"\n"
             (dest / "appcast.xml").write_bytes(raw + f"<!-- sparkle-signatures:\nedSignature: {self.signature(raw)}\nlength: {len(raw)}\n-->\n".encode())
             sums = dest / "SHA256SUMS"
             sums.write_text("".join(release.sha(dest / name) + "  " + name + "\n" for name in release.PAYLOAD))

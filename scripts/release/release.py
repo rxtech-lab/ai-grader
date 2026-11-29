@@ -141,7 +141,7 @@ def make_feed(rec, repo, archive, signature):
     ET.SubElement(item, NS + "version").text = str(rec["build"])
     ET.SubElement(item, NS + "shortVersionString").text = rec["version"][1:]
     ET.SubElement(item, NS + "minimumSystemVersion").text = "14.0"
-    ET.SubElement(item, "description").text = "<pre>" + html.escape(rec["notes"]) + "</pre>"
+    ET.SubElement(item, "description", {NS + "format": "markdown"}).text = rec["notes"]
     ET.SubElement(item, "enclosure", {"url": asset_url(repo, rec["version"], ARCHIVE), "length": str(archive.stat().st_size),
                                       "type": "application/octet-stream", NS + "edSignature": signature})
     return ET.tostring(rss, encoding="utf-8", xml_declaration=True) + b"\n"
@@ -241,9 +241,16 @@ def verify_files(repo, rec, folder, key):
     feed = (folder / "appcast.xml").read_bytes()
     tag, number, enc = feed_entry(feed, key)
     expect(tag == rec["version"] and number == rec["build"], "appcast version differs from release")
-    description = ET.fromstring(feed).findtext("./channel/item/description") or ""
-    expect(description.startswith("<pre>") and description.endswith("</pre>") and
-           normalized(html.unescape(description[5:-6])) == normalized(rec["notes"]), "signed appcast notes differ from the private release")
+    description = ET.fromstring(feed).find("./channel/item/description")
+    expect(description is not None, "missing signed appcast notes")
+    expect(len(description) == 0, "unexpected XML inside signed appcast notes")
+    notes = description.text or ""
+    if description.get(NS + "format") != "markdown":
+        # Already published versions used an escaped HTML preformatted block.
+        expect(description.get(NS + "format") is None and notes.startswith("<pre>") and notes.endswith("</pre>"),
+               "unexpected signed appcast notes format")
+        notes = html.unescape(notes[5:-6])
+    expect(normalized(notes) == normalized(rec["notes"]), "signed appcast notes differ from the private release")
     archive = folder / ARCHIVE
     expect(enc["url"] == asset_url(repo, tag, ARCHIVE) and int(enc["length"]) == archive.stat().st_size,
            "appcast URL or byte length differs from public archive")

@@ -133,6 +133,12 @@ final class Desktop: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKSc
 
     func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction,
                  decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
+        if navigationAction.navigationType == .linkActivated, navigationAction.targetFrame == nil,
+           navigationAction.sourceFrame.isMainFrame, sameOrigin(navigationAction.sourceFrame.request.url),
+           let url = navigationAction.request.url, let scheme = url.scheme, ["https", "http"].contains(scheme),
+           url.host != nil, url.user == nil, url.password == nil, !sameOrigin(url) {
+            NSWorkspace.shared.open(url)
+        }
         decisionHandler(sameOrigin(navigationAction.request.url) ? .allow : .cancel)
     }
 

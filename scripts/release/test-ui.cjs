@@ -1,8 +1,21 @@
 const { spawn } = require("node:child_process");
+const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
 const { chromium } = require(require.resolve("playwright", { paths: [process.env.BROWSER_TOOLS] }));
+
+async function checkNotes(page, title) {
+  const dialog = page.getByRole("dialog", { name: title });
+  const notes = dialog.getByRole("article", { name: "Bundled release notes" });
+  await notes.getByRole("heading", { name: "Grading improvements", level: 2 }).waitFor();
+  assert.equal(await notes.getByRole("listitem").count(), 2);
+  assert.equal(await notes.locator("strong").textContent(), "gradebooks");
+  assert.equal(await notes.locator("pre code").textContent(), "grader --build-info\n");
+  assert.equal(await notes.getByRole("link", { name: "Release guide" }).getAttribute("href"), "https://github.com/rxtech-lab/ai-grader/blob/v1.2.3/docs/guides/releases.md");
+  assert.equal(await notes.getByRole("table").count(), 1);
+  assert.equal(await notes.locator("aside").count(), 0);
+}
 
 async function check() {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "grader-ci-"));
@@ -20,7 +33,7 @@ async function check() {
       server.on("error", reject);
       server.on("exit", (code) => { clearTimeout(timer); reject(new Error("Service exited " + code)); });
     });
-    browser = await chromium.launch();
+    browser = await chromium.launch({ channel: process.env.CHROME_CHANNEL });
     const page = await browser.newPage({ viewport: { width: 412, height: 820 }, colorScheme: "dark" });
     await page.goto(address);
     await page.getByRole("dialog", { name: "Set up a database" }).waitFor();
@@ -34,6 +47,18 @@ async function check() {
     await page.getByRole("option", { name: "PostgreSQL" }).click();
     const input = page.getByLabel("PostgreSQL connection string");
     if (await input.getAttribute("type") !== "password") throw new Error("Connection string is not masked");
+    const record = { version: "v1.2.3", build: 93, commit: "a".repeat(40), channel: "release", notesVersion: "v1.2.3",
+      notes: "## Grading improvements\n\n- Open **gradebooks**\n- [Release guide](docs/guides/releases.md)\n\n```sh\ngrader --build-info\n```\n\n| OS | Result |\n| --- | --- |\n| macOS | Pass |\n\n<aside>Raw markup</aside>" };
+    await page.route("**/api/build", route => route.fulfill({ json: record }));
+    await page.getByRole("button", { name: "Close", exact: true }).click();
+    await page.getByRole("button", { name: "Admin", exact: true }).click();
+    await page.getByRole("button", { name: "About", exact: true }).click();
+    await checkNotes(page, "About AI Grader");
+    await page.addInitScript(() => { window.graderDesktop = {
+      session: async () => undefined, about: async () => ({ needsAcknowledgment: true, updateAvailable: false }), acknowledge: async () => {},
+    }; });
+    await page.reload();
+    await checkNotes(page, "Release notes");
   } finally {
     try { await browser?.close(); } finally {
       server.kill("SIGTERM");
