@@ -10,7 +10,7 @@ mkdir -p "$mac"
 cp desktop/Info.plist "$app/Contents/Info.plist"
 plutil -replace CFBundleIdentifier -string io.rxlab.ai-grader.passkey-proof "$app/Contents/Info.plist"
 go build -buildvcs=false -o "$mac/grader-service" ./internal/passkey/testdata/probe
-xcrun swiftc -module-cache-path "$work/swift-modules" -o "$mac/AI Grader" desktop/main.swift
+xcrun swiftc -module-cache-path "$work/swift-modules" -o "$mac/AI Grader" desktop/UpdateLaunch.swift desktop/main.swift
 bun --no-env-file build ui/src/api/passkeys.ts --target=browser --outfile="$work/client.js"
 codesign --force -s - "$mac/grader-service"
 codesign --force -s - "$app"

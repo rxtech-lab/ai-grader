@@ -54,7 +54,7 @@ launchers=()
 for arch in $arches; do
     scripts/build-service.sh "$arch" "$work/grader-$arch" "$record"
     xcrun swiftc -O -target "$arch-apple-macos14.0" -module-cache-path "$work/modules" -F "$framework" -framework Sparkle \
-        -Xlinker -rpath -Xlinker @executable_path/../Frameworks desktop/main.swift -o "$work/desktop-$arch"
+        -Xlinker -rpath -Xlinker @executable_path/../Frameworks desktop/UpdateLaunch.swift desktop/main.swift -o "$work/desktop-$arch"
     services+=("$work/grader-$arch")
     launchers+=("$work/desktop-$arch")
 done
