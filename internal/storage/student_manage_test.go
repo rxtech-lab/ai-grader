@@ -151,6 +151,16 @@ func TestDeletingStudentKeepsOtherMembersAndSharedUsage(t *testing.T) {
 	if err != nil || len(rows) != 1 || rows[0].Grades[0].Score != 2 {
 		t.Fatalf("other student's alias grade removed: %+v, %v", rows, err)
 	}
+	if err := db.Restore(ctx, "student", student.ID); err != nil {
+		t.Fatal(err)
+	}
+	book, err = db.Gradebook(ctx, hw.GradebookID())
+	if err != nil || len(book.Class.Members) != 2 || len(book.Class.Matches) != 2 ||
+		book.Class.Matches[student.ID] != 0 || book.Class.Matches[peer.ID] != 1 ||
+		len(book.Records) != 2 || len(book.Records[0].Grades) != 1 || book.Records[0].Grades[0].Score != 0 ||
+		!book.Records[0].HasUsage || book.Records[0].Usage.InputTokens != 52 || book.Records[1].HasUsage {
+		t.Fatalf("student restore lost a roster position, grade, or usage: %+v, %v", book, err)
+	}
 	savedExports, err := db.SavedExports(ctx)
 	if err != nil || !reflect.DeepEqual(savedExports, []export.Saved{saved}) {
 		t.Fatalf("saved export plan changed: %+v, %v", savedExports, err)

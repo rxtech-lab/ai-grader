@@ -1,5 +1,5 @@
 import type {
-  ChatAgent, ChatMessage, ChatSelection, ClassInfo, DirListing, ExportPlan, GradeRecord, Homework, HomeworkSession, Model, Report,
+  ChatAgent, ChatMessage, ChatSelection, ClassInfo, DirListing, ExportPlan, GradeRecord, Homework, HomeworkSession, Model, Report, RecycledItem,
   SavedExport, Settings, Student, Annotation,
 } from "./types";
 
@@ -9,11 +9,12 @@ export class ApiError extends Error {
   }
 }
 
-async function request<T>(method: string, path: string, body?: unknown, signal?: AbortSignal): Promise<T> {
+async function request<T>(method: string, path: string, body?: unknown, signal?: AbortSignal, confirmation?: string): Promise<T> {
   const res = await fetch(path, {
     method,
     signal,
-    headers: body === undefined ? undefined : { "Content-Type": "application/json" },
+    headers: { ...(body === undefined ? {} : { "Content-Type": "application/json" }),
+      ...(confirmation ? { "X-Grader-Delete-Token": confirmation } : {}) },
     body: body === undefined ? undefined : JSON.stringify(body),
   });
   const text = await res.text();
@@ -25,7 +26,6 @@ async function request<T>(method: string, path: string, body?: unknown, signal?:
 const get = <T,>(path: string, signal?: AbortSignal) => request<T>("GET", path, undefined, signal);
 const post = <T,>(path: string, body: unknown = {}) => request<T>("POST", path, body);
 const put = <T,>(path: string, body: unknown) => request<T>("PUT", path, body);
-const del = <T,>(path: string) => request<T>("DELETE", path);
 
 export const hwPath = (classId: number, id: string) => `/api/classes/${classId}/homeworks/${encodeURIComponent(id)}`;
 
@@ -47,6 +47,9 @@ export interface RosterPreview {
 }
 
 export const api = {
+  beginDelete: (path: string) => post<{ confirmation: string }>("/api/recycle-bin/confirm-delete", { path }),
+  recycleBin: (signal?: AbortSignal) => get<RecycledItem[]>("/api/recycle-bin", signal),
+  restore: ({ kind, id }: RecycledItem) => post("/api/recycle-bin/restore", { kind, id }),
   settings: () => get<Settings>("/api/settings"),
   saveSettings: (model: string, concurrency: number) => put<Settings>("/api/settings", { model, concurrency }),
   models: (agent: ChatAgent = "codex", signal?: AbortSignal) => get<Model[]>(`/api/models?agent=${agent}`, signal),
@@ -57,7 +60,7 @@ export const api = {
   classes: () => get<{ classes: ClassInfo[]; legacy: Homework[] }>("/api/classes"),
   createClass: (input: ClassInput) => post<ClassInfo>("/api/classes", input),
   updateClass: (id: number, input: ClassInput) => put<ClassInfo>(`/api/classes/${id}`, input),
-  deleteClass: (id: number) => del(`/api/classes/${id}`),
+  deleteClass: (id: number, confirmation: string) => request("DELETE", `/api/classes/${id}`, undefined, undefined, confirmation),
   importRoster: (id: number, path: string) => post<ClassInfo>(`/api/classes/${id}/roster`, { path }),
   previewRoster: (path: string) => post<RosterPreview>("/api/roster/preview", { path }),
   suggestClassName: (path: string) => post<{ name: string }>("/api/roster/suggest-name", { path }),
@@ -70,8 +73,8 @@ export const api = {
   updateStudent: (original: Student, student: Student) =>
     put<Student>(`/api/students/${encodeURIComponent(original.studentId)}`, { original, student }),
   studentImpact: (id: string) => get<{ classes: number; grades: number }>(`/api/students/${encodeURIComponent(id)}/impact`),
-  deleteStudent: (id: string, impact: { classes: number; grades: number }) =>
-    post(`/api/students/${encodeURIComponent(id)}/delete`, impact),
+  deleteStudent: (id: string, impact: { classes: number; grades: number }, confirmation: string) =>
+    request("POST", `/api/students/${encodeURIComponent(id)}/delete`, impact, undefined, confirmation),
   studentHistory: (id: string) =>
     get<{ homework: Homework; record: GradeRecord }[]>(`/api/students/${encodeURIComponent(id)}/history`),
 
@@ -83,7 +86,7 @@ export const api = {
   saveRubric: (classId: number, id: string, homework: Partial<Homework>, mode: "update" | "replace" | "copy", newId = "") =>
     put<Homework>(`${hwPath(classId, id)}/rubric`, { homework, mode, newId }),
   renameHomework: (classId: number, id: string, name: string) => put(`${hwPath(classId, id)}/name`, { name }),
-  deleteHomework: (classId: number, id: string) => del(hwPath(classId, id)),
+  deleteHomework: (classId: number, id: string, confirmation: string) => request("DELETE", hwPath(classId, id), undefined, undefined, confirmation),
   setSource: (classId: number, id: string, path: string, reference: string) =>
     post<{ needsMatch: boolean }>(`${hwPath(classId, id)}/source`, { path, reference }),
   confirmSource: (classId: number, id: string, matches: Record<string, number>) =>
@@ -96,7 +99,7 @@ export const api = {
   saveAnnotation: (classId: number, id: string, body: {
     studentId: string; index: number; position: number; expected?: Annotation | null;
     annotation: Annotation | null; adjustScore: boolean;
-  }) => post(`${hwPath(classId, id)}/annotation`, body),
+  }, confirmation?: string) => request("POST", `${hwPath(classId, id)}/annotation`, body, undefined, confirmation),
   exportHomework: (classId: number, id: string, path: string, gradedOnly: boolean, overwrite = false) =>
     post<{ path: string }>(`${hwPath(classId, id)}/export`, { path, gradedOnly, overwrite }),
 

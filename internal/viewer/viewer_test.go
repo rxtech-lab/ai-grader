@@ -58,11 +58,11 @@ func TestViewerRendersPDFWithStaleCatalog(t *testing.T) {
 	}
 	server := &Files{files: listFiles([]string{path}), pages: pages}
 	mark := &grader.PDFAnnotation{File: "submission.pdf", Page: 3}
-	if err := server.CheckPage(t.Context(), 0, mark); err != nil {
+	if err := server.CheckAnnotation(t.Context(), 0, mark); err != nil {
 		t.Fatal(err)
 	}
 	mark.Page++
-	if err := server.CheckPage(t.Context(), 0, mark); err == nil {
+	if err := server.CheckAnnotation(t.Context(), 0, mark); err == nil {
 		t.Fatal("accepted an annotation past the recovered final page")
 	}
 }

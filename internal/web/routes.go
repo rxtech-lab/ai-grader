@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"slices"
@@ -25,6 +26,9 @@ func (s *Server) routes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/models", handle(s.getModels))
 	mux.HandleFunc("PUT /api/mcp", handle(s.putMCP))
 	mux.HandleFunc("GET /api/fs", handle(s.listDir))
+	mux.HandleFunc("GET /api/recycle-bin", handle(s.recycleBin))
+	mux.HandleFunc("POST /api/recycle-bin/restore", handle(s.restoreRecycledItem))
+	mux.HandleFunc("POST /api/recycle-bin/confirm-delete", handle(s.beginDelete))
 
 	mux.HandleFunc("GET /api/classes", handle(s.listClasses))
 	mux.HandleFunc("POST /api/classes", handle(s.createClass))
@@ -355,11 +359,29 @@ func (s *Server) updateClass(r *http.Request, in classInput) (any, error) {
 }
 
 func (s *Server) deleteClass(r *http.Request, _ none) (any, error) {
+	if err := s.confirmDelete(r); err != nil {
+		return nil, err
+	}
 	id, err := pathID(r)
 	if err != nil {
 		return nil, err
 	}
-	return nil, s.db.DeleteCourseClass(r.Context(), id)
+	homeworks, err := s.db.ClassHomeworks(r.Context(), id)
+	if err != nil {
+		return nil, err
+	}
+	for _, hw := range homeworks {
+		if sess := s.existingSession(hw.GradebookID()); sess != nil && sess.busy() {
+			return nil, httpError(http.StatusConflict, "finish or cancel grading before deleting the class")
+		}
+	}
+	if err := s.db.DeleteCourseClass(r.Context(), id); err != nil {
+		return nil, err
+	}
+	for _, hw := range homeworks {
+		s.dropSession(hw.GradebookID())
+	}
+	return nil, nil
 }
 
 func (s *Server) importRoster(r *http.Request, in struct {
@@ -471,7 +493,14 @@ func (s *Server) studentImpact(r *http.Request, _ none) (any, error) {
 }
 
 func (s *Server) deleteStudent(r *http.Request, in impactDTO) (any, error) {
-	return nil, s.db.DeleteStudent(r.Context(), r.PathValue("sid"), storage.StudentImpact{Classes: in.Classes, Grades: in.Grades})
+	if err := s.confirmDelete(r); err != nil {
+		return nil, err
+	}
+	if err := s.db.DeleteStudent(r.Context(), r.PathValue("sid"), storage.StudentImpact{Classes: in.Classes, Grades: in.Grades}); err != nil {
+		return nil, err
+	}
+	s.refreshStudentSessions(r.Context())
+	return nil, nil
 }
 
 func (s *Server) studentHistory(r *http.Request, _ none) (any, error) {
@@ -632,6 +661,9 @@ func (s *Server) renameHomework(r *http.Request, in struct {
 }
 
 func (s *Server) deleteHomework(r *http.Request, _ none) (any, error) {
+	if err := s.confirmDelete(r); err != nil {
+		return nil, err
+	}
 	hw, err := s.homeworkFor(r)
 	if err != nil {
 		return nil, err
@@ -642,11 +674,62 @@ func (s *Server) deleteHomework(r *http.Request, _ none) (any, error) {
 	if err := s.db.SoftDeleteHomework(r.Context(), hw); err != nil {
 		return nil, err
 	}
+	s.dropSession(hw.GradebookID())
+	return nil, nil
+}
+
+func (s *Server) dropSession(key string) {
 	s.mu.Lock()
-	if sess := s.sessions[hw.GradebookID()]; sess != nil {
+	sess := s.sessions[key]
+	delete(s.sessions, key)
+	s.mu.Unlock()
+	if sess != nil {
 		sess.close()
-		delete(s.sessions, hw.GradebookID())
+	}
+}
+
+func (s *Server) refreshStudentSessions(ctx context.Context) {
+	s.mu.Lock()
+	sessions := make([]*session, 0, len(s.sessions))
+	for _, sess := range s.sessions {
+		sessions = append(sessions, sess)
 	}
 	s.mu.Unlock()
+	for _, sess := range sessions {
+		sess.refreshRecords(ctx)
+	}
+}
+
+func (s *Server) recycleBin(r *http.Request, _ none) (any, error) {
+	return s.db.RecycleBin(r.Context())
+}
+
+func (s *Server) restoreRecycledItem(r *http.Request, in struct {
+	Kind string `json:"kind"`
+	ID   string `json:"id"`
+}) (any, error) {
+	if err := s.db.Restore(r.Context(), in.Kind, in.ID); err != nil {
+		return nil, err
+	}
+	if in.Kind == "student" || in.Kind == "annotation" {
+		s.refreshStudentSessions(r.Context())
+	}
 	return nil, nil
+}
+
+func (s *Server) beginDelete(r *http.Request, in struct {
+	Path string `json:"path"`
+}) (any, error) {
+	target, err := url.PathUnescape(in.Path)
+	if err != nil || len(target) > 2048 || !strings.HasPrefix(target, "/api/") {
+		return nil, errors.New("invalid deletion target")
+	}
+	return map[string]string{"confirmation": s.deletions.Begin(target)}, nil
+}
+
+func (s *Server) confirmDelete(r *http.Request) error {
+	if !s.deletions.Consume(r.Header.Get("X-Grader-Delete-Token"), r.URL.Path) {
+		return httpError(http.StatusPreconditionRequired, "confirm the deletion again before moving this item to the recycle bin")
+	}
+	return nil
 }

@@ -88,7 +88,7 @@ func (f *Files) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case sub == "":
 		f.serveFile(w, r, n)
 	case sub == "text":
-		f.serveDocumentText(w, r, n)
+		f.serveText(w, r, n)
 	case sub == "pages":
 		f.servePages(w, r, n, "")
 	case strings.HasPrefix(sub, "pages/"):
@@ -98,29 +98,51 @@ func (f *Files) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// CheckPage confirms that an annotation names a page of a PDF in the submission.
-func (f *Files) CheckPage(ctx context.Context, submission int, a *grader.PDFAnnotation) error {
+// CheckAnnotation validates a text selection or page in the student's submission.
+func (f *Files) CheckAnnotation(ctx context.Context, submission int, a *grader.PDFAnnotation) error {
 	if f == nil {
 		return errors.New("open the submission files before annotating")
 	}
 	for i, file := range f.files {
-		if file.Submission != submission || file.Key != a.File || file.Kind != "pdf" {
+		if file.Submission != submission || file.Key != a.File {
+			continue
+		}
+		switch file.Kind {
+		case "text", "document":
+			if file.Kind == "text" || a.TextStart != nil {
+				preview, err := f.text(ctx, i)
+				if err != nil {
+					return err
+				}
+				return a.AnchorText(preview)
+			}
+		case "pdf":
+			if a.TextStart != nil {
+				return errors.New("choose a page location in the PDF")
+			}
+		default:
 			continue
 		}
 		src, err := f.pages.source(i, file)
 		if err != nil {
 			return err
 		}
+		if file.Kind == "document" {
+			src, err = f.pages.documentPDF(ctx, i, file, src)
+			if err != nil {
+				return err
+			}
+		}
 		count, err := f.pages.pageCount(ctx, i, src)
 		if err != nil {
 			return err
 		}
 		if a.Page < 1 || a.Page > count {
-			return errors.New("choose a page in the selected PDF")
+			return errors.New("choose a page in the selected file")
 		}
 		return nil
 	}
-	return errors.New("choose a PDF belonging to this submission")
+	return errors.New("choose an annotatable file belonging to this submission")
 }
 
 func (f *Files) serveFile(w http.ResponseWriter, r *http.Request, n int) {
@@ -149,30 +171,46 @@ func (f *Files) serveFile(w http.ResponseWriter, r *http.Request, n int) {
 	http.ServeContent(w, r, "", info.ModTime(), data)
 }
 
-// serveDocumentText shows office documents as extracted plain text.
-func (f *Files) serveDocumentText(w http.ResponseWriter, r *http.Request, n int) {
-	file := f.files[n]
-	if file.Kind != "document" {
+func (f *Files) serveText(w http.ResponseWriter, r *http.Request, n int) {
+	kind := f.files[n].Kind
+	if kind != "document" && kind != "text" {
 		http.NotFound(w, r)
 		return
 	}
-	src, err := f.pages.source(n, file)
-	if err != nil {
-		http.Error(w, "file unavailable", http.StatusNotFound)
-		return
-	}
-	data, err := os.ReadFile(src)
-	if err != nil {
-		http.Error(w, "file unavailable", http.StatusNotFound)
-		return
-	}
-	text, err := input.DocumentText(r.Context(), file.Name, data)
+	text, err := f.text(r.Context(), n)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusUnprocessableEntity)
 		return
 	}
 	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 	io.WriteString(w, text)
+}
+
+func (f *Files) text(ctx context.Context, n int) (string, error) {
+	file := f.files[n]
+	src, err := f.pages.source(n, file)
+	if err != nil {
+		return "", errors.New("file unavailable")
+	}
+	reader, err := os.Open(src)
+	if err != nil {
+		return "", errors.New("file unavailable")
+	}
+	defer reader.Close()
+	data, err := io.ReadAll(io.LimitReader(reader, input.MaxArchiveBytes+1))
+	if err != nil {
+		return "", err
+	}
+	if len(data) > input.MaxArchiveBytes {
+		return "", errors.New("file is too large to preview")
+	}
+	if file.Kind == "document" {
+		return input.DocumentText(ctx, file.Name, data)
+	}
+	if text, ok := input.PlainText(data); ok {
+		return text, nil
+	}
+	return "", errors.New("file does not contain UTF-8 text")
 }
 
 // Use the same archive member names the grading agent cites in its annotations.
@@ -216,13 +254,14 @@ func kind(name string) string {
 	if input.IsDocument(name) {
 		return "document"
 	}
+	if input.IsText(name) {
+		return "text"
+	}
 	switch strings.ToLower(filepath.Ext(name)) {
 	case ".pdf":
 		return "pdf"
 	case ".png", ".jpg", ".jpeg", ".gif", ".webp":
 		return "image"
-	case ".txt", ".md", ".markdown", ".py", ".js", ".ts", ".sol", ".go", ".java", ".c", ".cpp", ".h", ".csv", ".json", ".yaml", ".yml", ".html", ".css", ".ipynb", ".r", ".sql", ".sh":
-		return "text"
 	}
 	return "other"
 }

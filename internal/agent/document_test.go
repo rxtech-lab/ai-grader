@@ -3,10 +3,13 @@ package agent
 import (
 	"archive/zip"
 	"context"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/sirily11/ai-grader/internal/grader"
 )
 
 func TestDocxSubmissionSendsExtractedText(t *testing.T) {
@@ -36,5 +39,40 @@ func TestDocxSubmissionSendsExtractedText(t *testing.T) {
 		if strings.Contains(p.Text, "Binary files omitted") {
 			t.Fatalf("docx reported as binary: %q", p.Text)
 		}
+	}
+
+	txt := filepath.Join(t.TempDir(), "answer.txt")
+	if err := os.WriteFile(txt, []byte("\ufeff🙂\r\nDistinctive text answer"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	text, err := submissionInputs(t.Context(), []string{txt}, t.TempDir(), txt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if text[1].file != "" {
+		t.Fatal("instructor reference can be annotated")
+	}
+	sources := annotationSources{parts[0].file: parts[0].source, text[0].file: text[0].source}
+	hw := grader.Homework{Questions: []grader.Question{{TotalPoints: 5}}}
+	var event Event
+	drawn := drawings{}
+	receive := func(e Event) error { event = e; return nil }
+	marks := json.RawMessage(`{"index":0,"annotations":[
+		{"file":"report.docx","page":1,"note":"Office evidence","quote":"Merkle trees hash pairs","bounds":null},
+		{"file":"answer.txt","page":1,"note":"Text evidence","quote":"Distinctive text answer","bounds":null}
+	]}`)
+	if _, err := drawn.tool(hw, sources, receive)(t.Context(), marks); err != nil {
+		t.Fatal(err)
+	}
+	if event.Kind != EventAnnotation || len(event.Grade.Annotations) != 2 {
+		t.Fatalf("unexpected live marks: %+v", event)
+	}
+	if _, err := recordQuestionGrade(hw, sources, drawn, receive)(t.Context(), json.RawMessage(`{"index":0,"score":5,"feedback":"Full credit."}`)); err != nil {
+		t.Fatal(err)
+	}
+	result := event.Grade.Annotations
+	if event.Kind != EventGrade || len(result) != 2 || result[0].TextStart == nil || *result[0].TextStart != 0 ||
+		result[1].TextStart == nil || *result[1].TextStart != 3 {
+		t.Fatalf("missing or incorrect text anchors: %+v", result)
 	}
 }

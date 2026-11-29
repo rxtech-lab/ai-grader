@@ -9,15 +9,17 @@ import PlayArrowRounded from "@mui/icons-material/PlayArrowRounded";
 import StopRounded from "@mui/icons-material/StopRounded";
 import IosShareRounded from "@mui/icons-material/IosShareRounded";
 import RuleRounded from "@mui/icons-material/RuleRounded";
+import DescriptionOutlined from "@mui/icons-material/DescriptionOutlined";
 import MoreVertRounded from "@mui/icons-material/MoreVertRounded";
 import DataUsageRounded from "@mui/icons-material/DataUsageRounded";
 import AutoAwesomeRounded from "@mui/icons-material/AutoAwesomeRounded";
 import ReplayRounded from "@mui/icons-material/ReplayRounded";
 import BoltRounded from "@mui/icons-material/BoltRounded";
-import { useNavigate, useParams } from "react-router-dom";
-import { api } from "../api/client";
-import type { Annotation } from "../api/types";
+import { useNavigate, useParams, useSearchParams } from "react-router-dom";
+import { hwPath, api } from "../api/client";
+import type { Annotation, HomeworkSession } from "../api/types";
 import { Page } from "../components/AppShell";
+import { ResizeHandle, usePaneWidth } from "../components/ResizeHandle";
 import { useOpenAssistant } from "../components/AssistantWindow";
 import { useFeedback } from "../components/Feedback";
 import { usePicker } from "../components/FilePicker";
@@ -25,7 +27,9 @@ import { useSettingsContext } from "../components/SettingsContext";
 import { fmt, slug, today, useExportFlow } from "../components/common";
 import { ActivityLog, GradePanel } from "../review/GradePanel";
 import { AnnotationDialog, ExportScopeDialog, MatchDialog, RegradeDialog, ScoreDialog, SourceDialog, UsageDialog, type AnnotationTarget } from "../review/ReviewDialogs";
+import { QuestionDialog } from "../review/QuestionDialog";
 import { StudentQueue } from "../review/StudentQueue";
+import { StudentSubmissionsDialog } from "../review/SubmissionDialog";
 import { SubmissionViewer, type Focus } from "../review/SubmissionViewer";
 import { ACTIVE, useHomeworkSession, viewRow } from "../review/useHomeworkSession";
 
@@ -34,16 +38,28 @@ export function HomeworkPage() {
   const classId = Number(cid);
   const id = hid!;
   const navigate = useNavigate();
+  const [searchParams, setSearchParams] = useSearchParams();
   const openAssistant = useOpenAssistant();
   const feedback = useFeedback();
   const pick = usePicker();
   const exportFlow = useExportFlow(pick);
   const { settings, setSettings } = useSettingsContext();
   const { session, jobs, error } = useHomeworkSession(classId, id);
-  const [selected, setSelected] = useState<string | null>(null);
+  // The selected student lives in the URL (?student=…) so each homework link reopens the same student.
+  const selected = searchParams.get("student");
+  const setSelected = useCallback((student: string | null) => setSearchParams((prev) => {
+    const next = new URLSearchParams(prev);
+    if (student) next.set("student", student); else next.delete("student");
+    return next;
+  }, { replace: true }), [setSearchParams]);
+  const [sidebarWidth, setSidebarWidth, resetSidebar] = usePaneWidth("sidebar", 300, 220, 520);
+  const [inspectorWidth, setInspectorWidth, resetInspector] = usePaneWidth("inspector", 400, 300, 720);
+  const [previewStudent, setPreviewStudent] = useState<string | null>(null);
+  const [questionView, setQuestionView] = useState<{ index: number | null } | null>(null);
   const [checked, setChecked] = useState<Set<number>>(new Set());
   const [pane, setPane] = useState(0);
   const [focus, setFocus] = useState<Focus | null>(null);
+  useEffect(() => setFocus(null), [selected]);
   const [sourceOpen, setSourceOpen] = useState(false);
   const [scoreQ, setScoreQ] = useState<number | null>(null);
   const [markTarget, setMarkTarget] = useState<AnnotationTarget | null>(null);
@@ -57,8 +73,8 @@ export function HomeworkPage() {
   const [dismissedMatch, setDismissedMatch] = useState("");
 
   useEffect(() => {
-    if (session && (!selected || !session.rows.some((r) => r.id === selected))) setSelected(session.rows[0]?.id ?? null);
-  }, [session, selected]);
+    if (session?.rows.length && (!selected || !session.rows.some((r) => r.id === selected))) setSelected(session.rows[0].id);
+  }, [session, selected, setSelected]);
 
   const view = useMemo(() => {
     const row = session?.rows.find((r) => r.id === selected);
@@ -80,6 +96,16 @@ export function HomeworkPage() {
     return { total, done, active, queued, failed };
   }, [session, jobs]);
 
+  useEffect(() => {
+    if (!session || !stats || searchParams.get("action") !== "regrade") return;
+    setSearchParams((prev) => { const next = new URLSearchParams(prev); next.delete("action"); return next; }, { replace: true });
+    if (stats.active || stats.queued) {
+      feedback.toast("Finish or cancel grading before regrading every submission.", "info");
+      return;
+    }
+    setRegrade({ indices: [], title: "Regrade every submission" });
+  }, [session, stats, searchParams, setSearchParams, feedback]);
+
   // Keyboard navigation between students.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -91,7 +117,7 @@ export function HomeworkPage() {
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [session, selected]);
+  }, [session, selected, setSelected]);
 
   const prepare = useCallback(async (path: string, reference: string, then?: () => void) => {
     const result = await feedback.run("Loading submissions…", () => api.setSource(classId, id, path, reference));
@@ -107,8 +133,18 @@ export function HomeworkPage() {
 
   const grade = (indices: number[], skipCompleted: boolean, instruction?: string) => {
     if (!session) return;
+    const keyOf = (sub: HomeworkSession["submissions"][number]) => JSON.stringify([sub.student.studentId, sub.files]);
+    const selectedFiles = session.submissions.filter((sub) => indices.includes(sub.index)).map(keyOf);
     const enqueue = async () => {
-      const r = await feedback.run("Queuing…", () => api.grade(classId, id, indices, skipCompleted, instruction));
+      const r = await feedback.run("Queuing…", async () => {
+        let currentIndices = indices;
+        if (!session.prepared && indices.length > 0) {
+          const current = await api.homework(classId, id);
+          currentIndices = current.submissions.filter((sub) => selectedFiles.includes(keyOf(sub))).map((sub) => sub.index);
+          if (currentIndices.length !== indices.length) throw new Error("The selected submissions changed. Select them again before grading.");
+        }
+        return api.grade(classId, id, currentIndices, skipCompleted, instruction);
+      });
       if (r) {
         if (r.queued) feedback.toast(`Queued ${r.queued} ${r.queued === 1 ? "submission" : "submissions"}`);
         else feedback.toast(skipCompleted ? "Nothing to grade — every submission is complete" : "No submissions queued", "info");
@@ -134,7 +170,8 @@ export function HomeworkPage() {
   const canEdit = !!view && !view.grading && !!view.record;
   const busy = stats.active + stats.queued > 0;
   const selectionIncludesGraded = session.rows.some((r) => checked.has(r.queue) && session.records[r.record]?.complete);
-  const pdfs = view ? session.files.filter((f) => f.submission === view.row.submission && f.kind === "pdf") : [];
+  const pagedFiles = view ? session.files.filter((f) => f.submission === view.row.submission && (f.kind === "pdf" || f.kind === "document")) : [];
+  const previewRow = previewStudent ? session.rows.find((r) => r.id === previewStudent) : undefined;
   const scores = new Map((view?.grades ?? []).map((g) => [g.index, g.score]));
 
   const saveScore = async (score: number) => {
@@ -147,15 +184,19 @@ export function HomeworkPage() {
     if (!view || !markTarget) return;
     const t = markTarget;
     setMarkTarget(null);
+    const confirmation = annotation ? undefined : await feedback.confirmDelete(`${hwPath(classId, id)}/annotation`, "this mark", adjustScore
+      ? "The annotation will be hidden and its deduction will be added back to the question score."
+      : "The annotation will be hidden from the grade.");
+    if (!annotation && !confirmation) return;
     await feedback.run(annotation ? "Saving mark…" : "Deleting mark…", () => api.saveAnnotation(classId, id, {
       studentId: view.row.id, index: question, position: t.position, expected: t.original, annotation, adjustScore,
-    }), annotation ? (t.position < 0 ? "Mark added" : "Mark updated") : "Mark deleted");
+    }, confirmation), annotation ? (t.position < 0 ? "Mark added" : "Mark updated") : "Mark moved to Recycle Bin");
   };
   const editMark = (question: number, position: number) => {
     const mark = view?.grades.find((g) => g.index === question)?.annotations?.[position];
     if (mark) setMarkTarget({ question, position, original: mark, file: mark.file, page: mark.page, bounds: mark.bounds });
   };
-  const jump = (m: Annotation) => setFocus({ file: m.file, page: m.page, nonce: Date.now() });
+  const jump = (m: Annotation) => setFocus({ file: m.file, page: m.page, textStart: m.textStart, nonce: Date.now() });
   const exportGrades = (gradedOnly: boolean) => {
     setExportOpen(false);
     exportFlow(`${slug(hw.name)}_grades_${today()}.xlsx`, (path, overwrite) => api.exportHomework(classId, id, path, gradedOnly, overwrite));
@@ -208,6 +249,7 @@ export function HomeworkPage() {
         <MenuItem aria-haspopup="dialog" onClick={() => { setMenu(null); setRegrade({ indices: [], title: "Regrade every submission" }); }} disabled={busy}>
           <ListItemIcon><ReplayRounded fontSize="small" /></ListItemIcon>Regrade every submission
         </MenuItem>
+        <MenuItem aria-haspopup="dialog" onClick={() => { setMenu(null); setQuestionView({ index: null }); }}><ListItemIcon><DescriptionOutlined fontSize="small" /></ListItemIcon>View questions</MenuItem>
         <MenuItem onClick={() => navigate(`/classes/${classId}/homeworks/${encodeURIComponent(id)}/rubric`)}><ListItemIcon><RuleRounded fontSize="small" /></ListItemIcon>Edit rubric</MenuItem>
         <MenuItem onClick={() => { setMenu(null); setUsageOpen(true); }}><ListItemIcon><DataUsageRounded fontSize="small" /></ListItemIcon>Model usage</MenuItem>
         <MenuItem aria-haspopup="dialog" onClick={() => { setMenu(null); openAssistant(); }}><ListItemIcon><AutoAwesomeRounded fontSize="small" /></ListItemIcon>Ask the assistant</MenuItem>
@@ -217,9 +259,12 @@ export function HomeworkPage() {
           Showing files from {sourceName}. Confirm the submissions to match them to the roster before grading.
         </Alert>
       )}
-      <Box sx={{ flex: 1, minHeight: 0, display: "grid", gridTemplateColumns: "300px minmax(0, 1fr) 400px" }}>
-        <Box sx={{ borderRight: 1, borderColor: "divider", minHeight: 0 }}>
+      <Box sx={{ flex: 1, minHeight: 0, display: "grid", gridTemplateColumns: `${sidebarWidth}px minmax(0, 1fr) ${inspectorWidth}px` }}>
+        <Box sx={{ borderRight: 1, borderColor: "divider", minHeight: 0, position: "relative" }}>
+          <ResizeHandle side="right" width={sidebarWidth} onResize={setSidebarWidth} onReset={resetSidebar} />
           <StudentQueue session={session} jobs={jobs} selected={selected} onSelect={setSelected} checked={checked}
+            onViewGrades={(student) => { setSelected(student); setPane(0); }}
+            onViewSubmission={setPreviewStudent}
             onCheck={(q, on) => setChecked((s) => { const n = new Set(s); if (on) n.add(q); else n.delete(q); return n; })}
             onGrade={({ row, record }) => {
               if (record?.complete) {
@@ -230,7 +275,7 @@ export function HomeworkPage() {
         </Box>
         <Box sx={{ minHeight: 0, minWidth: 0 }}>
           {view ? (
-            <SubmissionViewer session={session} view={view} focus={focus} canEdit={canEdit && pdfs.length > 0 && view.grades.length > 0}
+            <SubmissionViewer session={session} view={view} focus={focus} canEdit={canEdit && view.grades.length > 0}
               onEditMark={(m) => editMark(m.question, m.position)} onNewMark={setMarkTarget} onChooseSource={() => setSourceOpen(true)} />
           ) : (
             <Box sx={{ height: "100%", display: "grid", placeItems: "center", color: "text.secondary", textAlign: "center", p: 4 }}>
@@ -243,7 +288,8 @@ export function HomeworkPage() {
             </Box>
           )}
         </Box>
-        <Box sx={{ borderLeft: 1, borderColor: "divider", minHeight: 0, display: "flex", flexDirection: "column" }}>
+        <Box sx={{ borderLeft: 1, borderColor: "divider", minHeight: 0, display: "flex", flexDirection: "column", position: "relative" }}>
+          <ResizeHandle side="left" width={inspectorWidth} onResize={setInspectorWidth} onReset={resetInspector} />
           <Tabs value={pane} onChange={(_, v) => setPane(v)} variant="fullWidth" sx={{ borderBottom: 1, borderColor: "divider" }}>
             <Tab label="Grades" />
             <Tab label={<Badge color="primary" variant="dot" invisible={!view?.grading}>Activity</Badge>} />
@@ -255,8 +301,8 @@ export function HomeworkPage() {
                   <Typography variant="h6" noWrap>{view.row.name}</Typography>
                   <Typography variant="caption" color="text.secondary">{view.row.displayId}</Typography>
                 </Box>
-                <GradePanel session={session} view={view} canEdit={canEdit} onEditScore={setScoreQ} onJump={jump} onEditMark={editMark}
-                  onAddMark={(q) => setMarkTarget({ question: q, position: -1, original: null, file: pdfs[0]?.key ?? "", page: 1 })} />
+                <GradePanel session={session} view={view} canEdit={canEdit} onEditScore={setScoreQ} onViewQuestion={(index) => setQuestionView({ index })} onJump={jump} onEditMark={editMark}
+                  onAddMark={(q) => setMarkTarget({ question: q, position: -1, original: null, file: pagedFiles[0]?.key ?? "", page: 1 })} />
               </>
             )}
             {view && pane === 1 && <ActivityLog view={view} />}
@@ -282,8 +328,10 @@ export function HomeworkPage() {
         <ScoreDialog open title={`Q${scoreQ + 1} · ${hw.questions[scoreQ].title}`} subtitle={view.row.name}
           score={scores.get(scoreQ) ?? 0} max={hw.questions[scoreQ].totalPoints} onClose={() => setScoreQ(null)} onSave={saveScore} />
       )}
-      <AnnotationDialog target={markTarget} session={session} pdfs={pdfs} scores={scores} onClose={() => setMarkTarget(null)}
-        onSave={(q, a, adjust) => saveMark(q, a, adjust)} onDelete={(adjust) => markTarget && saveMark(markTarget.question!, null, adjust)} />
+      {markTarget && <AnnotationDialog target={markTarget} session={session} pagedFiles={pagedFiles} scores={scores} onClose={() => setMarkTarget(null)}
+        onSave={(q, a, adjust) => saveMark(q, a, adjust)} onDelete={(adjust) => saveMark(markTarget.question!, null, adjust)} />}
+      {questionView && <QuestionDialog homework={hw} index={questionView.index} onClose={() => setQuestionView(null)} />}
+      {previewRow && <StudentSubmissionsDialog student={previewRow} current={{ classId, id }} onClose={() => setPreviewStudent(null)} />}
       <UsageDialog open={usageOpen} session={session} onClose={() => setUsageOpen(false)} />
       <ExportScopeDialog open={exportOpen} onClose={() => setExportOpen(false)} onExport={exportGrades} />
       {regrade && <RegradeDialog title={regrade.title} description={regrade.description} onClose={() => setRegrade(null)}

@@ -57,7 +57,7 @@ func homeworkForClass(ctx context.Context, db reader, hw grader.Homework, classI
 	var number, term string
 	var year int
 	if err := db.QueryRowContext(ctx, `SELECT coalesce(o.course_number,''),coalesce(o.term,''),coalesce(o.year,0)
-		FROM classes c LEFT JOIN class_offerings o ON o.class_id=c.id WHERE c.id=?`, classID).Scan(&number, &term, &year); err != nil {
+		FROM classes c LEFT JOIN class_offerings o ON o.class_id=c.id WHERE c.id=? AND c.deleted_at IS NULL`, classID).Scan(&number, &term, &year); err != nil {
 		return hw, err
 	}
 	if hw.CourseNumber != "" || hw.Term != "" || hw.Year != 0 {
@@ -86,7 +86,7 @@ func (s *Store) ClassHomeworks(ctx context.Context, classID int64) (result []gra
 
 func classHomeworks(ctx context.Context, db reader, classID int64) ([]grader.Homework, error) {
 	return readHomeworks(ctx, db, `SELECT `+homeworkColumns+` FROM homeworks h `+homeworkClassJoins+`
-		WHERE h.is_deleted=0 AND c.class_id=? ORDER BY coalesce(h.display_title,h.title) COLLATE NOCASE,h.id`, classID)
+		WHERE `+activeHomework+` AND c.class_id=? ORDER BY coalesce(h.display_title,h.title) COLLATE NOCASE,h.id`, classID)
 }
 
 // StudentHomeworks includes records saved under a submission ID matched to the
@@ -98,17 +98,21 @@ func (s *Store) StudentHomeworks(ctx context.Context, studentID string) (result 
 		UNION SELECT homework_id,student_id FROM homework_feedback
 		UNION SELECT homework_id,student_id FROM usage
 	) SELECT `+homeworkColumns+` FROM homeworks h `+homeworkClassJoins+`
-		WHERE h.is_deleted=0 AND EXISTS (
+		WHERE `+activeHomework+` AND EXISTS (
 			SELECT 1 FROM enrolled e
 			LEFT JOIN homework_roster_matches m ON m.homework_id=e.homework_id AND m.student_id=e.student_id
 			LEFT JOIN class_members member ON member.class_id=m.class_id AND member.position=m.position
 			LEFT JOIN student_id_redirects redirect ON redirect.previous_id=e.student_id
 			WHERE e.homework_id=h.id AND coalesce(nullif(member.student_id,''),redirect.student_id,e.student_id)=?
-		) ORDER BY o.year DESC,o.term,o.course_number COLLATE NOCASE,coalesce(h.display_title,h.title) COLLATE NOCASE,h.id`, studentID)
+			AND NOT EXISTS (SELECT 1 FROM deleted_students WHERE student_id=?)
+		) ORDER BY o.year DESC,o.term,o.course_number COLLATE NOCASE,coalesce(h.display_title,h.title) COLLATE NOCASE,h.id`, studentID, studentID)
 }
 
 const homeworkColumns = `h.id,h.spec,coalesce(h.display_title,h.title),coalesce(c.class_id,0),
 	coalesce(o.course_number,''),coalesce(o.term,''),coalesce(o.year,0)`
 
 const homeworkClassJoins = `LEFT JOIN homework_classes c ON c.homework_id=h.id
-	LEFT JOIN class_offerings o ON o.class_id=c.class_id`
+	LEFT JOIN class_offerings o ON o.class_id=c.class_id
+	LEFT JOIN classes owner ON owner.id=c.class_id`
+
+const activeHomework = `h.is_deleted=0 AND owner.deleted_at IS NULL`

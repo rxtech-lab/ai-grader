@@ -16,12 +16,13 @@ import type { Bounds, HomeworkSession, SubmissionFile } from "../api/types";
 import { useFeedback } from "../components/Feedback";
 import { downloadAnnotated, markTitle, marksOnFile, type Mark } from "./annotations";
 import type { AnnotationTarget } from "./ReviewDialogs";
-import { previewWidth, TextPreview } from "./TextPreview";
+import { isMarkdown, previewWidth, TextPreview } from "./TextPreview";
 import type { RowView } from "./useHomeworkSession";
 
 export interface Focus {
   file: string;
   page: number;
+  textStart?: number;
   nonce: number;
 }
 
@@ -34,14 +35,18 @@ export function SubmissionViewer({ session, view, focus, canEdit, onEditMark, on
   const [active, setActive] = useState(0);
   const [draw, setDraw] = useState(false);
   const [zoom, setZoom] = useState(1);
+  const [preview, setPreview] = useState<{ file: string; layout: boolean } | null>(null);
   const base = `${hwPath(session.homework.classId, session.homework.id)}/files`;
 
-  useEffect(() => setActive(0), [view.row.id]);
+  const focusIndex = focus ? files.findIndex((f) => f.key === focus.file) : -1;
+  useEffect(() => { setActive(0); setDraw(false); setPreview(null); }, [view.row.id]);
   useEffect(() => {
-    if (!focus) return;
-    const i = files.findIndex((f) => f.key === focus.file);
-    if (i >= 0) setActive(i);
-  }, [focus, files]);
+    if (focus && focusIndex >= 0) {
+      setActive(focusIndex);
+      setDraw(false);
+      setPreview({ file: focus.file, layout: focus.textStart == null });
+    }
+  }, [focus, focusIndex]);
 
   if (files.length === 0) {
     return (
@@ -60,50 +65,75 @@ export function SubmissionViewer({ session, view, focus, canEdit, onEditMark, on
   const file = files[Math.min(active, files.length - 1)];
   const url = `${base}/${file.id}`;
   const isPDF = file.kind === "pdf";
-  const hasPages = isPDF || file.kind === "document";
+  const isDocument = file.kind === "document";
+  const isText = file.kind === "text";
+  const markdown = isText && isMarkdown(file.key);
+  const canAnnotate = isPDF || isDocument || isText;
   const marks = marksOnFile(view.grades, view.grading ? view.job?.drawings : null, file);
+  const layout = preview?.file === file.key ? preview.layout : markdown && marks.length === 0;
+  const hasPages = isPDF || (isDocument && layout);
+  const textMode = (isDocument || isText) && !hasPages && (!markdown || !layout);
+  const fileFocus = focus?.file === file.key ? focus : null;
   const download = () => feedback.run("Preparing annotated PDF…", () => downloadAnnotated(url, file, marks, session.homework, view.row.name), "Annotated PDF ready");
 
   return (
     <Box sx={{ height: "100%", display: "flex", flexDirection: "column", minHeight: 0 }}>
       <Box sx={{ display: "flex", alignItems: "center", borderBottom: 1, borderColor: "divider", px: 1, gap: 0.5, minHeight: 52 }}>
-        <Tabs value={Math.min(active, files.length - 1)} onChange={(_, v) => setActive(v)} variant="scrollable" aria-label="Submission files" sx={{ flex: 1, minWidth: 0, minHeight: 44 }}>
+        <Tabs value={Math.min(active, files.length - 1)} onChange={(_, v) => { setActive(v); setDraw(false); }} variant="scrollable" aria-label="Submission files" sx={{ flex: 1, minWidth: 0, minHeight: 44 }}>
           {files.map((f) => (
             <Tab key={f.id} label={<Box component="span" sx={{ maxWidth: "100%", overflowWrap: "anywhere" }}>{f.name}</Box>}
               sx={{ minHeight: 44, minWidth: "min(90px, 100%)", maxWidth: "min(320px, 100%)", alignItems: "flex-start", textAlign: "start" }} />
           ))}
         </Tabs>
-        {(hasPages || file.kind === "text") && (
+        {canAnnotate && (
           <>
             <Tooltip title="Zoom out"><IconButton aria-label="Zoom out" size="small" onClick={() => setZoom((z) => Math.max(0.5, z - 0.15))}><ZoomOutRounded fontSize="small" /></IconButton></Tooltip>
             <Typography variant="caption" sx={{ width: 40, textAlign: "center" }}>{Math.round(zoom * 100)}%</Typography>
             <Tooltip title="Zoom in"><IconButton aria-label="Zoom in" size="small" onClick={() => setZoom((z) => Math.min(2.5, z + 0.15))}><ZoomInRounded fontSize="small" /></IconButton></Tooltip>
           </>
         )}
+        {(isDocument || markdown) && (
+          <Button size="small" onClick={() => { setPreview({ file: file.key, layout: !layout }); setDraw(false); }}>
+            {layout ? (markdown ? "Source" : "Text") : (markdown ? "Preview" : "Layout")}
+          </Button>
+        )}
+        {canAnnotate && (
+          <Tooltip title={canEdit ? (hasPages ? "Drag on a page to add a mark" : "Select text to add a mark") : "Marks can be added after the question is graded"}>
+            <span>
+              <ToggleButton value="draw" size="small" selected={draw} disabled={!canEdit} onChange={() => {
+                if (markdown && layout) setPreview({ file: file.key, layout: false });
+                setDraw(!draw);
+              }} sx={{ borderRadius: 99, px: 1.5, ml: 0.5, gap: 0.5 }}>
+                <DrawRounded fontSize="small" /> Mark
+              </ToggleButton>
+            </span>
+          </Tooltip>
+        )}
         {isPDF && (
-          <>
-            <Tooltip title={canEdit ? "Drag on a page to add a mark" : "Marks can be added after the question is graded"}>
-              <span>
-                <ToggleButton value="draw" size="small" selected={draw} disabled={!canEdit} onChange={() => setDraw(!draw)} sx={{ borderRadius: 99, px: 1.5, ml: 0.5, gap: 0.5 }}>
-                  <DrawRounded fontSize="small" /> Mark
-                </ToggleButton>
-              </span>
-            </Tooltip>
-            <Tooltip title="Download annotated PDF">
-              <span><IconButton size="small" disabled={!marks.some((m) => !m.pending)} onClick={download}><DownloadRounded fontSize="small" /></IconButton></span>
-            </Tooltip>
-          </>
+          <Tooltip title="Download annotated PDF">
+            <span><IconButton size="small" disabled={!marks.some((m) => !m.pending)} onClick={download}><DownloadRounded fontSize="small" /></IconButton></span>
+          </Tooltip>
         )}
         <Tooltip title="Open original"><IconButton size="small" component="a" href={url} target="_blank"><OpenInNewRounded fontSize="small" /></IconButton></Tooltip>
       </Box>
+      {draw && canEdit && textMode && (
+        <Typography variant="body2" sx={{ px: 2, py: 0.75, bgcolor: "action.hover" }}>Select text to add a mark.</Typography>
+      )}
       <Box sx={{ flex: 1, minHeight: 0, overflow: "auto", bgcolor: (t) => (t.palette.mode === "dark" ? "#0D0F13" : "#E9EBF2") }}>
         {hasPages && (
-          <PdfPages key={url} url={url} file={file} marks={isPDF ? marks : []} zoom={zoom} draw={isPDF && draw && canEdit}
-            focusPage={isPDF && focus?.file === file.key ? focus : null} onMark={(m) => !m.pending && canEdit && onEditMark(m)}
+          <PdfPages key={url} url={url} file={file} marks={marks.filter((m) => m.mark.textStart == null)} zoom={zoom} draw={draw && canEdit}
+            focusPage={fileFocus?.textStart == null ? fileFocus : null} onMark={(m) => !m.pending && canEdit && onEditMark(m)}
             onDraw={(page, bounds) => { setDraw(false); onNewMark({ question: null, position: -1, original: null, file: file.key, page, bounds }); }} />
         )}
         {file.kind === "image" && <Box sx={{ p: 3, textAlign: "center" }}><img src={url} alt={file.name} style={{ maxWidth: "100%", borderRadius: 8, boxShadow: "0 4px 24px rgba(0,0,0,.15)" }} /></Box>}
-        {file.kind === "text" && <TextPreview key={url} base={base} file={file} files={files} zoom={zoom} />}
+        {(isDocument || isText) && !hasPages && (
+          <TextPreview key={url} base={base} file={file} files={files} zoom={zoom} markdown={!textMode} marks={marks}
+            selecting={draw && canEdit} focus={fileFocus} onMark={canEdit ? onEditMark : undefined}
+            onSelect={(textStart, quote) => {
+              setDraw(false);
+              onNewMark({ question: null, position: -1, original: null, file: file.key, page: 1, textStart, quote });
+            }} />
+        )}
         {file.kind === "other" && (
           <Box sx={{ p: 6, textAlign: "center" }}>
             <Typography color="text.secondary">This file type cannot be previewed.</Typography>
@@ -171,9 +201,9 @@ function PdfPage({ src, page, marks, draw, highlighted, onMark, onDraw }: {
   return (
     <Paper elevation={3} ref={box} sx={{ position: "relative", borderRadius: 1, overflow: "hidden", cursor: draw ? "crosshair" : "default", lineHeight: 0,
       outline: highlighted ? 3 : 0, outlineColor: "primary.main", outlineStyle: "solid", transition: "outline .3s" }}
-      onPointerDown={(e) => { if (!draw) return; const p = frac(e); (e.target as Element).setPointerCapture(e.pointerId); setDrag({ x0: p.x, y0: p.y, x1: p.x, y1: p.y }); }}
+      onPointerDown={(e) => { if (!draw || !loaded) return; const p = frac(e); (e.target as Element).setPointerCapture(e.pointerId); setDrag({ x0: p.x, y0: p.y, x1: p.x, y1: p.y }); }}
       onPointerMove={(e) => { if (drag) { const p = frac(e); setDrag({ ...drag, x1: p.x, y1: p.y }); } }}
-      onPointerUp={finish}>
+      onPointerUp={finish} onPointerCancel={() => setDrag(null)}>
       <img src={src} alt={`Page ${page}`} loading="lazy" onLoad={() => setLoaded(true)} onError={() => setFailed(true)} draggable={false}
         style={{ width: "100%", display: "block", userSelect: "none", aspectRatio: loaded ? undefined : "0.77", opacity: loaded ? 1 : 0, transition: "opacity .25s" }} />
       {!loaded && <Skeleton variant="rectangular" sx={{ position: "absolute", inset: 0, height: "100%" }} />}

@@ -5,10 +5,12 @@ import (
 	"errors"
 	"fmt"
 	"reflect"
+	"strconv"
 	"strings"
 
 	"github.com/google/jsonschema-go/jsonschema"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
+	"github.com/sirily11/ai-grader/internal/confirmation"
 	"github.com/sirily11/ai-grader/internal/grader"
 	"github.com/sirily11/ai-grader/internal/roster"
 	"github.com/sirily11/ai-grader/internal/storage"
@@ -63,8 +65,24 @@ type homeworkSpec struct {
 	Spec grader.Homework `json:"spec"`
 }
 
-type success struct {
-	Deleted bool `json:"deleted"`
+type deleteResult struct {
+	Deleted      bool   `json:"deleted"`
+	Confirmation string `json:"confirmation,omitempty"`
+}
+
+type deleteConfirmation struct {
+	Confirmation string `json:"confirmation,omitempty" jsonschema:"Single-use token returned by the first call; pass it only after the user confirms again"`
+}
+
+func confirmDeletion(tokens *confirmation.Deletions, target, token string, move func() error) (deleteResult, error) {
+	if token == "" {
+		return deleteResult{Confirmation: tokens.Begin(target)}, nil
+	}
+	if !tokens.Consume(token, target) {
+		return deleteResult{}, errors.New("deletion confirmation expired or is for a different item; ask the user again")
+	}
+	err := move()
+	return deleteResult{Deleted: err == nil}, err
 }
 
 func addTool[I, O any](server *mcp.Server, name, description string, readOnly, destructive bool, call func(context.Context, I) (O, error)) {
@@ -102,14 +120,34 @@ func rubricSchema[T any]() *jsonschema.Schema {
 
 func newServer(db *storage.Store, workspace string) *mcp.Server {
 	s := mcp.NewServer(&mcp.Implementation{Name: "grader", Version: "1.0.0"}, nil)
-	registerClasses(s, db)
-	registerHomeworks(s, db, workspace)
-	addTool(s, "get_homework_grades", "Get saved grades, overall feedback, question comments, and PDF annotation notes for one homework. Optionally filter by student ID.", true, false,
+	tokens := new(confirmation.Deletions)
+	registerClasses(s, db, tokens)
+	registerHomeworks(s, db, workspace, tokens)
+	type recycledItems struct {
+		Items []storage.RecycledItem `json:"items"`
+	}
+	type restoredItem struct {
+		Restored bool `json:"restored"`
+	}
+	addTool(s, "list_recycle_bin", "List deleted gradebook items available to restore.", true, false,
+		func(ctx context.Context, _ struct{}) (recycledItems, error) {
+			items, err := db.RecycleBin(ctx)
+			return recycledItems{items}, err
+		})
+	addTool(s, "restore_recycled_item", "Restore an item using its kind and ID from list_recycle_bin.", false, false,
+		func(ctx context.Context, in struct {
+			Kind string `json:"kind"`
+			ID   string `json:"id"`
+		}) (restoredItem, error) {
+			err := db.Restore(ctx, in.Kind, in.ID)
+			return restoredItem{err == nil}, err
+		})
+	addTool(s, "get_homework_grades", "Get saved grades, overall feedback, question comments, and submission annotation notes for one homework. Optionally filter by student ID.", true, false,
 		func(ctx context.Context, in gradesInput) (gradesOutput, error) { return homeworkGrades(ctx, db, in) })
 	return s
 }
 
-func registerClasses(s *mcp.Server, db *storage.Store) {
+func registerClasses(s *mcp.Server, db *storage.Store, tokens *confirmation.Deletions) {
 	type classesOutput struct {
 		Classes []classInfo `json:"classes"`
 	}
@@ -157,14 +195,26 @@ func registerClasses(s *mcp.Server, db *storage.Store) {
 			c, err := db.ImportClassRoster(ctx, in.ClassID, in.Students)
 			return classDetails(c), err
 		})
-	addTool(s, "delete_class", "Delete a class and its roster memberships if it has no homework history.", false, true,
-		func(ctx context.Context, in classKey) (success, error) {
-			err := db.DeleteCourseClass(ctx, in.ClassID)
-			return success{Deleted: err == nil}, err
+	type deleteInput struct {
+		classKey
+		deleteConfirmation
+	}
+	addTool(s, "delete_class", "Move a class and its homework to the Recycle Bin. Ask the user to confirm, call without a token, then ask them again before calling with the returned confirmation token.", false, true,
+		func(ctx context.Context, in deleteInput) (deleteResult, error) {
+			if in.Confirmation == "" {
+				if in.ClassID <= 0 {
+					return deleteResult{}, errors.New("choose a class ID from list_classes")
+				}
+				if _, err := db.Class(ctx, in.ClassID, ""); err != nil {
+					return deleteResult{}, err
+				}
+			}
+			return confirmDeletion(tokens, "class:"+strconv.FormatInt(in.ClassID, 10), in.Confirmation,
+				func() error { return db.DeleteCourseClass(ctx, in.ClassID) })
 		})
 }
 
-func registerHomeworks(s *mcp.Server, db *storage.Store, workspace string) {
+func registerHomeworks(s *mcp.Server, db *storage.Store, workspace string, tokens *confirmation.Deletions) {
 	type listInput struct {
 		ClassID *int64 `json:"classId,omitempty" jsonschema:"Omit for all classes, use 0 for legacy homework"`
 	}
@@ -239,14 +289,18 @@ func registerHomeworks(s *mcp.Server, db *storage.Store, workspace string) {
 			hw.DisplayTitle = strings.TrimSpace(in.Name)
 			return homeworkDetails(hw), nil
 		})
-	addTool(s, "delete_homework", "Soft-delete a homework from the active gradebook.", false, true,
-		func(ctx context.Context, in homeworkKey) (success, error) {
+	type deleteInput struct {
+		homeworkKey
+		deleteConfirmation
+	}
+	addTool(s, "delete_homework", "Move a homework to the Recycle Bin. Ask the user to confirm, call without a token, then ask them again before calling with the returned confirmation token.", false, true,
+		func(ctx context.Context, in deleteInput) (deleteResult, error) {
 			hw, err := db.Homework(ctx, in.ClassID, in.HomeworkID)
 			if err != nil {
-				return success{}, err
+				return deleteResult{}, err
 			}
-			err = db.SoftDeleteHomework(ctx, hw)
-			return success{Deleted: err == nil}, err
+			return confirmDeletion(tokens, "homework:"+hw.GradebookID(), in.Confirmation,
+				func() error { return db.SoftDeleteHomework(ctx, hw) })
 		})
 }
 

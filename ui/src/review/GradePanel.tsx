@@ -10,6 +10,7 @@ import CheckCircleRounded from "@mui/icons-material/CheckCircleRounded";
 import RemoveCircleRounded from "@mui/icons-material/RemoveCircleRounded";
 import BrushRounded from "@mui/icons-material/BrushRounded";
 import InfoOutlined from "@mui/icons-material/InfoOutlined";
+import DescriptionOutlined from "@mui/icons-material/DescriptionOutlined";
 import { animate, motion, useMotionValue, useTransform } from "motion/react";
 import type { Annotation, HomeworkSession, LogLine } from "../api/types";
 import { fmt, ScoreBar, scoreColor } from "../components/common";
@@ -25,8 +26,9 @@ function AnimatedNumber({ value }: { value: number }) {
   return <motion.span>{text}</motion.span>;
 }
 
-export function GradePanel({ session, view, canEdit, onEditScore, onJump, onEditMark, onAddMark }: {
+export function GradePanel({ session, view, canEdit, onEditScore, onJump, onEditMark, onAddMark, onViewQuestion }: {
   session: HomeworkSession; view: RowView; canEdit: boolean;
+  onViewQuestion: (question: number) => void;
   onEditScore: (question: number) => void;
   onJump: (mark: Annotation) => void;
   onEditMark: (question: number, position: number) => void;
@@ -76,6 +78,7 @@ export function GradePanel({ session, view, canEdit, onEditScore, onJump, onEdit
                   <Typography sx={{ fontWeight: 700 }} variant="subtitle2">Q{i + 1} · {q.title}</Typography>
                   <Typography variant="caption" color="text.secondary">{g ? `${fmt(g.score)} of ${fmt(q.totalPoints)} points` : assessing ? "Grading now" : "Awaiting grade"}</Typography>
                 </Box>
+                <Tooltip title="View question"><IconButton size="small" aria-label={`View question ${i + 1}`} aria-haspopup="dialog" onClick={() => onViewQuestion(i)}><DescriptionOutlined fontSize="small" /></IconButton></Tooltip>
                 {g && <Chip size="small" color={scoreColor(g.score, q.totalPoints)} label={`${fmt(g.score)}/${fmt(q.totalPoints)}`} />}
                 {g && canEdit && (
                   <Tooltip title="Edit score"><IconButton size="small" onClick={() => onEditScore(i)}><EditRounded fontSize="small" /></IconButton></Tooltip>
@@ -97,17 +100,19 @@ export function GradePanel({ session, view, canEdit, onEditScore, onJump, onEdit
                           {m.deducted && m.deducted > 0 ? <b>−{fmt(m.deducted)} </b> : null}
                           {m.part && <b>{m.part} </b>}{m.note || "Marked answer"}
                         </Typography>
-                        <Typography variant="caption" color="text.secondary" noWrap component="div">{m.file.split("/").pop()} · page {m.page}</Typography>
+                        <Typography variant="caption" color="text.secondary" noWrap component="div">
+                          {m.file.split("/").pop()}{m.textStart != null ? "" : ` · page ${m.page}`}
+                        </Typography>
                       </Box>
                       <Box className="mark-actions" sx={{ opacity: 0.4, transition: "opacity .15s", display: "flex" }}>
-                        <Tooltip title="Show in PDF"><IconButton size="small" onClick={() => onJump(m)}><PlaceRounded fontSize="small" /></IconButton></Tooltip>
+                        <Tooltip title="Show in submission"><IconButton size="small" onClick={() => onJump(m)}><PlaceRounded fontSize="small" /></IconButton></Tooltip>
                         {!pending && canEdit && g && <Tooltip title="Edit mark and deduction"><IconButton size="small" onClick={() => onEditMark(i, position)}><EditRounded fontSize="small" /></IconButton></Tooltip>}
                       </Box>
                     </Box>
                   ))}
                 </Stack>
               )}
-              {g && canEdit && session.files.some((f) => f.submission === view.row.submission && f.kind === "pdf") && (
+              {g && canEdit && session.files.some((f) => f.submission === view.row.submission && (f.kind === "pdf" || f.kind === "document")) && (
                 <Button size="small" startIcon={<AddCommentRounded />} sx={{ mt: 1 }} onClick={() => onAddMark(i)}>Add mark</Button>
               )}
             </Card>

@@ -1,6 +1,7 @@
 package web
 
 import (
+	"archive/zip"
 	"bytes"
 	"context"
 	"encoding/json"
@@ -199,7 +200,20 @@ func TestParallelGradingAndIndependentDeductions(t *testing.T) {
 		t.Fatal(err)
 	}
 	os.WriteFile(filepath.Join(subs, "Ada_0017.pdf"), pdf, 0600)
-	os.WriteFile(filepath.Join(subs, "Sam_0042.txt"), []byte("answer"), 0600)
+	os.WriteFile(filepath.Join(subs, "Sam_0042.txt"), []byte("\ufeff🙂\r\nanswer answer"), 0600)
+	var doc bytes.Buffer
+	z := zip.NewWriter(&doc)
+	xml, err := z.Create("word/document.xml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	xml.Write([]byte(`<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:r><w:t>Office answer</w:t></w:r></w:p></w:body></w:document>`))
+	if err := z.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(subs, "Sam_0042.docx"), doc.Bytes(), 0600); err != nil {
+		t.Fatal(err)
+	}
 	os.WriteFile(filepath.Join(subs, "Lee_0099.txt"), []byte("answer"), 0600)
 
 	base := "/api/classes/1/homeworks/hw1"
@@ -290,6 +304,38 @@ func TestParallelGradingAndIndependentDeductions(t *testing.T) {
 	}
 	if code := c.do("POST", base+"/score", map[string]any{"studentId": "0042", "index": 1, "score": 7}, nil); code != http.StatusBadRequest {
 		t.Fatalf("score above maximum %d", code)
+	}
+
+	second, first := 10, 0
+	for pos, mark := range []grader.PDFAnnotation{
+		{File: "Sam_0042.txt", Page: 1, Note: "Second occurrence", Quote: "answer", TextStart: &second},
+		{File: "Sam_0042.docx", Page: 1, Note: "Extracted text", Quote: "Office answer", TextStart: &first},
+	} {
+		body := map[string]any{"studentId": "0042", "index": 1, "position": -1, "annotation": mark}
+		if code := c.do("POST", base+"/annotation", body, nil); code != http.StatusOK {
+			t.Fatalf("add text mark %d: %d", pos, code)
+		}
+		body["position"], body["expected"] = pos, mark
+		changed := mark
+		changed.Quote = "A quote that is not in the document"
+		body["annotation"] = changed
+		if code := c.do("POST", base+"/annotation", body, nil); code != http.StatusBadRequest {
+			t.Fatalf("accept stale text selection %d: %d", pos, code)
+		}
+		changed.Quote, changed.Note = mark.Quote, "Edited"
+		body["annotation"] = changed
+		if code := c.do("POST", base+"/annotation", body, nil); code != http.StatusOK {
+			t.Fatalf("edit text mark %d: %d", pos, code)
+		}
+	}
+	c.do("GET", base, nil, &snap)
+	for _, record := range snap.Records {
+		if record.Student.ID == "0042" {
+			marks := record.Grades[1].Annotations
+			if len(marks) != 2 || *marks[0].TextStart != 10 || *marks[1].TextStart != 0 || marks[1].Note != "Edited" {
+				t.Fatalf("incorrect saved text marks: %+v", marks)
+			}
+		}
 	}
 
 	if _, err := exec.LookPath("pdfinfo"); err != nil {

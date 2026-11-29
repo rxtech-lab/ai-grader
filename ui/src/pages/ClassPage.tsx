@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import {
-  Box, Button, Card, CardActionArea, Chip, IconButton, ListItemIcon, Menu, MenuItem, Skeleton, Stack, Tab, Tabs,
+  Box, Button, CardActionArea, Chip, IconButton, ListItemIcon, Menu, MenuItem, Skeleton, Stack, Tab, Tabs,
   Tooltip, Typography,
 } from "@mui/material";
 import ArrowBackRounded from "@mui/icons-material/ArrowBackRounded";
@@ -11,8 +11,6 @@ import EditRounded from "@mui/icons-material/EditRounded";
 import GroupAddRounded from "@mui/icons-material/GroupAddRounded";
 import DeleteOutlineRounded from "@mui/icons-material/DeleteOutlineRounded";
 import IosShareRounded from "@mui/icons-material/IosShareRounded";
-import DriveFileRenameOutlineRounded from "@mui/icons-material/DriveFileRenameOutlineRounded";
-import RuleRounded from "@mui/icons-material/RuleRounded";
 import AssignmentRounded from "@mui/icons-material/AssignmentRounded";
 import GroupsRounded from "@mui/icons-material/GroupsRounded";
 import AutoAwesomeRounded from "@mui/icons-material/AutoAwesomeRounded";
@@ -21,12 +19,13 @@ import { useNavigate, useParams } from "react-router-dom";
 import { api, errorText } from "../api/client";
 import type { ClassInfo, Homework, Report, Student } from "../api/types";
 import { EmptyState, Page, PageHeader, Reveal } from "../components/AppShell";
+import { HomeworkCard } from "../components/HomeworkCard";
 import { ClassDialog } from "../components/ClassDialog";
 import { useOpenAssistant } from "../components/AssistantWindow";
 import { useFeedback } from "../components/Feedback";
 import { usePicker } from "../components/FilePicker";
 import { StudentTable } from "../components/StudentTable";
-import { fmt, PromptDialog, ReportTable, ScoreBar, slug, today, useExportFlow } from "../components/common";
+import { fmt, ReportTable, ScoreBar, slug, today, useExportFlow } from "../components/common";
 
 type Workspace = { class: ClassInfo; homeworks: { homework: Homework; graded: number }[] };
 
@@ -44,8 +43,6 @@ export function ClassPage() {
   const [report, setReport] = useState<Report | null>(null);
   const [editing, setEditing] = useState(false);
   const [menu, setMenu] = useState<HTMLElement | null>(null);
-  const [hwMenu, setHwMenu] = useState<{ anchor: HTMLElement; hw: Homework } | null>(null);
-  const [renaming, setRenaming] = useState<Homework | null>(null);
 
   const load = useCallback(() => {
     api.classWorkspace(classId).then(setData).catch((err) => feedback.toast(errorText(err), "error"));
@@ -79,27 +76,13 @@ export function ClassPage() {
   const deleteClass = async () => {
     setMenu(null);
     if (!c) return;
-    const ok = await feedback.confirm({ title: `Delete ${c.label}?`, message: "This deletes the class, its roster and all of its homework grades.", confirm: "Delete class", destructive: true });
-    if (!ok) return;
-    const done = await feedback.run("Deleting class…", () => api.deleteClass(classId).then(() => true), "Class deleted");
+    const confirmation = await feedback.confirmDelete(`/api/classes/${classId}`, c.label, "The class, its roster, and its homework grades will be hidden from the gradebook.");
+    if (!confirmation) return;
+    const done = await feedback.run("Deleting class…", () => api.deleteClass(classId, confirmation).then(() => true), "Class moved to Recycle Bin");
     if (done) navigate("/");
   };
   const exportClass = () => c && exportFlow(`${slug(c.label)}_grades_${today()}.xlsx`, (path, overwrite) =>
     api.writeReport({ classIds: [classId], rosterOnly: false, homeworkIds: [], normalize: [] }, path, overwrite));
-  const deleteHomework = async (hw: Homework) => {
-    setHwMenu(null);
-    const ok = await feedback.confirm({ title: `Delete ${hw.name}?`, message: "The homework and its grades are hidden from the gradebook. Use a new ID to grade it again.", confirm: "Delete", destructive: true });
-    if (!ok) return;
-    const done = await feedback.run("Deleting homework…", () => api.deleteHomework(classId, hw.id).then(() => true), "Homework deleted");
-    if (done) load();
-  };
-  const rename = async (name: string) => {
-    if (!renaming) return;
-    const hw = renaming;
-    setRenaming(null);
-    const done = await feedback.run("Renaming homework…", () => api.renameHomework(classId, hw.id, name).then(() => true), "Homework renamed");
-    if (done) load();
-  };
 
   return (
     <Page>
@@ -115,7 +98,7 @@ export function ClassPage() {
         actions={<>
           <Button startIcon={<AutoAwesomeRounded />} aria-haspopup="dialog" onClick={openAssistant}>Ask assistant</Button>
           <Button variant="outlined" startIcon={<IosShareRounded />} onClick={exportClass}>Export grades</Button>
-          <IconButton onClick={(e) => setMenu(e.currentTarget)}><MoreVertRounded /></IconButton>
+          <IconButton aria-label="Class actions" aria-haspopup="menu" onClick={(e) => setMenu(e.currentTarget)}><MoreVertRounded /></IconButton>
         </>}
       />
       <Menu anchorEl={menu} open={!!menu} onClose={() => setMenu(null)}>
@@ -142,7 +125,7 @@ export function ClassPage() {
               <AnimatePresence>
                 {data.homeworks.map(({ homework: hw, graded }, i) => (
                   <Reveal key={hw.id} index={i}>
-                    <Card sx={{ position: "relative", "&:hover": { boxShadow: 6, transform: "translateY(-2px)" } }}>
+                    <HomeworkCard classId={classId} homework={hw} onChanged={load} sx={{ "&:hover": { boxShadow: 6, transform: "translateY(-2px)" } }}>
                       <CardActionArea onClick={() => navigate(`/classes/${classId}/homeworks/${encodeURIComponent(hw.id)}`)} sx={{ p: 2.5, pr: 6 }}>
                         <Stack direction="row" spacing={1} sx={{ alignItems: "center", mb: 1 }}>
                           <Typography variant="overline" color="text.secondary">{hw.id}</Typography>
@@ -155,8 +138,7 @@ export function ClassPage() {
                         </Stack>
                         <ScoreBar progress score={graded} total={Math.max(c?.size || graded, 1)} />
                       </CardActionArea>
-                      <IconButton sx={{ position: "absolute", top: 8, right: 8 }} onClick={(e) => setHwMenu({ anchor: e.currentTarget, hw })}><MoreVertRounded /></IconButton>
-                    </Card>
+                    </HomeworkCard>
                   </Reveal>
                 ))}
               </AnimatePresence>
@@ -174,12 +156,6 @@ export function ClassPage() {
         </>
       ) : <Skeleton variant="rounded" height={320} />)}
 
-      <Menu anchorEl={hwMenu?.anchor} open={!!hwMenu} onClose={() => setHwMenu(null)}>
-        <MenuItem onClick={() => { navigate(`/classes/${classId}/homeworks/${encodeURIComponent(hwMenu!.hw.id)}/rubric`); }}><ListItemIcon><RuleRounded fontSize="small" /></ListItemIcon>Edit rubric</MenuItem>
-        <MenuItem onClick={() => { setRenaming(hwMenu!.hw); setHwMenu(null); }}><ListItemIcon><DriveFileRenameOutlineRounded fontSize="small" /></ListItemIcon>Rename</MenuItem>
-        <MenuItem onClick={() => deleteHomework(hwMenu!.hw)} sx={{ color: "error.main" }}><ListItemIcon><DeleteOutlineRounded fontSize="small" color="error" /></ListItemIcon>Delete</MenuItem>
-      </Menu>
-      <PromptDialog open={!!renaming} title="Rename homework" label="Homework name" initial={renaming?.name} onClose={() => setRenaming(null)} onSubmit={rename} />
       <ClassDialog open={editing} existing={c} onClose={() => setEditing(false)} onSaved={() => { setEditing(false); load(); }} />
     </Page>
   );

@@ -46,7 +46,7 @@ func questionGradeSpec(hw grader.Homework) map[string]any {
 	}
 }
 
-func recordQuestionGrade(hw grader.Homework, sources pdfSources, drawn drawings, events func(Event) error) func(context.Context, json.RawMessage) (string, error) {
+func recordQuestionGrade(hw grader.Homework, sources annotationSources, drawn drawings, events func(Event) error) func(context.Context, json.RawMessage) (string, error) {
 	return func(ctx context.Context, raw json.RawMessage) (string, error) {
 		var args struct {
 			Index       *int

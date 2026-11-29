@@ -44,6 +44,9 @@ func (s *Store) SaveGroup(ctx context.Context, hw grader.Homework, sub grader.Su
 		credited := map[string]bool{}
 		usageID := members[0].ID
 		for _, member := range members {
+			if err := checkStudentDeletion(ctx, tx, hwID, member.ID); err != nil {
+				return err
+			}
 			credited[member.ID] = true
 			if member.ID == sub.Student.ID {
 				usageID = member.ID

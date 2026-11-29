@@ -36,6 +36,7 @@ func (s *Store) CourseWorkspace(ctx context.Context, classID int64) (data Course
 		), complete AS (
 			SELECT q.homework_id,g.student_id FROM graded_questions g JOIN questions q ON q.id=g.question_id
 			JOIN totals t ON t.homework_id=q.homework_id WHERE g.graded_at IS NOT NULL
+			AND NOT (`+studentInBin("q.homework_id", "g.student_id")+`)
 			GROUP BY q.homework_id,g.student_id HAVING count(*)=max(t.total)
 		) SELECT homework_id,count(*) FROM complete GROUP BY homework_id`, classID)
 		if err != nil {

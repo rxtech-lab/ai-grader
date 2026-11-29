@@ -29,11 +29,12 @@ The listener accepts connections on `127.0.0.1` while Grader runs. It gives loca
 | --- | --- |
 | `list_classes`, `get_class` | List offerings and read a class roster by `classId`. |
 | `create_class`, `update_class`, `import_class_roster` | Manage offering details and add or refresh roster entries. Student IDs are strings. |
-| `delete_class` | Remove a class and its roster memberships when it has no homework history. |
+| `delete_class` | Move a class and its homework to the Recycle Bin. |
 | `list_homeworks`, `get_homework` | Find homework by class and read its full rubric, including the answer key. |
 | `create_homework`, `update_homework` | Save a complete rubric using the [homework spec format](../guides/homework-spec.md). Updates follow the grader's rules for protecting saved marks. |
-| `rename_homework`, `delete_homework` | Change the gradebook display name or soft-delete a homework record. |
-| `get_homework_grades` | Read scores, completion, overall feedback, question feedback, and PDF annotation notes for an assignment. |
+| `rename_homework`, `delete_homework` | Change the gradebook display name or move a homework to the Recycle Bin. |
+| `list_recycle_bin`, `restore_recycled_item` | List deleted items and restore by kind and ID. |
+| `get_homework_grades` | Read scores, completion, overall feedback, question feedback, and submission annotation notes for an assignment. |
 
 Use `list_homeworks` to find the `classId` and `homeworkId` pair. A portable homework ID can appear in multiple offerings. Use `classId: 0` for homework in the legacy workspace. This example requests one student's grade.
 
@@ -89,3 +90,5 @@ docker pull python:3.13-slim
 docker pull node:24-slim
 docker build -t ai-grader-solidity:local runners/solidity
 ```
+
+For either deletion tool, ask the user to confirm and call the tool without a token. Ask the user to confirm again, then repeat the call with the returned `confirmation` token. The second call moves the item to the Recycle Bin.

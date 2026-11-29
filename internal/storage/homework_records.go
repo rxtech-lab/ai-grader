@@ -10,7 +10,7 @@ import (
 	"github.com/sirily11/ai-grader/internal/grader"
 )
 
-var errHomeworkDeleted = errors.New("this homework record was deleted. Use a new homework ID to grade it again")
+var errHomeworkDeleted = errors.New("this homework or its class is in the recycle bin")
 
 // Homework finds an active rubric by its portable ID within a class. Use zero
 // for records in the legacy workspace.
@@ -21,7 +21,7 @@ func (s *Store) Homework(ctx context.Context, classID int64, id string) (hw grad
 
 func findHomework(ctx context.Context, db reader, classID int64, id string) (grader.Homework, error) {
 	rows, err := readHomeworks(ctx, db, `SELECT `+homeworkColumns+` FROM homeworks h `+homeworkClassJoins+`
-		WHERE h.is_deleted=0 AND coalesce(c.class_id,0)=? AND json_extract(h.spec,'$.id')=?`, classID, id)
+		WHERE `+activeHomework+` AND coalesce(c.class_id,0)=? AND json_extract(h.spec,'$.id')=?`, classID, id)
 	if err != nil {
 		return grader.Homework{}, err
 	}
@@ -71,7 +71,7 @@ func migrateHomeworkRecords(ctx context.Context, tx *sql.Tx) error {
 // A file-backed rubric can be opened before it has a gradebook record.
 func checkHomeworkDeletion(ctx context.Context, db reader, id string) error {
 	var deleted bool
-	if err := db.QueryRowContext(ctx, "SELECT EXISTS (SELECT 1 FROM homeworks WHERE id=? AND is_deleted=1)", id).Scan(&deleted); err != nil {
+	if err := db.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM homeworks h `+homeworkClassJoins+` WHERE h.id=? AND NOT (`+activeHomework+`))`, id).Scan(&deleted); err != nil {
 		return err
 	}
 	if deleted {
@@ -91,7 +91,7 @@ func (s *Store) RenameHomework(ctx context.Context, hw grader.Homework, name str
 }
 
 func (s *Store) SoftDeleteHomework(ctx context.Context, hw grader.Homework) error {
-	return s.changeHomeworkRecord(ctx, `UPDATE homeworks SET is_deleted=1
+	return s.changeHomeworkRecord(ctx, `UPDATE homeworks SET is_deleted=1,deleted_at=unixepoch()
 		WHERE id=? AND is_deleted=0 AND coalesce(display_title,title)=?`, hw.GradebookID(), hw.GradebookTitle())
 }
 

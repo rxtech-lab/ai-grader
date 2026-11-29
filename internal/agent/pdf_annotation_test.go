@@ -39,11 +39,11 @@ func TestPDFCatalogRecoveryPreservesGradingEvidence(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(parts) != 4 || parts[0].pdfFile != "student.pdf" || parts[0].pdf == nil || len(parts[0].pdf.images) != 3 {
+	if len(parts) != 4 || parts[0].file != "student.pdf" || parts[0].source.pdf == nil || len(parts[0].source.pdf.images) != 3 {
 		t.Fatalf("expected three pages labeled with the original filename, got %+v", parts)
 	}
 	mark := grader.PDFAnnotation{File: "student.pdf", Page: 3, Note: "Reviewed.", Quote: "student answer"}
-	if err := (pdfSources{"student.pdf": parts[0].pdf}).locate(t.Context(), &mark); err != nil {
+	if err := (annotationSources{"student.pdf": parts[0].source}).locate(t.Context(), &mark); err != nil {
 		t.Fatalf("locate original answer on recovered page: %v", err)
 	}
 	if original, err := os.ReadFile(path); err != nil || !bytes.Equal(original, data) {
@@ -72,7 +72,7 @@ func TestQuestionToolDrawsIndependentSubpartMarks(t *testing.T) {
 	}
 	hw := grader.Homework{Questions: []grader.Question{{TotalPoints: 5, Questions: []grader.Question{{Title: "Part (a)"}, {Title: "Part (b)", Questions: []grader.Question{{Title: "(i)"}}}}}}}
 	var event Event
-	sources := pdfSources{parts[0].pdfFile: parts[0].pdf}
+	sources := annotationSources{parts[0].file: parts[0].source}
 	drawn := drawings{}
 	receive := func(e Event) error { event = e; return nil }
 	record := recordQuestionGrade(hw, sources, drawn, receive)

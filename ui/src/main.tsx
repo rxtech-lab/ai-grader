@@ -14,6 +14,7 @@ import { ClassesPage } from "./pages/ClassesPage";
 import { ClassPage } from "./pages/ClassPage";
 import { HomeworkPage } from "./pages/HomeworkPage";
 import { RubricEditorPage } from "./pages/RubricEditorPage";
+import { RecycleBinPage } from "./pages/RecycleBinPage";
 import { StudentsPage } from "./pages/StudentsPage";
 import { ExportChatPage } from "./pages/ExportChatPage";
 import { AssistantPage } from "./pages/AssistantPage";
@@ -28,6 +29,7 @@ function AnimatedRoutes() {
         <Route path="/classes/:cid/new-homework" element={<RubricEditorPage />} />
         <Route path="/classes/:cid/homeworks/:hid" element={<HomeworkPage />} />
         <Route path="/classes/:cid/homeworks/:hid/rubric" element={<RubricEditorPage />} />
+        <Route path="/recycle-bin" element={<RecycleBinPage />} />
         <Route path="/students" element={<StudentsPage />} />
         <Route path="/export" element={<ExportChatPage />} />
         <Route path="/assistant" element={<AssistantPage />} />

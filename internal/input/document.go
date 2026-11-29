@@ -110,7 +110,7 @@ func DocumentText(ctx context.Context, name string, data []byte) (string, error)
 	if err != nil {
 		return "", err
 	}
-	return strings.TrimSpace(collapseBlankLines(text)), nil
+	return strings.TrimSpace(collapseBlankLines(normalizeText(text))), nil
 }
 
 // DocumentImages returns embedded pictures (screenshots, diagrams) in
