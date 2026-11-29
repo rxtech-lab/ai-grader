@@ -23,6 +23,8 @@ On macOS, run `scripts/test-packaged-assets.py` with Python 3 and the app bundle
 
 On Windows, install the test-signed MSIX and run `./scripts/test-packaged-passkey.ps1` in a Developer PowerShell session. The test builds a second package with the same prototype signing certificate, seeds the installed app, and upgrades that installation. Use a disposable Windows account for this check. The verification package contains a service that can simulate process loss at a transaction boundary.
 
+The Windows suite sends keyboard and mouse input through the OS. The verification package reads the focused WinUI text box’s selection, the window’s effective scale, theme, and high-contrast state after each relevant interaction.
+
 Both suites open a browser handoff, use a virtual passkey with PRF, and send actual desktop accessibility and keyboard input. A local grading provider controls when each job supplies its score. Set `GRADER_TEST_HANDOFF_EXPIRY=1` to wait through the handoff lifetime and `GRADER_TEST_DISCOVERY=1` to exercise installed grading tools, Office conversion and annotated PDF downloads. On a disposable Windows desktop, `GRADER_TEST_WINDOWS_DISPLAY=1` also exercises system scaling and appearance settings. The test records the display scale Windows actually applied.
 
 On macOS, `GRADER_TEST_SPARKLE=1` serves an update for the disposable app from a loopback feed signed with a temporary key. It checks that Sparkle defers installation during an active job, replaces the app after the score is saved, and reopens the same gradebook. The hosted appearance check runs this update in light appearance and repeats keyboard grading in dark appearance.

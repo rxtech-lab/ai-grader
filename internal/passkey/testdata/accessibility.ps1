@@ -1,6 +1,6 @@
 param([int]$AppPid, [string]$Action, [string]$Control, [string]$Value, [string]$Length)
 $ErrorActionPreference = 'Stop'
-Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes, System.Windows.Forms
+Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
 $handle = (Get-Process -Id $AppPid).MainWindowHandle
 if ($handle -eq [IntPtr]::Zero) { 'false'; return }
 $window = [System.Windows.Automation.AutomationElement]::FromHandle($handle)
@@ -14,7 +14,7 @@ if ($Action -eq 'resize') {
     [void][GraderWindow]::GetClientRect($handle,[ref]$client)
     "scale=$scale width=$([Math]::Round($client.Right/$scale))";return
 }
-if ($Action -in 'key','mouse','selectedText' -or ($Action -eq 'range' -and $Control -like 'score-*')) {
+if ($Action -in 'key','mouse' -or ($Action -eq 'range' -and $Control -like 'score-*')) {
     Add-Type -TypeDefinition @'
 using System;
 using System.ComponentModel;
@@ -28,7 +28,6 @@ public static class GraderKeyboard {
     [DllImport("user32.dll")] static extern bool SetForegroundWindow(IntPtr hwnd);
     [DllImport("user32.dll")] static extern bool BringWindowToTop(IntPtr hwnd);
     [DllImport("user32.dll")] static extern uint MapVirtualKey(uint vk,uint mode);
-    [DllImport("user32.dll")] public static extern uint GetClipboardSequenceNumber();
     [DllImport("user32.dll")] static extern void keybd_event(byte vk, byte scan, uint flags, UIntPtr extra);
     [StructLayout(LayoutKind.Sequential)] public struct Point { public int X,Y; }
     [StructLayout(LayoutKind.Sequential)] public struct Rect { public int Left,Top,Right,Bottom; }
@@ -76,22 +75,6 @@ public static class GraderKeyboard {
         for ($i=0; $i -lt [int]$Value; $i++) { if (![GraderKeyboard]::Send($handle,[byte[]]@(39))) { 'false'; return } }
         for ($i=0; $i -lt [int]$Length; $i++) { if (![GraderKeyboard]::Send($handle,[byte[]]@(16,39))) { 'false'; return } }
         'true'; return
-    }
-    if ($Action -eq 'selectedText') {
-        # The Windows test account is disposable. Materialize clipboard text before the copy.
-        $before = [Windows.Forms.Clipboard]::GetText()
-        $sequence = [GraderKeyboard]::GetClipboardSequenceNumber()
-        if (![GraderKeyboard]::Send($handle,[byte[]]@(17,67))) { return }
-        for ($i=0; $i -lt 20; $i++) {
-            if ([GraderKeyboard]::GetClipboardSequenceNumber() -ne $sequence) {
-                $valueRead = [Windows.Forms.Clipboard]::GetText()
-                if ($before) { [Windows.Forms.Clipboard]::SetDataObject($before,$true,8,75) }
-                else { [Windows.Forms.Clipboard]::Clear() }
-                $valueRead; return
-            }
-            Start-Sleep -Milliseconds 50
-        }
-        return
     }
     $keys = @{next=@(17,18,40);previous=@(17,18,38);return=@(13);grades=@(17,71);escape=@(27);back=@(18,37);search=@(17,70);quit=@(18,115);tab=@(9);shiftTab=@(16,9)}
     if (![GraderKeyboard]::Send([IntPtr]$handle,[byte[]]$keys[$Control])) { 'false'; return }

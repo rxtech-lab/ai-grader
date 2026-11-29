@@ -50,6 +50,21 @@ async function control(action, name, ...values) {
 function display(action,value="") {
   return execFileSync("powershell.exe",["-NoProfile","-NonInteractive","-ExecutionPolicy","Bypass","-File",path.join(__dirname,"display.ps1"),action,String(appPID),value],{encoding:"utf8",timeout:16000}).trim();
 }
+async function windowState(){
+  const id=require("node:crypto").randomUUID();
+  const request=path.join(dir,"window-state.request");
+  await fs.writeFile(request+".tmp",id);
+  await fs.rename(request+".tmp",request);
+  return until(async()=>{
+    const state=JSON.parse(await fs.readFile(path.join(dir,"window-state.json"),"utf8"));
+    return state.id===id && state;
+  },"WinUI window state");
+}
+async function assertSelection(field,expected){
+  const state=await windowState();
+  assert.equal(state.focus,field,"focused native text box");
+  assert.equal(state.selected,expected,"selected native text at "+state.start+" for "+state.length+" UTF-16 units");
+}
 async function windowsAppearanceChecks(hw) {
   const dpi=display("dpi"), contrast=display("getContrast"), theme=display("getTheme");
   const failures=[];
@@ -69,6 +84,7 @@ async function windowsAppearanceChecks(hw) {
       await check(scale+"% scale",async()=>{
         await windowsResizeChecks(hw);
         assert.equal(display("dpi"),scale);
+        assert.equal(Math.round((await windowState()).scale*100),Number(scale));
       });
     }
     await readyWindowsEditor();
@@ -78,10 +94,12 @@ async function windowsAppearanceChecks(hw) {
       await control("focus","score-002-0");
       assert.equal(accessibility("value","score-002-0"),"10");
       assert.equal(display("getTheme"),mode);
+      await until(async()=>(await windowState()).theme===(mode==="0"?"Dark":"Light"),"WinUI applied the requested appearance");
     }
     await check("High contrast",async()=>{
       display("contrast","1");
       assert.equal(display("getContrast"),"1");
+      await until(async()=>(await windowState()).contrast,"WinUI reported high contrast");
       await control("focus","score-002-0");await control("key","next");await control("focused","score-003-0");
       console.log("Windows light, dark and high-contrast settings retained accessible score fields and keyboard navigation.");
     });
@@ -115,14 +133,14 @@ async function windowsResizeChecks(hw) {
   await control("exists","student-002");
   await control("focus","submission-passage");await control("range","submission-passage","3","6");
   await control("focus","score-002-0");await control("set","score-002-0","09.5");await control("range","score-002-0","1","2");
-  assert.equal(accessibility("selectedText","score-002-0"),"9.","score selection before snapping");
+  await assertSelection("score-002-0","9.");
   const scale=accessibility("resize","780");
   await control("focused","score-002-0");
-  assert.equal(accessibility("value","score-002-0"),"09.5");assert.equal(accessibility("selectedText","score-002-0"),"9.","score selection after snapping");
+  assert.equal(accessibility("value","score-002-0"),"09.5");await assertSelection("score-002-0","9.");
   await control("set","score-002-0","22");await control("key","back");await control("focused","score-002-0");await control("exists","Enter a score from 0 to 10.");
   await control("key","escape");assert.equal(accessibility("value","score-002-0"),"10");
   await control("key","escape");await control("focused","submission-passage");
-  assert.equal(accessibility("selectedText","submission-passage"),"answer","passage selection after snapping and Escape");
+  await assertSelection("submission-passage","answer");
   await control("range","submission-passage","3","6");await control("key","grades");await control("focused","score-002-0");
   for(const key of ["tab","tab","tab","tab","shiftTab","shiftTab"]){
     await control("key",key);
@@ -132,12 +150,12 @@ async function windowsResizeChecks(hw) {
   await control("set","score-002-0","9");await control("key","return");await control("focused","score-002-0");
   await until(async()=>(await request("GET",hw)).records.find(r=>r.student.studentId==="002").grades[0]?.score===9,"Enter committed");
   await control("set","score-002-0","10");await control("key","back");await control("focused","submission-passage");
-  assert.equal(accessibility("selectedText","submission-passage"),"answer","passage selection after Back");
+  await assertSelection("submission-passage","answer");
   await control("key","grades");await control("focused","score-002-0");await control("set","score-002-0","8.5");
   await control("mouse","dismiss");await control("focused","submission-passage");
   await until(async()=>(await request("GET",hw)).records.find(r=>r.student.studentId==="002").grades[0]?.score===8.5,"light-dismiss committed");
   await control("key","grades");await control("focused","score-002-0");await control("set","score-002-0","10");
-  await control("mouse","back");await control("focused","submission-passage");assert.equal(accessibility("selectedText","submission-passage"),"answer","passage selection after mouse Back");
+  await control("mouse","back");await control("focused","submission-passage");await assertSelection("submission-passage","answer");
   await control("key","back");await control("exists","homework-proof");
   console.log("Windows narrow editing, selection, Enter, Escape, Back and passage restoration passed at",scale);
   accessibility("resize","1350");await control("press","homework-proof");

@@ -36,6 +36,7 @@ try {
         New-Item $dest -ItemType Directory | Out-Null
         Get-ChildItem (Join-Path windows $name) -Exclude 'bin','obj','AppPackages' | Copy-Item -Destination $dest -Recurse
     }
+    if ($RecoveryTest) { Copy-Item 'internal/passkey/testdata/WindowVerification.cs' (Join-Path $scratch 'AiGrader.App') }
     $manifest = Join-Path $scratch 'AiGrader.App/Package.appxmanifest'
     [xml]$xml = Get-Content $manifest -Raw
     $xml.Package.Identity.Version = $version
