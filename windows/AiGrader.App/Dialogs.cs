@@ -36,7 +36,10 @@ internal sealed partial class MainWindow
     }
 
     // Keep invalid drafts in their original dialog and surface progress above the fields.
-    async Task Form(string title, StackPanel panel, string submit, Func<Task> save)
+    async Task Form(string title, StackPanel panel, string submit, Func<Task> save) =>
+        await PrepareForm(title, panel, submit, save).ShowAsync();
+
+    ContentDialog PrepareForm(string title, StackPanel panel, string submit, Func<Task> save)
     {
         var message = Label("");
         panel.Children.Add(message);
@@ -72,7 +75,7 @@ internal sealed partial class MainWindow
                 def.Complete();
             }
         };
-        await d.ShowAsync();
+        return d;
     }
 
     async Task Admin(string key)
@@ -447,21 +450,7 @@ internal sealed partial class MainWindow
             $"/api/classes/{id}/report",
             generation: Gen
         );
-        var list = new ListView
-        {
-            ItemsSource = report
-                .GetProperty("rows")
-                .EnumerateArray()
-                .Select(r =>
-                {
-                    var hw = r.TryGetProperty("homework", out var item)
-                        ? item.GetProperty("title").ToString()
-                        : "";
-                    return $"{r.GetProperty("student").GetProperty("name")} · {hw}  {r.GetProperty("score")} / {r.GetProperty("max")}";
-                })
-                .ToArray(),
-        };
-        var d = Dialog("Class Grades", list);
+        var d = Dialog("Class Grades", ReportRows(report));
         d.PrimaryButtonText = "Export…";
         if (
             await d.ShowAsync() == ContentDialogResult.Primary
@@ -478,6 +467,30 @@ internal sealed partial class MainWindow
             );
     }
 
+    ListView ReportRows(JsonElement report)
+    {
+        var rows = report
+            .GetProperty("rows")
+            .EnumerateArray()
+            .Select(row =>
+            {
+                var student = row.GetProperty("student");
+                string text = $"{student.GetProperty("displayId")} · {student.GetProperty("name")}";
+                if (row.TryGetProperty("homework", out var hw))
+                {
+                    var score = row.GetProperty("score");
+                    text +=
+                        $" · {hw.GetProperty("title")}  {(score.ValueKind == JsonValueKind.Null ? "—" : score.ToString())} / {row.GetProperty("max")}";
+                }
+                return text;
+            })
+            .ToArray();
+        return new ListView
+        {
+            ItemsSource = rows.Length == 0 ? new[] { "No matching students" } : rows,
+        };
+    }
+
     async Task Rubric(Homework? hw)
     {
         string path = route;
@@ -490,51 +503,16 @@ internal sealed partial class MainWindow
         p.Children.Add(total);
         var group = new CheckBox { Content = "Group work", IsChecked = hw?.GroupWork ?? false };
         p.Children.Add(group);
-        var questions =
-            new List<(Question? Old, TextBox Title, TextBox Prompt, NumberBox Points)>();
-        void Add(Question? old)
-        {
-            var box = Stack();
-            p.Children.Add(box);
-            var label = Field(box, "Criterion", old?.Title);
-            var desc = Field(box, "Prompt", old?.Description);
-            var points = new NumberBox { Header = "Points", Value = old?.TotalPoints ?? 10 };
-            box.Children.Add(points);
-            var entry = (old, label, desc, points);
-            questions.Add(entry);
-            box.Children.Add(
-                Button(
-                    "Remove Criterion",
-                    () =>
-                    {
-                        questions.Remove(entry);
-                        p.Children.Remove(box);
-                        return Task.CompletedTask;
-                    }
-                )
-            );
-        }
-        p.Children.Add(
-            Button(
-                "Add Criterion",
-                () =>
-                {
-                    Add(null);
-                    return Task.CompletedTask;
-                }
-            )
-        );
-        foreach (var q in hw?.Questions ?? [])
-            Add(q);
-        if (hw == null)
-            Add(null);
+        var questions = new List<Question>(hw?.Questions ?? []);
+        var items = Stack();
+        p.Children.Add(items);
         var mode = Options(p, "Save mode", ["update", "replace", "copy"]);
         var copy = Field(p, "ID for a copy");
         if (hw == null)
         {
             copy.Visibility = mode.Visibility = Visibility.Collapsed;
         }
-        await Form(
+        var dialog = PrepareForm(
             hw == null ? "New Homework" : "Edit Rubric",
             p,
             "Save",
@@ -547,16 +525,7 @@ internal sealed partial class MainWindow
                     description = prompt.Text,
                     totalPoints = total.Value,
                     groupWork = group.IsChecked == true,
-                    questions = questions
-                        .Select(q => new Question(
-                            q.Title.Text,
-                            q.Prompt.Text,
-                            q.Points.Value,
-                            q.Old?.Options,
-                            q.Old?.Answer,
-                            q.Old?.Questions
-                        ))
-                        .ToArray(),
+                    questions = questions.ToArray(),
                 };
                 await Action(
                     hw == null ? $"/api/classes/{course}/homeworks" : path + "/rubric",
@@ -570,8 +539,176 @@ internal sealed partial class MainWindow
                 );
             }
         );
+        await WithQuestionEditors(dialog, items, questions);
         if (!inHomework && course.HasValue)
             await OpenClass(course.Value);
+    }
+
+    void ListActions(StackPanel panel, int index, int count, Action<int> move, Action remove)
+    {
+        var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 5 };
+        void Add(string label, Action invoke, bool enabled = true)
+        {
+            var button = new Button { Content = label, IsEnabled = enabled };
+            button.Click += (_, _) => invoke();
+            row.Children.Add(button);
+        }
+        Add("Move up", () => move(-1), index > 0);
+        Add("Move down", () => move(1), index + 1 < count);
+        Add("Remove", remove);
+        panel.Children.Add(row);
+    }
+
+    async Task<ContentDialogResult> WithQuestionEditors(
+        ContentDialog dialog,
+        StackPanel panel,
+        List<Question> questions
+    )
+    {
+        int? selected = null;
+        void Open(int i)
+        {
+            selected = i;
+            dialog.Hide();
+        }
+        void Draw()
+        {
+            panel.Children.Clear();
+            for (int i = 0; i < questions.Count; i++)
+            {
+                int index = i;
+                var q = questions[i];
+                var button = new Button
+                {
+                    Content = string.IsNullOrWhiteSpace(q.Title) ? "Untitled criterion" : q.Title,
+                };
+                button.Click += (_, _) => Open(index);
+                panel.Children.Add(button);
+                ListActions(
+                    panel,
+                    index,
+                    questions.Count,
+                    delta =>
+                    {
+                        (questions[index], questions[index + delta]) = (
+                            questions[index + delta],
+                            questions[index]
+                        );
+                        Draw();
+                    },
+                    () =>
+                    {
+                        questions.RemoveAt(index);
+                        Draw();
+                    }
+                );
+            }
+            var add = new Button { Content = "Add Criterion…" };
+            add.Click += (_, _) => Open(questions.Count);
+            panel.Children.Add(add);
+        }
+        while (true)
+        {
+            Draw();
+            selected = null;
+            var result = await dialog.ShowAsync();
+            if (selected is not int index)
+                return result;
+            var edit = await EditCriterion(index < questions.Count ? questions[index] : null);
+            if (edit == null)
+                continue;
+            if (index == questions.Count)
+                questions.Add(edit);
+            else
+                questions[index] = edit;
+        }
+    }
+
+    async Task<Question?> EditCriterion(Question? original)
+    {
+        var p = Stack();
+        var title = Field(p, "Criterion title", original?.Title);
+        var prompt = Field(p, "Prompt", original?.Description);
+        prompt.AcceptsReturn = true;
+        var points = new NumberBox
+        {
+            Header = "Points",
+            Value = original?.TotalPoints ?? 10,
+            Minimum = 0,
+        };
+        p.Children.Add(points);
+        var answer = Field(p, "Answer", original?.Answer);
+        answer.AcceptsReturn = true;
+        var options = new List<string>(original?.Options ?? []);
+        var choices = Stack();
+        p.Children.Add(choices);
+        void DrawOptions()
+        {
+            choices.Children.Clear();
+            for (int i = 0; i < options.Count; i++)
+            {
+                int index = i;
+                var text = Field(choices, $"Option {i + 1}", options[i]);
+                text.AcceptsReturn = true;
+                text.TextChanging += (_, _) => options[index] = text.Text;
+                ListActions(
+                    choices,
+                    index,
+                    options.Count,
+                    delta =>
+                    {
+                        (options[index], options[index + delta]) = (
+                            options[index + delta],
+                            options[index]
+                        );
+                        DrawOptions();
+                    },
+                    () =>
+                    {
+                        options.RemoveAt(index);
+                        DrawOptions();
+                    }
+                );
+            }
+        }
+        DrawOptions();
+        p.Children.Add(
+            Button(
+                "Add Option",
+                () =>
+                {
+                    options.Add("");
+                    DrawOptions();
+                    return Task.CompletedTask;
+                }
+            )
+        );
+        p.Children.Add(Label("Subquestions"));
+        var children = new List<Question>(original?.Questions ?? []);
+        var nested = Stack();
+        p.Children.Add(nested);
+        Question? edited = null;
+        var dialog = PrepareForm(
+            "Edit Criterion",
+            p,
+            "Done",
+            () =>
+            {
+                if (!double.IsFinite(points.Value) || points.Value < 0)
+                    throw new InvalidDataException("Enter valid criterion points.");
+                edited = new Question(
+                    title.Text,
+                    prompt.Text,
+                    points.Value,
+                    options.ToArray(),
+                    answer.Text,
+                    children.ToArray()
+                );
+                return Task.CompletedTask;
+            }
+        );
+        await WithQuestionEditors(dialog, nested, children);
+        return edited;
     }
 
     async Task RenameHomework()
@@ -604,8 +741,8 @@ internal sealed partial class MainWindow
     async Task SourceDialog()
     {
         var p = Stack();
-        var source = Field(p, "Submission path",review.Session?.Source);
-        var reference = Field(p, "Reference (optional)",review.Session?.Reference);
+        var source = Field(p, "Submission path", review.Session?.Source);
+        var reference = Field(p, "Reference (optional)", review.Session?.Reference);
         p.Children.Add(
             Button(
                 "Choose Folder…",
@@ -810,15 +947,26 @@ internal sealed partial class MainWindow
             Journal.Persist(pending);
             while (api != null && Book == book)
             {
-                try { await Deliver(pending); break; }
-                catch (HttpRequestException failure) when ((int?)failure.StatusCode is 400 or 404 or 409 or 422)
+                try
+                {
+                    await Deliver(pending);
+                    break;
+                }
+                catch (HttpRequestException failure)
+                    when ((int?)failure.StatusCode is 400 or 404 or 409 or 422)
                 {
                     Journal.Finish(pending);
                     throw;
                 }
-                catch (Exception failure) when (failure is HttpRequestException or TaskCanceledException)
+                catch (Exception failure)
+                    when (failure is HttpRequestException or TaskCanceledException)
                 {
-                    if (api == null || closing || !await Confirm("Retry Annotation?",failure.Message,"Retry")) return;
+                    if (
+                        api == null
+                        || closing
+                        || !await Confirm("Retry Annotation?", failure.Message, "Retry")
+                    )
+                        return;
                 }
             }
         }
@@ -999,6 +1147,11 @@ internal sealed partial class MainWindow
     {
         string gen = Gen;
         var p = Stack();
+        var dialog = Dialog(
+            export ? "Export Assistant" : "Assistant",
+            new ScrollViewer { Content = p }
+        );
+        JsonElement? preview = null;
         var agent = Options(p, "Agent", ["codex", "claude"]);
         var model = Field(p, "Model (optional)");
         var transcript = Label("");
@@ -1095,6 +1248,22 @@ internal sealed partial class MainWindow
             );
             p.Children.Add(
                 Button(
+                    "Preview Report…",
+                    async () =>
+                    {
+                        if (plan == null)
+                            return;
+                        preview = await api!.SendAsync<JsonElement>(
+                            "/api/export/report",
+                            new { plan },
+                            gen
+                        );
+                        dialog.Hide();
+                    }
+                )
+            );
+            p.Children.Add(
+                Button(
                     "Export Report…",
                     async () =>
                     {
@@ -1112,8 +1281,14 @@ internal sealed partial class MainWindow
                 )
             );
         }
-        await Dialog(export ? "Export Assistant" : "Assistant", new ScrollViewer { Content = p })
-            .ShowAsync();
+        while (true)
+        {
+            await dialog.ShowAsync();
+            if (preview is not JsonElement report)
+                break;
+            preview = null;
+            await Dialog("Export Preview", ReportRows(report)).ShowAsync();
+        }
         cts.Cancel();
     }
 }

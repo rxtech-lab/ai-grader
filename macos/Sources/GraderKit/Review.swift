@@ -92,6 +92,24 @@ package struct Job: Decodable {
   package let drawings: [String: [Mark]]?
   package var active: Bool { ["grading", "canceling"].contains(status) }
 }
+package struct SubmissionAttempt: Decodable, Identifiable {
+  package let index, number: Int
+  package let modifiedAt: Int64
+  package let late: Bool
+  package var id: Int { index }
+  package func label(latest: Int) -> String {
+    let name =
+      index == latest
+      ? "Latest submission" : number > 0 ? "Attempt \(number)" : "Earlier submission"
+    let date = Date(timeIntervalSince1970: Double(modifiedAt) / 1000)
+    return name + (late ? " · Late" : "")
+      + (modifiedAt > 0 ? " · " + date.formatted(date: .abbreviated, time: .shortened) : "")
+  }
+}
+package struct Handin: Decodable {
+  package let index: Int
+  package let attempts: [SubmissionAttempt]?
+}
 package struct SubmissionFile: Codable, Identifiable, Hashable {
   package let id, submission: Int
   package let key, name, kind: String
@@ -105,6 +123,7 @@ package struct Snapshot: Decodable {
   package let jobs: [Job]?
   package let source, reference, notice: String
   package let prepared: Bool
+  package var submissions: [Handin]? = nil
 }
 
 package enum QueueFilter: String, CaseIterable {

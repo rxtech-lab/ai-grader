@@ -159,6 +159,8 @@ struct EditorView: View {
   @State private var editingStudent: StudentEdit?
   @State private var match: MatchDraft?
   @State private var columns: [CriterionDraft] = []
+  @State private var editingCriterion: CriterionDraft?
+  @State private var reportPreview: NativeReport?
   @State private var maximum = "10"
   @State private var homeworkID = ""
   @State private var description = ""
@@ -166,6 +168,14 @@ struct EditorView: View {
   @State private var currentBook = ""
   @State private var currentCourse: Int?
   @State private var queueIndex: Int?
+  @State private var batchSelection: Set<Int> = []
+  @State private var gradeGeneration: Int?
+  private var gradableRows: [Row] {
+    var seen = Set<Int>()
+    return (model.review.session?.rows ?? []).filter {
+      $0.queue >= 0 && seen.insert($0.queue).inserted
+    }
+  }
   @State private var capacity = 1
   var body: some View {
     VStack(alignment: .leading, spacing: 12) {
@@ -200,6 +210,7 @@ struct EditorView: View {
       currentBook = model.book
       currentCourse = model.course
       queueIndex = model.review.current?.queue
+      gradeGeneration = model.review.session?.generation
       do { try await load() } catch { self.error = error.localizedDescription }
     }
     .onDisappear { if editor == .database && model.waiting { model.cancelUnlock() } }
@@ -218,6 +229,10 @@ struct EditorView: View {
     .sheet(item: $editingStudent) {
       StudentSheet(model: model, original: $0.values, onSave: { work { try await load() } })
     }
+    .sheet(item: $editingCriterion) { item in
+      CriterionSheet(draft: item) { columns.store($0) }
+    }
+    .sheet(item: $reportPreview) { ReportSheet(report: $0) }
     .sheet(item: $match) {
       MatchSheet(model: model, route: currentPath, match: $0, onSave: { dismiss() })
     }
@@ -227,7 +242,7 @@ struct EditorView: View {
     case .database: return model.state?.unlocked == true ? "Save and Use" : nil
     case .newClass, .newHomework: return "Create"
     case .editClass, .rubric, .rename, .containerSettings: return "Save"
-    case .regrade: return "Grade"
+    case .regrade, .batchGrade: return "Grade"
     case .importHomework, .source: return "Import"
     case .export, .classReport: return "Export…"
     default: return nil
@@ -325,17 +340,7 @@ struct EditorView: View {
       TextField("Description", text: $description, axis: .vertical)
       TextField("Final points", text: $maximum)
       Toggle("Group work", isOn: $group)
-      ForEach($columns) { $c in
-        GroupBox {
-          VStack {
-            TextField("Criterion", text: $c.title)
-            TextField("Prompt", text: $c.prompt, axis: .vertical)
-            TextField("Points", text: $c.points)
-            Button("Remove Criterion") { columns.removeAll { $0.id == c.id } }
-          }
-        }
-      }
-      Button("Add Criterion") { columns.append(CriterionDraft()) }
+      CriterionList(items: $columns, edit: { editingCriterion = $0 })
       if editor == .rubric {
         Picker("Save mode", selection: $mode) {
           Text("Update").tag("update")
@@ -379,6 +384,12 @@ struct EditorView: View {
             work {
               try await model.action("/api/export/saved", values: ["name": name, "plan": plan])
               try await load()
+            }
+          }
+          Button("Preview Report…") {
+            work {
+              let report = try await json("/api/export/report", ["plan": plan])
+              reportPreview = NativeReport(rows: report["rows"] as? [[String: Any]] ?? [])
             }
           }
           Button("Export Report…") {
@@ -428,19 +439,22 @@ struct EditorView: View {
         }
       }
       Text(draft).textSelection(.enabled)
+    case .batchGrade:
+      ForEach(gradableRows) { row in
+        Toggle(
+          row.name,
+          isOn: Binding(
+            get: { batchSelection.contains(row.queue) },
+            set: { on in
+              if on { batchSelection.insert(row.queue) } else { batchSelection.remove(row.queue) }
+            }))
+      }
+      TextField("Grading instructions (optional)", text: $draft, axis: .vertical)
     case .regrade:
       Text(model.review.current?.name ?? "")
       TextField("Grading instructions (optional)", text: $draft, axis: .vertical)
     case .classReport:
-      ForEach(entries.indices, id: \.self) { i in
-        let item = entries[i]
-        HStack {
-          Text((item["student"] as? [String: Any])?["name"] as? String ?? "")
-          Spacer()
-          Text((item["homework"] as? [String: Any])?["title"] as? String ?? "")
-          Text("\(item["score"] ?? "") / \(item["max"] ?? "")")
-        }
-      }
+      ReportRows(rows: entries)
     case .containerSettings:
       Toggle("Enable container execution", isOn: $group)
       TextField("Docker image", text: $name)
@@ -586,6 +600,14 @@ struct EditorView: View {
     case .containerSettings:
       try await model.action(
         "/api/containers/settings", values: ["settings": containerConfig], method: "PUT")
+    case .batchGrade:
+      guard !batchSelection.isEmpty else { throw GraderError("Choose a submission to grade.") }
+      guard model.review.session?.generation == gradeGeneration else {
+        throw GraderError("The submissions changed. Reopen the selection.")
+      }
+      try await model.action(
+        currentPath + "/grade",
+        values: ["indices": batchSelection.sorted(), "regradeInstruction": draft])
     case .regrade:
       guard let index = queueIndex, index >= 0 else {
         throw GraderError("Choose a gradable submission.")
@@ -635,32 +657,159 @@ struct EditorView: View {
     }
   }
 }
+private struct NativeReport: Identifiable {
+  let id = UUID()
+  let rows: [[String: Any]]
+}
+private struct ReportRows: View {
+  let rows: [[String: Any]]
+  var body: some View {
+    if rows.isEmpty { Text("No matching students") }
+    ForEach(rows.indices, id: \.self) { index in
+      let row = rows[index]
+      let student = row["student"] as? [String: Any] ?? [:]
+      let homework = row["homework"] as? [String: Any]
+      HStack {
+        Text(student["displayId"] as? String ?? "")
+        Text(student["name"] as? String ?? "")
+        Spacer()
+        if let homework {
+          Text(homework["title"] as? String ?? "")
+          let score = (row["score"] as? NSNumber)?.stringValue ?? "—"
+          let maximum = (row["max"] as? NSNumber)?.stringValue ?? ""
+          Text("\(score) / \(maximum)")
+        }
+      }.accessibilityElement(children: .combine)
+    }
+  }
+}
+private struct ReportSheet: View {
+  let report: NativeReport
+  @Environment(\.dismiss) var dismiss
+  var body: some View {
+    VStack(alignment: .leading) {
+      Text("Export Preview").font(.title2)
+      List { ReportRows(rows: report.rows) }
+      HStack {
+        Spacer()
+        Button("Close") { dismiss() }.keyboardShortcut(.cancelAction)
+      }
+    }.padding().frame(minWidth: 510, minHeight: 440).frame(maxHeight: .infinity)
+  }
+}
+private struct CriterionOption: Identifiable {
+  let id = UUID()
+  var text: String
+}
 private struct CriterionDraft: Identifiable {
   let id = UUID()
-  var title = "", prompt = "", points = "10"
-  var original: Question?
+  var title = "", prompt = "", points = "10", answer = ""
+  var options: [CriterionOption] = []
+  var children: [CriterionDraft] = []
   init(question: Question? = nil) {
-    original = question
     if let q = question {
       title = q.title
       prompt = q.description
       points = String(q.totalPoints)
+      answer = q.answer ?? ""
+      options = (q.options ?? []).map { CriterionOption(text: $0) }
+      children = (q.questions ?? []).map { CriterionDraft(question: $0) }
     }
   }
   func json() throws -> [String: Any] {
     guard let n = Double(points), n.isFinite, n >= 0 else {
       throw GraderError("Enter valid criterion points.")
     }
-    var result: [String: Any] = [:]
-    if let original {
-      result =
-        try JSONSerialization.jsonObject(with: JSONEncoder().encode(original)) as? [String: Any]
-        ?? [:]
+    return [
+      "title": title, "description": prompt, "totalPoints": n, "answer": answer,
+      "options": options.map(\.text), "questions": try children.map { try $0.json() },
+    ]
+  }
+}
+extension Array where Element: Identifiable {
+  fileprivate mutating func store(_ entry: Element) {
+    if let i = firstIndex(where: { $0.id == entry.id }) { self[i] = entry } else { append(entry) }
+  }
+}
+private struct RowActions: View {
+  let index: Int, count: Int
+  let move: (Int) -> Void, remove: () -> Void
+  var body: some View {
+    HStack {
+      Button {
+        move(-1)
+      } label: {
+        Label("Move up", systemImage: "arrow.up")
+      }.disabled(index == 0)
+      Button {
+        move(1)
+      } label: {
+        Label("Move down", systemImage: "arrow.down")
+      }.disabled(index + 1 == count)
+      Button(role: .destructive, action: remove) { Label("Remove", systemImage: "minus.circle") }
+    }.labelStyle(.iconOnly).buttonStyle(.borderless)
+  }
+}
+private struct CriterionList: View {
+  @Binding var items: [CriterionDraft]
+  let edit: (CriterionDraft) -> Void
+  var body: some View {
+    ForEach(Array(items.enumerated()), id: \.element.id) { i, item in
+      HStack {
+        Button(item.title.isEmpty ? "Untitled criterion" : item.title) { edit(item) }
+        Spacer()
+        Text(item.points + " pts")
+        RowActions(
+          index: i, count: items.count, move: { items.swapAt(i, i + $0) },
+          remove: { items.removeAll { $0.id == item.id } })
+      }
     }
-    result["title"] = title
-    result["description"] = prompt
-    result["totalPoints"] = n
-    return result
+    Button("Add Criterion…") { edit(CriterionDraft()) }
+  }
+}
+private struct CriterionSheet: View {
+  @State var draft: CriterionDraft
+  let save: (CriterionDraft) -> Void
+  @State private var child: CriterionDraft?
+  @State private var error = ""
+  @Environment(\.dismiss) var dismiss
+  var body: some View {
+    VStack(alignment: .leading) {
+      Text("Edit Criterion").font(.title2)
+      Form {
+        TextField("Title", text: $draft.title)
+        TextField("Prompt", text: $draft.prompt, axis: .vertical)
+        TextField("Points", text: $draft.points)
+        TextField("Answer", text: $draft.answer, axis: .vertical)
+        Section("Options") {
+          ForEach($draft.options) { $option in
+            if let i = draft.options.firstIndex(where: { $0.id == option.id }) {
+              HStack {
+                TextField("Option \(i+1)", text: $option.text, axis: .vertical)
+                RowActions(
+                  index: i, count: draft.options.count, move: { draft.options.swapAt(i, i + $0) },
+                  remove: { draft.options.removeAll { $0.id == option.id } })
+              }
+            }
+          }
+          Button("Add Option") { draft.options.append(CriterionOption(text: "")) }
+        }
+        Section("Subquestions") { CriterionList(items: $draft.children) { child = $0 } }
+      }.formStyle(.grouped)
+      if !error.isEmpty { Text(error).foregroundStyle(.red) }
+      HStack {
+        Spacer()
+        Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
+        Button("Done") {
+          do {
+            _ = try draft.json()
+            save(draft)
+            dismiss()
+          } catch { self.error = error.localizedDescription }
+        }.keyboardShortcut(.defaultAction)
+      }
+    }.padding().frame(minWidth: 480, minHeight: 480).frame(maxHeight: .infinity)
+      .sheet(item: $child) { item in CriterionSheet(draft: item) { draft.children.store($0) } }
   }
 }
 private struct StudentEdit: Identifiable {

@@ -61,7 +61,7 @@ final class Workspace: ObservableObject {
     status = "Starting grading service…"
     let process = Service()
     service = process
-    startup = Task {
+    startup = Task { [self, process] in
       do {
         options = try relaunch.consume(
           for: Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "",

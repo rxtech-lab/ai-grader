@@ -1126,13 +1126,33 @@ func (s *Server) serveFiles(w http.ResponseWriter, r *http.Request) {
 	}
 	if rest == fileID+"/annotated" && !hidden && parseErr == nil && index >= 0 && index < len(list) {
 		file := list[index]
+		owner := file.Submission
+		includeMarks := true
+		if latest, previous := sess.previousOwners[file.Submission]; previous {
+			owner = latest
+			// Earlier attempts may reuse the same filename. Only an unambiguous key
+			// can attach a saved mark to a historical file.
+			for _, other := range list {
+				if other.ID == file.ID || other.Key != file.Key {
+					continue
+				}
+				group, earlier := sess.previousOwners[other.Submission]
+				if other.Submission == owner || earlier && group == owner {
+					includeMarks = false
+					break
+				}
+			}
+		}
 		marks := []input.ExportMark{}
 		found := false
 		for _, row := range sess.rows {
-			if row.ID != r.URL.Query().Get("student") || row.Submission != file.Submission || row.Record < 0 {
+			if row.ID != r.URL.Query().Get("student") || row.Submission != owner || row.Record < 0 {
 				continue
 			}
 			found = true
+			if !includeMarks {
+				break
+			}
 			for _, g := range sess.records[row.Record].Grades {
 				for _, m := range g.Annotations {
 					if m.File != file.Key || m.TextStart != nil {

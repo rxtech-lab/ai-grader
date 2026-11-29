@@ -64,6 +64,10 @@ public sealed record Job(
     Dictionary<int, Mark[]>? Drawings
 );
 
+public sealed record SubmissionAttempt(int Index, int Number, long ModifiedAt, bool Late);
+
+public sealed record Handin(int Index, SubmissionAttempt[]? Attempts);
+
 public sealed record SubmissionFile(int Id, string Key, string Name, string Kind, int Submission);
 
 public sealed record Snapshot(
@@ -78,7 +82,8 @@ public sealed record Snapshot(
     int Queued,
     bool Prepared = false,
     string Source = "",
-    string Reference = ""
+    string Reference = "",
+    Handin[]? Submissions = null
 );
 
 public enum QueueFilter

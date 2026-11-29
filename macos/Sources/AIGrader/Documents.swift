@@ -11,6 +11,7 @@ struct MarkSelection: Identifiable {
 }
 struct SubmissionView: View {
   @ObservedObject var model: Workspace
+  @State private var attemptID: Int?
   @State private var fileID: Int?
   @State private var passage = false
   @State private var marking = false
@@ -25,9 +26,16 @@ struct SubmissionView: View {
     else { return nil }
     return anchor
   }
-  var files: [SubmissionFile] {
-    model.review.session?.files.filter { $0.submission == model.review.current?.submission } ?? []
+  var latest: Int { model.review.current?.submission ?? -1 }
+  var attempts: [SubmissionAttempt] {
+    model.review.session?.submissions?.first { $0.index == latest }?.attempts ?? []
   }
+  var activeAttempt: Int { attempts.first { $0.index == attemptID }?.index ?? latest }
+  var related: [SubmissionFile] {
+    let ids = Set(attempts.map(\.index) + [latest])
+    return model.review.session?.files.filter { ids.contains($0.submission) } ?? []
+  }
+  var files: [SubmissionFile] { related.filter { $0.submission == activeAttempt } }
   var file: SubmissionFile? { files.first(where: { $0.id == fileID }) ?? files.first }
   var path: String {
     guard let f = file else { return "" }
@@ -46,10 +54,18 @@ struct SubmissionView: View {
       .onChange(of: model.focusRevision) { _, _ in
         if model.focusCriterion == nil { viewerFocused = true }
       }
+      .onChange(of: model.review.selected) { _, _ in
+        attemptID = nil
+        fileID = nil
+      }
       .onChange(of: model.documentMark?.id) { _, _ in
-        guard let location = model.documentMark,
-          let target = files.first(where: { $0.key == location.mark.file })
+        guard let location = model.documentMark else { return }
+        let matches = related.filter { $0.key == location.mark.file }
+        guard
+          let target = matches.first(where: { $0.submission == latest })
+            ?? (matches.count == 1 ? matches.first : nil)
         else { return }
+        attemptID = target.submission
         fileID = target.id
         passage = location.mark.textStart != nil
       }
@@ -59,6 +75,22 @@ struct SubmissionView: View {
   private var preview: some View {
     VStack(spacing: 0) {
       if let f = file {
+        if attempts.count > 1 {
+          Picker(
+            "Submission attempt",
+            selection: Binding(
+              get: { activeAttempt },
+              set: {
+                attemptID = $0
+                fileID = nil
+                marking = false
+              })
+          ) {
+            ForEach(attempts) { Text($0.label(latest: latest)).tag($0.index) }
+          }.padding(.horizontal, 8)
+        } else if attempts.first?.late == true {
+          Text("Late submission").font(.caption)
+        }
         HStack {
           Picker("File", selection: Binding(get: { file?.id ?? -1 }, set: { fileID = $0 })) {
             ForEach(files) { Text($0.name).tag($0.id) }
@@ -67,7 +99,7 @@ struct SubmissionView: View {
           if ["pdf", "document", "text"].contains(f.kind) {
             Toggle("Mark", isOn: $marking).toggleStyle(.button).accessibilityIdentifier(
               "mark-selection"
-            ).disabled(model.review.current?.record == -1)
+            ).disabled(model.review.current?.record == -1 || activeAttempt != latest)
           }
           if f.kind == "pdf" || f.kind == "document" {
             Button {
@@ -128,11 +160,13 @@ struct SubmissionView: View {
     } catch { if !Task.isCancelled { failure = error.localizedDescription } }
   }
   func marks(_ f: SubmissionFile) -> [Mark] {
-    guard let r = model.review.current else { return [] }
+    guard let r = model.review.current,
+      activeAttempt == latest || related.filter({ $0.key == f.key }).count == 1
+    else { return [] }
     var marks = model.review.grades(r).reduce(into: [Int: [Mark]]()) {
       $0[$1.index] = $1.annotations ?? []
     }
-    if let job = model.review.jobs[r.queue], job.active {
+    if activeAttempt == latest, let job = model.review.jobs[r.queue], job.active {
       for (q, m) in job.drawings ?? [:] { if let i = Int(q) { marks[i] = m } }
     }
     return marks.values.flatMap { $0 }.filter { $0.file == f.key }

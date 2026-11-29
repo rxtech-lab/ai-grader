@@ -21,6 +21,7 @@ enum Editor: String, Identifiable {
   case directory = "Student Directory"
   case classReport = "Class Grades"
   case regrade = "Grade / Regrade"
+  case batchGrade = "Grade Selected Submissions"
   case containerSettings = "Container Settings"
   var id: Self { self }
 }
@@ -226,6 +227,9 @@ struct MainView: View {
           ForEach([Editor.source, .rubric, .export], id: \.self) { e in
             Button(e.rawValue + "…") { model.sheet = e }
           }
+          Button("Grade Selected Submissions…") {
+            model.sheet = model.review.session?.prepared == true ? .batchGrade : .source
+          }
           Button("Grade All Pending") {
             guard model.review.session?.prepared == true else {
               model.sheet = .source
@@ -342,7 +346,7 @@ struct GradesView: View {
                     .accessibilityLabel("\(q.title) score").accessibilityIdentifier(
                       "score-\(row.id)-\(i)"
                     ).focused($focused, equals: i)
-                    .disabled(row.record < 0).id(key)
+                    .disabled(row.record < 0)
                     .onSubmit {
                       _ = model.submit(key)
                       focused = i

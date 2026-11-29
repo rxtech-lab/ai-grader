@@ -45,6 +45,7 @@ async function windowsResizeChecks(hw) {
   await control("focus","submission-passage");await control("range","submission-passage","3","6");
   await control("focus","score-002-0");await control("set","score-002-0","09.5");await control("range","score-002-0","1","2");
   const selection=accessibility("selectedText","score-002-0");
+  assert.equal(selection,"9.","the Windows score field must expose the selected characters");
   const scale=accessibility("resize","780");
   await control("focused","score-002-0");
   assert.equal(accessibility("value","score-002-0"),"09.5");assert.equal(accessibility("selectedText","score-002-0"),selection);
@@ -170,7 +171,16 @@ async function test(){
   await control("key","next");await control("focused","score-003-0");await control("exists","Test score rejected");
   assert.equal(accessibility("value","score-003-0"),"5");
   console.log("A live update and a delayed failed save kept Cam's draft and error bound to Cam.");
-  if(windows){await control("key","previous");await windowsResizeChecks(hw);}
+  let layoutFailure;
+  if(windows){
+    await control("key","previous");
+    try { await windowsResizeChecks(hw); }
+    catch(error) {
+      layoutFailure=error;
+      console.error("Windows layout check:",error.message);
+      accessibility("resize","1350");
+    }
+  }
   for(const stage of ["before","after"]){
     if(!["001","002","003"].some(id=>ax("score-"+id+"-0")))await control("press","homework-proof");
     if(windows){
@@ -237,5 +247,6 @@ async function test(){
   assert.equal(await relaunchGate(),true);
   console.log("Reconnecting during a new homework generation replaced the previous running job and restored its current score.");
   console.log("Closing during grading offered to keep working. The relaunch gate opened only after the active job finished.");
+  if(layoutFailure)throw layoutFailure;
 }
 test().catch(e=>{console.error(e);process.exitCode=1;}).finally(async()=>{if(windows)app?.stdin.end();else app?.kill();cli?.kill();await browser?.close();});

@@ -23,6 +23,15 @@ internal sealed record DocumentPosition(
 
 internal sealed class DocumentViewer : Grid
 {
+    readonly ComboBox attempts = new() { Visibility = Visibility.Collapsed };
+    SubmissionFile[] related = [];
+    SubmissionAttempt[] allAttempts = [];
+    int latest;
+    bool canMark;
+    int SelectedAttempt =>
+        attempts.SelectedIndex >= 0 && attempts.SelectedIndex < allAttempts.Length
+            ? allAttempts[attempts.SelectedIndex].Index
+            : latest;
     readonly ComboBox files = new() { DisplayMemberPath = "Name" };
     readonly CheckBox passages = new() { Content = "Passages" };
     readonly Button add = new() { Content = "Mark Selection" };
@@ -66,15 +75,20 @@ internal sealed class DocumentViewer : Grid
         this.edit = edit;
         this.criterion = criterion;
         RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         RowDefinitions.Add(new RowDefinition());
+        Children.Add(attempts);
+        AutomationProperties.SetName(attempts, "Submission attempt");
+        attempts.SelectionChanged += (_, _) => ChooseAttempt();
         var bar = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 };
         files.MaxWidth = 225;
         bar.Children.Add(files);
         bar.Children.Add(passages);
         bar.Children.Add(add);
         bar.Children.Add(zoom);
+        SetRow(bar, 1);
         Children.Add(bar);
-        SetRow(preview, 1);
+        SetRow(preview, 2);
         Children.Add(preview);
         AutomationProperties.SetName(files, "Submission file");
         AutomationProperties.SetName(zoom, "Zoom");
@@ -153,6 +167,9 @@ internal sealed class DocumentViewer : Grid
 
     public void Open(
         SubmissionFile[] choices,
+        int current,
+        SubmissionAttempt[] handins,
+        bool editable,
         GraderClient api,
         string path,
         string generation,
@@ -163,8 +180,43 @@ internal sealed class DocumentViewer : Grid
         route = path;
         gen = generation;
         this.generation = homeworkGeneration;
+        latest = current;
+        related = choices;
+        allAttempts = handins;
+        canMark = editable;
+        attempts.ItemsSource = handins
+            .Select(a =>
+            {
+                string title =
+                    a.Index == latest ? "Latest submission"
+                    : a.Number > 0 ? $"Attempt {a.Number}"
+                    : "Earlier submission";
+                if (a.Late)
+                    title += " · Late";
+                if (a.ModifiedAt > 0)
+                    title +=
+                        " · "
+                        + DateTimeOffset
+                            .FromUnixTimeMilliseconds(a.ModifiedAt)
+                            .ToLocalTime()
+                            .ToString("g");
+                return title;
+            })
+            .ToArray();
+        attempts.Visibility =
+            handins.Length > 1 || handins.FirstOrDefault()?.Late == true
+                ? Visibility.Visible
+                : Visibility.Collapsed;
+        attempts.SelectedIndex = Array.FindIndex(handins, a => a.Index == latest);
+        ChooseAttempt();
+    }
+
+    void ChooseAttempt()
+    {
+        var choices = related.Where(f => f.Submission == SelectedAttempt).ToArray();
         files.ItemsSource = choices;
         files.SelectedIndex = choices.Length > 0 ? 0 : -1;
+        add.IsEnabled = canMark && SelectedAttempt == latest;
         if (choices.Length == 0)
             _ = Load();
     }
@@ -319,6 +371,8 @@ internal sealed class DocumentViewer : Grid
             var m in marks.Where(m => m.File == File?.Key && m.Page == page && m.TextStart == null)
         )
         {
+            if (SelectedAttempt != latest && related.Count(f => f.Key == m.File) != 1)
+                continue;
             var b = m.Bounds ?? new Bounds(.88, .01, .98, .08);
             var button = new Button
             {
@@ -330,7 +384,8 @@ internal sealed class DocumentViewer : Grid
             };
             AutomationProperties.SetName(button, m.Note ?? $"Annotation on page {page}");
             ToolTipService.SetToolTip(button, m.Note);
-            button.Click += async (_, _) => await edit(m, -1, -2);
+            if (SelectedAttempt == latest && canMark)
+                button.Click += async (_, _) => await edit(m, -1, -2);
             Canvas.SetLeft(button, b.Left * width);
             Canvas.SetTop(button, b.Top * height);
             canvas.Children.Add(button);
@@ -339,6 +394,8 @@ internal sealed class DocumentViewer : Grid
         Point start = default;
         bool dragging = false;
         // Replace the selection surface with each render. Annotation buttons stay above it.
+        if (!canMark || SelectedAttempt != latest)
+            return;
         var surface = new Border
         {
             Width = width,
@@ -440,10 +497,13 @@ internal sealed class DocumentViewer : Grid
 
     public async Task Locate(Mark mark)
     {
-        if (files.ItemsSource is not SubmissionFile[] choices)
+        var matches = related.Where(f => f.Key == mark.File).ToArray();
+        var file =
+            matches.FirstOrDefault(f => f.Submission == latest)
+            ?? (matches.Length == 1 ? matches[0] : null);
+        if (file == null)
             return;
-        if (choices.FirstOrDefault(f => f.Key == mark.File) is not { } file)
-            return;
+        attempts.SelectedIndex = Array.FindIndex(allAttempts, a => a.Index == file.Submission);
         files.SelectedItem = file;
         passages.IsChecked = mark.TextStart.HasValue;
         await Load();

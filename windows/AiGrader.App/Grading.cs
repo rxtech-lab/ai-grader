@@ -113,6 +113,7 @@ internal sealed partial class MainWindow
         );
         Primary("Grades", Symbol.Edit, ToggleGrades);
         Command(bar, "Grade / Regrade", () => Grade(false));
+        Command(bar, "Grade Selected Submissions…", BatchGrade);
         Command(bar, "Grade All Pending", () => Grade(true));
         Command(bar, "Cancel Grading", () => Action(route + "/cancel", new { }));
         Command(
@@ -239,9 +240,15 @@ internal sealed partial class MainWindow
             if (!inHomework)
                 return;
             bool Down(VirtualKey key) =>
-                (Microsoft.UI.Input.InputKeyboardSource.GetKeyStateForCurrentThread(key)
-                    & Windows.UI.Core.CoreVirtualKeyStates.Down) != 0;
-            if (e.Key is (VirtualKey.Down or VirtualKey.Up) && Down(VirtualKey.Control) && Down(VirtualKey.Menu))
+                (
+                    Microsoft.UI.Input.InputKeyboardSource.GetKeyStateForCurrentThread(key)
+                    & Windows.UI.Core.CoreVirtualKeyStates.Down
+                ) != 0;
+            if (
+                e.Key is (VirtualKey.Down or VirtualKey.Up)
+                && Down(VirtualKey.Control)
+                && Down(VirtualKey.Menu)
+            )
             {
                 e.Handled = true;
                 Move(e.Key == VirtualKey.Down ? 1 : -1);
@@ -432,7 +439,11 @@ internal sealed partial class MainWindow
             if (fields.TryGetValue(activeCriterion, out var f) && f.Box.IsEnabled)
             {
                 if (!f.Box.Focus(FocusState.Keyboard))
-                    DispatcherQueue.TryEnqueue(() => { if (review.Selected == id) f.Box.Focus(FocusState.Keyboard); });
+                    DispatcherQueue.TryEnqueue(() =>
+                    {
+                        if (review.Selected == id)
+                            f.Box.Focus(FocusState.Keyboard);
+                    });
             }
             else
                 viewer.FocusPassage();
@@ -464,7 +475,6 @@ internal sealed partial class MainWindow
             foreach (var l in job.Log ?? [])
                 activity.Children.Add(Label(l.Text));
         }
-        var files = s.Files.Where(f => f.Submission == row.Submission).ToArray();
         var identity = $"{Book}/{route}/{s.Generation}/{row.Id}";
         var grades = review.Grades(row);
         var byQuestion = grades.ToDictionary(g => g.Index, g => g.Annotations ?? []);
@@ -474,7 +484,19 @@ internal sealed partial class MainWindow
         if (documentKey != identity)
         {
             documentKey = identity;
-            viewer.Open(files, api!, route, Gen, s.Generation);
+            var attempts =
+                s.Submissions?.FirstOrDefault(h => h.Index == row.Submission)?.Attempts ?? [];
+            var ids = attempts.Select(a => a.Index).Append(row.Submission).ToHashSet();
+            viewer.Open(
+                s.Files.Where(f => ids.Contains(f.Submission)).ToArray(),
+                row.Submission,
+                attempts,
+                row.Record >= 0,
+                api!,
+                route,
+                Gen,
+                s.Generation
+            );
         }
         viewer.SetMarks(byQuestion.Values.SelectMany(m => m).ToArray());
         markList.Children.Clear();
@@ -641,9 +663,54 @@ internal sealed partial class MainWindow
             Refresh();
     }
 
+    async Task BatchGrade()
+    {
+        if (review.Session is not { Prepared: true } session)
+        {
+            await SourceDialog();
+            return;
+        }
+        var form = Stack();
+        var path = route;
+        var list = new ListView
+        {
+            SelectionMode = ListViewSelectionMode.Multiple,
+            IsMultiSelectCheckBoxEnabled = true,
+            ItemsSource = session.Rows.Where(r => r.Queue >= 0).DistinctBy(r => r.Queue).ToArray(),
+            DisplayMemberPath = "Name",
+            MaxHeight = 300,
+        };
+        AutomationProperties.SetName(list, "Submissions to grade");
+        form.Children.Add(list);
+        var instructions = Field(form, "Grading instructions (optional)");
+        await Form(
+            "Grade Selected Submissions",
+            form,
+            "Grade",
+            async () =>
+            {
+                if (review.Session?.Generation != session.Generation || route != path)
+                    throw new InvalidOperationException(
+                        "The submissions changed. Reopen the selection."
+                    );
+                var indices = list.SelectedItems.Cast<Row>().Select(r => r.Queue).ToArray();
+                if (indices.Length == 0)
+                    throw new InvalidOperationException("Choose a submission to grade.");
+                await Action(
+                    path + "/grade",
+                    new { indices, regradeInstruction = instructions.Text }
+                );
+            }
+        );
+    }
+
     async Task Grade(bool all)
     {
-        if (review.Session?.Prepared != true){await SourceDialog();return;}
+        if (review.Session?.Prepared != true)
+        {
+            await SourceDialog();
+            return;
+        }
         string path = route;
         if (all)
         {

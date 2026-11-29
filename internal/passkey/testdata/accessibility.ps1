@@ -66,9 +66,9 @@ switch ($Action) {
         if ($Control -eq 'submission-passage') { $range = $pattern.DocumentRange.FindText('answer',$false,$false) }
         else {
             $range = $pattern.DocumentRange.Clone()
-            $range.MoveEndpointByRange([System.Windows.Automation.TextPatternRangeEndpoint]::End,$range,[System.Windows.Automation.TextPatternRangeEndpoint]::Start)
-            $null = $range.Move([System.Windows.Automation.TextUnit]::Character,[int]$Value)
-            $null = $range.MoveEndpointByUnit([System.Windows.Automation.TextPatternRangeEndpoint]::End,[System.Windows.Automation.TextUnit]::Character,[int]$Length)
+            $range.MoveEndpointByRange([System.Windows.Automation.Text.TextPatternRangeEndpoint]::End,$range,[System.Windows.Automation.Text.TextPatternRangeEndpoint]::Start)
+            $null = $range.Move([System.Windows.Automation.Text.TextUnit]::Character,[int]$Value)
+            $null = $range.MoveEndpointByUnit([System.Windows.Automation.Text.TextPatternRangeEndpoint]::End,[System.Windows.Automation.Text.TextUnit]::Character,[int]$Length)
         }
         $range.Select()
     }
