@@ -10,7 +10,7 @@ const [dir,binary,service] = process.argv.slice(2);
 const windows=process.platform==="win32";
 const support=path.join(dir,"support");
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
-let app,appPID,cli,browser,page,origin;
+let app,appPID,cli,browser,page,origin,sparkle,updatedPID;
 async function until(check,label,ms=20000){
   let last;
   for(let start=Date.now();Date.now()-start<ms;){
@@ -31,7 +31,7 @@ function accessibility(action, name="", ...values) {
   }
   if(action==="key"){
     const key = name==="next" ? "125 using {command down, option down}" : name==="previous" ? "126 using {command down, option down}" : name==="quit" ? "12 using {command down}" : "36";
-    const script = `tell application "System Events" to tell (first application process whose unix id is ${app.pid})
+    const script = `tell application "System Events" to tell (first application process whose unix id is ${appPID})
       set frontmost to true
       if frontmost is false then return false
       key code ${key}
@@ -39,7 +39,7 @@ function accessibility(action, name="", ...values) {
     end tell`;
     return execFileSync("osascript",["-e",script],{encoding:"utf8",timeout:5000}).trim();
   }
-  return execFileSync(path.join(dir, "accessibility"), [String(app.pid), action, name,...values], {encoding:"utf8", timeout:5000}).trim();
+  return execFileSync(path.join(dir, "accessibility"), [String(appPID), action, name,...values], {encoding:"utf8", timeout:5000}).trim();
 }
 function ax(name, press=false) {
   return accessibility(press ? "press" : "exists", name) === "true";
@@ -224,6 +224,7 @@ async function test(){
   }
   const args=["--data-dir",support];
   if(!windows){
+    if(process.env.GRADER_TEST_SPARKLE)sparkle=await require("./sparkle.cjs").prepare(dir,binary);
     const plist=path.join(path.dirname(binary),"../Info.plist");
     const value=k=>execFileSync("plutil",["-extract",k,"raw","-o","-",plist],{encoding:"utf8"}).trim();
     args.push("-AcknowledgedNotes."+value("GraderVersion")+"."+value("CFBundleVersion"),"YES");
@@ -246,6 +247,7 @@ async function test(){
     for(const tool of ["codex","pdftoppm","soffice","codex version"])assert.equal(tools[tool],true,tool);
     console.log("The native launcher found Poppler, LibreOffice and a runnable Codex CLI from the graphical system PATH.");
   }
+  if(!windows)await control("activate","");
   await control("press","unlock-gradebook");await file("delivered");
   await control("press",windows?"Cancel":"Cancel Unlock");
   await until(()=>fs.stat(path.join(dir,"canceled-handoff")),"service canceled native handoff");
@@ -275,7 +277,8 @@ async function test(){
     await fs.rm(path.join(dir,"canceled-handoff"),{force:true});
     await control("press","unlock-gradebook");
     await until(()=>fs.stat(path.join(dir,"canceled-handoff")),"three-minute handoff expiry",210000);
-    if(windows)await control("press","Close");else await control("exists","handoff-error");
+    if(windows)await control("press","Close");
+    else {await control("activate","");await control("exists","handoff-error");}
     console.log("The expired browser handoff was canceled and the native window offered a fresh unlock.");
   }
   await nativeUnlock();
@@ -381,6 +384,29 @@ async function test(){
   assert.equal(await relaunchGate(),false);
   await control("key","quit");await control("press",windows?"Cancel":"Continue Grading");
   assert.equal((await request("GET",hw)).running,1);
+  if(sparkle){
+    await control("activate","");
+    execFileSync("osascript",["-e",`tell application "System Events" to tell (first application process whose unix id is ${appPID}) to click menu item "Check for Updates…" of menu 1 of menu bar item 2 of menu bar 1`]);
+    await control("press","Install Update");
+    await until(sparkle.downloaded,"Sparkle downloaded the signed archive");
+    await until(()=>["Install and Relaunch","Install and Restart"].some(name=>ax(name,true)),"Sparkle install and relaunch",60000);
+    await until(async()=>JSON.parse(await fs.readFile(path.join(dir,"updater-permission"),"utf8")).ready===false,"Sparkle delegate deferred the install");
+    assert.equal(sparkle.version(),sparkle.original);assert.equal((await request("GET",hw)).running,1);
+    await fs.writeFile(path.join(dir,"finish-grade"),"");
+    await until(()=>sparkle.version()===sparkle.next,"Sparkle replaced the disposable app",90000);
+    const bundle=path.resolve(path.dirname(binary),"../..");
+    updatedPID=await until(()=>{
+      const pid=Number(execFileSync(path.join(dir,"accessibility"),["--pid-at",bundle],{encoding:"utf8"}).trim());
+      return pid && pid!==appPID ? pid : false;
+    },"the updated app relaunched");
+    appPID=updatedPID;
+    const previous=origin;
+    origin=await until(async()=>{const url=await fs.readFile(path.join(dir,"origin"),"utf8");return url!==previous && url;},"the relaunched service opened the original workspace");
+    await nativeUnlock();
+    assert.equal((await request("GET",hw)).records.find(r=>r.student.studentId===selected).grades[0].score,9);
+    console.log("Sparkle downloaded the signed update, waited for the active grading job, installed the new build and reopened the same gradebook with its saved score.");
+    return;
+  }
   await fs.writeFile(path.join(dir,"finish-grade"),"");
   await until(async()=>(await request("GET",hw)).running===0,"finished grade");
   if(process.env.GRADER_TEST_DISCOVERY)await documentChecks(hw,selected);
@@ -393,4 +419,8 @@ test().catch(async e=>{
   console.error(e);
   if(windows)try{console.error(await fs.readFile(path.join(dir,"native-errors.log"),"utf8"));}catch{}
   process.exitCode=1;
-}).finally(async()=>{if(windows)app?.stdin.end();else app?.kill();cli?.kill();await browser?.close();});
+}).finally(async()=>{
+  if(windows)app?.stdin.end();else app?.kill();
+  if(updatedPID)try{process.kill(updatedPID);}catch{}
+  cli?.kill();sparkle?.close();await browser?.close();
+});

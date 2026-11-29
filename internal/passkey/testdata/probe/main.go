@@ -128,6 +128,12 @@ func main() {
 		}
 	}()
 	wrapped := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api/desktop/prepare-relaunch" && r.Header.Get("User-Agent") != "Go-http-client/1.1" {
+			c := &capture{ResponseWriter: w}
+			app.ServeHTTP(c, r)
+			_ = os.WriteFile(filepath.Join(probe, "updater-permission"), c.data.Bytes(), 0600)
+			return
+		}
 		if strings.HasSuffix(r.URL.Path, "/events") && strings.Contains(r.URL.Path, "/homeworks/") {
 			offline := filepath.Join(probe, "events-offline")
 			if _, err := os.Stat(offline); err == nil {

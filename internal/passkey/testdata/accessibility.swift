@@ -1,11 +1,23 @@
 import ApplicationServices
+import AppKit
 import Foundation
 
 // Read only the disposable app's accessibility tree. Native tests use the same
 // named controls and actions that assistive technology uses.
 let args = CommandLine.arguments
+if args.count == 3 && args[1] == "--pid-at" {
+  let path = URL(fileURLWithPath: args[2]).resolvingSymlinksInPath()
+  if let running = NSWorkspace.shared.runningApplications.first(where: {
+    $0.bundleURL?.resolvingSymlinksInPath().path == path.path && !$0.isTerminated
+  }) { print(running.processIdentifier) }
+  exit(0)
+}
 if args.count == 2 && args[1] == "--trusted" {
   print(AXIsProcessTrusted() ? "true" : "false")
+  exit(0)
+}
+if args.count == 2 && args[1] == "--voiceover" {
+  print(NSWorkspace.shared.isVoiceOverEnabled ? "true" : "false")
   exit(0)
 }
 guard args.count >= 4, let pid = Int32(args[1]) else { exit(2) }
@@ -22,6 +34,7 @@ var queue = windows
 var seen = Set<AXUIElement>()
 while let element = queue.popLast() {
   guard seen.insert(element).inserted else { continue }
+  if attribute(element, kAXRoleAttribute) as? String == kAXMenuBarRole { continue }
   let values = [
     kAXIdentifierAttribute, kAXTitleAttribute, kAXDescriptionAttribute, kAXValueAttribute,
   ]
