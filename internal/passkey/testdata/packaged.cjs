@@ -231,14 +231,24 @@ async function test(){
     console.log("The native launcher found Poppler, LibreOffice and a runnable Codex CLI from the graphical system PATH.");
   }
   await control("press","unlock-gradebook");await file("delivered");
+  await control("press",windows?"Cancel":"Cancel Unlock");
+  await until(()=>fs.stat(path.join(dir,"canceled-handoff")),"service canceled native handoff");
+  await fs.rm(path.join(dir,"delivered"),{force:true});
+  await fs.rm(path.join(dir,"handoff"),{force:true});
+  await control("press","unlock-gradebook");await file("delivered");
   const unsupportedURL=new URL(await file("handoff"));
   await page.goto(origin+"/passkey?proof=1"+unsupportedURL.hash);
   await page.evaluate(()=>Object.defineProperty(window,"PublicKeyCredential",{value:undefined,configurable:true}));
   await page.getByRole("button",{name:"Use passkey"}).click();
   await page.getByText(/does not support passkeys/i).waitFor();
-  if(!windows)await control("activate","");
-  await control("press",windows?"Cancel":"Cancel Unlock");
-  await until(()=>fs.stat(path.join(dir,"canceled-handoff")),"service canceled native handoff");
+  if(windows){
+    await control("exists","the browser could not finish verification; retry unlock");
+    await control("press","Close");
+  } else {
+    await control("activate","");
+    await control("exists","handoff-error");
+  }
+  console.log("A browser without passkey support abandoned its handoff and the native app offered a fresh unlock.");
   await fs.rm(path.join(dir,"delivered"),{force:true});await fs.rm(path.join(dir,"origin"),{force:true});
   await fs.writeFile(path.join(dir,"stop-during-unlock"),"");
   await control("press","unlock-gradebook");
