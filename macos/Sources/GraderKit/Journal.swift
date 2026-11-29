@@ -31,6 +31,7 @@ package struct Journal {
             .filter { $0.edit.gradebookId == book }
     }
     package func finish(_ item: PendingMark) throws {
-        try FileManager.default.removeItem(at: directory.appendingPathComponent(item.id))
+        do { try FileManager.default.removeItem(at: directory.appendingPathComponent(item.id)) }
+        catch let error as CocoaError where error.code == .fileNoSuchFile {}
     }
 }

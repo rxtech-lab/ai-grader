@@ -53,8 +53,19 @@ def check(executable, key):
                 assert "javascript" in response.headers["Content-Type"] and len(response.read()) > 1000
             print("Packaged app served its browser entry and", entry.asset)
         finally:
-            child.terminate()
+            child.kill()
             child.wait(timeout=15)
+        deadline = time.monotonic() + 12
+        while True:
+            try:
+                with socket.create_connection(("127.0.0.1", port), timeout=0.3):
+                    pass
+            except OSError:
+                break
+            if time.monotonic() >= deadline:
+                raise RuntimeError("Grading service still accepts connections after its host was killed")
+            time.sleep(0.15)
+        print("Force-closing the desktop host stopped its service.")
 
 
 if __name__ == "__main__":

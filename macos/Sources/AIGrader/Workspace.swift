@@ -80,7 +80,7 @@ final class Workspace: ObservableObject {
             if !catalog.legacy.isEmpty { courses.append(.unassigned) }
             for pending in try journal.pending(book:book) {
                 do { try await deliver(pending) }
-                catch { self.error = "Pending annotation for \(pending.edit.studentId): \(error.localizedDescription)"; break }
+                catch { self.error = "Pending annotation for \(pending.edit.studentId): \(error.localizedDescription)" }
             }
         }
     }

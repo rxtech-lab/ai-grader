@@ -55,8 +55,9 @@ try {
     try {
         [xml]$built = [IO.StreamReader]::new($zip.GetEntry('AppxManifest.xml').Open()).ReadToEnd()
         if ($built.Package.Identity.Version -ne $version -or $built.Package.Identity.ProcessorArchitecture -ne 'x64' -or $built.Package.Dependencies.PackageDependency.Name -match 'WindowsAppRuntime') { throw 'Unexpected MSIX identity, version or runtime dependency.' }
+        $entries = $zip.Entries.FullName
         foreach ($file in 'grader-service.exe','AiGrader.App.exe','Microsoft.UI.Xaml.dll','coreclr.dll','AppxSignature.p7x') {
-            if (!$zip.GetEntry($file)) { throw "Package is missing $file" }
+            if ($entries -notcontains $file) { throw "Package is missing $file" }
         }
     } finally { $zip.Dispose() }
     Write-Output "Built $artifact"

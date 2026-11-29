@@ -18,6 +18,7 @@ struct MarkEditor: View {
     @State private var adjust = false
     @State private var criterion: Int
     @State private var deleting = false
+    @State private var pending: PendingMark?
     @State private var busy = false
     @State private var error = ""
     init(model:Workspace,selection:MarkSelection) {
@@ -35,17 +36,18 @@ struct MarkEditor: View {
                 TextField("Comment",text:$note,axis:.vertical)
                 TextField("Deduction",text:$points)
                 Toggle("Adjust the saved score",isOn:$adjust)
-                if !error.isEmpty { Text(error).foregroundStyle(.red) }
-            }.formStyle(.grouped)
+            }.formStyle(.grouped).disabled(pending != nil)
+            if !error.isEmpty { Text(error).foregroundStyle(.red) }
             HStack {
-                if selection.position >= 0 {Button("Delete…",role:.destructive){deleting = true}}
-                Spacer(); Button("Cancel"){dismiss()}; Button("Save"){save(false)}.keyboardShortcut(.defaultAction)
+                if selection.position >= 0 && pending == nil {Button("Delete…",role:.destructive){deleting = true}}
+                Spacer(); Button("Close"){dismiss()}; Button(pending == nil ? "Save" : "Retry"){save(false)}.keyboardShortcut(.defaultAction)
             }
         }.padding(20).frame(minWidth:440,minHeight:360).frame(maxHeight:.infinity)
         .disabled(busy).overlay {if busy {ProgressView("Saving annotation…").padding().background(.regularMaterial)}}
         .alert("Delete Annotation?",isPresented:$deleting){Button("Delete",role:.destructive){save(true)};Button("Cancel",role:.cancel){}}
     }
     func save(_ delete:Bool) {
+        if let pending { send(pending); return }
         let old = selection.key
         let key = EditKey(book:old.book,route:old.route,row:old.row,criterion:criterion)
         var m = selection.mark; m.note = note
@@ -54,11 +56,23 @@ struct MarkEditor: View {
         else {error = "Enter a deduction within the criterion maximum.";return}
         let edit = MarkEdit(key:key,position:selection.position,expected:selection.position >= 0 ? selection.mark : nil,mark:delete ? nil : m,adjust:adjust)
         let item = PendingMark(route:key.route,edit:edit)
+        do { try model.journal.persist(item) }
+        catch { self.error = error.localizedDescription; return }
+        pending = item
+        send(item)
+    }
+    func send(_ item: PendingMark) {
         busy = true
         Task {
             defer {busy = false}
-            do { try model.journal.persist(item); try await model.deliver(item); dismiss() }
-            catch { self.error = error.localizedDescription }
+            do { try await model.deliver(item); dismiss() }
+            catch {
+                if let response = error as? ServiceFailure, [400,404,409,422].contains(response.status) {
+                    do { try model.journal.finish(item); pending = nil }
+                    catch { self.error = error.localizedDescription; return }
+                }
+                self.error = error.localizedDescription
+            }
         }
     }
 }

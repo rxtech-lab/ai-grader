@@ -1,0 +1,10 @@
+{
+  "name": "grader",
+  "private": true,
+  "scripts": {
+    "start": "make run",
+    "build": "make build",
+    "dev": "make dev",
+    "test": "go test ./..."
+  }
+}

@@ -16,32 +16,15 @@ async function until(check,label,ms=20000){
     try{const v=await check();if(v)return v;}catch(e){last=e;}
     await sleep(150);
   }
+  if (app && app.exitCode === null) console.error(accessibility("dump").slice(0, 4800));
   throw Error("Timed out: "+label+(last?" ("+last.message+")":""));
 }
 async function file(name){return until(()=>fs.readFile(path.join(dir,name),"utf8"),name);}
-function ax(name,press=false){
-  const script=`tell application "System Events"
-    set target to first application process whose unix id is ${app.pid}
-    tell target
-      if count of windows is 0 then return false
-      repeat with itemRef in entire contents of window 1
-        try
-          if (value of attribute "AXIdentifier" of itemRef as text) is "${name}" then
-            ${press?'perform action "AXPress" of itemRef':''}
-            return true
-          end if
-        end try
-        try
-          if (name of itemRef as text) is "${name}" or (description of itemRef as text) is "${name}" then
-            ${press?'perform action "AXPress" of itemRef':''}
-            return true
-          end if
-        end try
-      end repeat
-    end tell
-    return false
-  end tell`;
-  return execFileSync("osascript",["-e",script],{encoding:"utf8",timeout:4000}).trim()==="true";
+function accessibility(action, name="") {
+  return execFileSync(path.join(dir, "accessibility"), [String(app.pid), action, name], {encoding:"utf8", timeout:5000}).trim();
+}
+function ax(name, press=false) {
+  return accessibility(press ? "press" : "exists", name) === "true";
 }
 async function nativeUnlock(){
   await fs.rm(path.join(dir,"handoff"),{force:true});await fs.rm(path.join(dir,"delivered"),{force:true});

@@ -162,6 +162,9 @@ func (s *Server) saveAnnotation(r *http.Request, in storage.AnnotationEdit) (any
 		return nil, err
 	}
 	if err = sess.reload(r.Context()); err != nil {
+		if in.OperationID != "" {
+			return nil, httpError(http.StatusServiceUnavailable, "annotation saved; retry to refresh the gradebook")
+		}
 		return nil, err
 	}
 	if in.OperationID == "" {

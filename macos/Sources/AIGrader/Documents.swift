@@ -139,12 +139,16 @@ private struct NativePDF: NSViewRepresentable {
 }
 private final class PassageView: NSTextView {
     var marking = false
+    var sourceData: Data?
+    var passage = Passage("")
     var callback: ((String,Int)->Void)?
     override func mouseUp(with event:NSEvent) { super.mouseUp(with:event); if marking { markSelection() } }
     override func keyDown(with event:NSEvent) {
         if marking && event.keyCode == 36 { markSelection() } else { super.keyDown(with:event) }
     }
-    func markSelection() { let r = selectedRange(); if r.length > 0 { callback?((string as NSString).substring(with:r),r.location) } }
+    func markSelection() {
+        if let (quote,offset) = passage.original(selectedRange()) { callback?(quote,offset) }
+    }
 }
 private struct NativeText: NSViewRepresentable {
     let data: Data, marks:[Mark], marking:Bool
@@ -157,12 +161,15 @@ private struct NativeText: NSViewRepresentable {
     }
     func updateNSView(_ scroll:NSScrollView,context:Context) {
         guard let t = scroll.documentView as? PassageView else {return}
-        let text = String(decoding:data,as:UTF8.self)
-        if t.string != text { t.string = text }
+        if t.sourceData != data {
+            t.sourceData = data
+            t.passage = Passage(String(decoding:data,as:UTF8.self))
+            t.string = t.passage.display
+        }
         t.marking = marking; t.callback = select
-        t.layoutManager?.removeTemporaryAttribute(.backgroundColor,forCharacterRange:NSRange(location:0,length:(text as NSString).length))
-        for m in marks { if let offset = m.textStart, let quote = m.quote, offset >= 0, offset+quote.utf16.count <= text.utf16.count {
-            t.layoutManager?.addTemporaryAttribute(.backgroundColor,value:NSColor.systemYellow.withAlphaComponent(0.4),forCharacterRange:NSRange(location:offset,length:quote.utf16.count))
+        t.layoutManager?.removeTemporaryAttribute(.backgroundColor,forCharacterRange:NSRange(location:0,length:(t.string as NSString).length))
+        for m in marks { if let offset = m.textStart, let quote = m.quote, let range = t.passage.highlight(quote:quote,at:offset) {
+            t.layoutManager?.addTemporaryAttribute(.backgroundColor,value:NSColor.systemYellow.withAlphaComponent(0.4),forCharacterRange:range)
         } }
     }
 }

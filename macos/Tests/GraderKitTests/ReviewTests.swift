@@ -2,6 +2,16 @@ import XCTest
 @testable import GraderKit
 
 final class ReviewTests: XCTestCase {
+    func testMixedNewlinesAndEmoji() {
+        let passage = Passage("🙂\r\nanswer\ranswer\nanswer\r\nend")
+        XCTAssertEqual(passage.display, "🙂\nanswer\nanswer\nanswer\nend")
+        let native = (passage.display as NSString).range(of: "answer\nend")
+        let original = passage.original(native)
+        XCTAssertEqual(original?.0, "answer\r\nend")
+        XCTAssertEqual(original?.1, 18)
+        XCTAssertEqual(passage.highlight(quote:"answer\r\nend",at:18),native)
+        XCTAssertNil(passage.highlight(quote:"different",at:18))
+    }
     func testOriginsAndTickets() throws {
         let origin = try LaunchProtocol.origin("GRADER_DESKTOP correct http://localhost:3214",token:"correct")
         for bad in ["http://localhost:3214?extra","http://localhost:3214@elsewhere","http://localhost:3214/path","http://127.0.0.1:3214"] {
