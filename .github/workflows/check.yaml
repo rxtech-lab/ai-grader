@@ -6,7 +6,7 @@ permissions:
 
 jobs:
   app:
-    runs-on: macos-15
+    runs-on: [self-hosted, macOS, ARM64]
     env:
       BUILD_RECORD: ${{ github.workspace }}/.ci-build-record.json
     steps:
@@ -26,12 +26,16 @@ jobs:
         with:
           python-version: "3.13"
       - uses: oven-sh/setup-bun@v2
+      - name: Show Xcode and macOS SDK versions
+        run: |
+          xcodebuild -version
+          xcrun --sdk macosx --show-sdk-version
       - name: Install lint tools
         run: |
           bun install --frozen-lockfile
-          brew install swiftlint
+          command -v swiftlint >/dev/null || brew install swiftlint
       - name: Install preview and grading test tools
-        run: brew install poppler
+        run: command -v pdftoppm >/dev/null || brew install poppler
       - name: Build UI and service from the push record
         env:
           GH_TOKEN: ${{ github.token }}
