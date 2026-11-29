@@ -9,6 +9,7 @@ import { makeTheme } from "./theme";
 import { FeedbackProvider } from "./components/Feedback";
 import { PickerProvider } from "./components/FilePicker";
 import { SettingsProvider } from "./components/SettingsContext";
+import { PasskeyPage } from "./components/DatabaseDialog";
 import { AppShell } from "./components/AppShell";
 import { ClassesPage } from "./pages/ClassesPage";
 import { ClassPage } from "./pages/ClassPage";
@@ -44,7 +45,7 @@ function App() {
   return (
     <ThemeProvider theme={theme}>
       <CssBaseline />
-      <SettingsProvider>
+      {location.pathname === "/passkey" ? <PasskeyPage /> : <SettingsProvider>
         <FeedbackProvider>
           <PickerProvider>
             <BrowserRouter>
@@ -54,7 +55,7 @@ function App() {
             </BrowserRouter>
           </PickerProvider>
         </FeedbackProvider>
-      </SettingsProvider>
+      </SettingsProvider>}
     </ThemeProvider>
   );
 }

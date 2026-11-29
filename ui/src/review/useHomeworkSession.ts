@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { api, errorText, hwPath } from "../api/client";
+import { api, errorText, hwPath, versionedURL } from "../api/client";
 import type { Grade, HomeworkSession, Job, Row } from "../api/types";
 
 export const ACTIVE = new Set(["grading", "canceling"]);
@@ -21,7 +21,7 @@ export function useHomeworkSession(classId: number, id: string) {
 
   useEffect(() => {
     reload();
-    const source = new EventSource(`${hwPath(classId, id)}/events`);
+    const source = new EventSource(versionedURL(`${hwPath(classId, id)}/events`));
     source.addEventListener("session", (e) => {
       const next = JSON.parse((e as MessageEvent).data) as HomeworkSession;
       if (generation.current !== next.generation) {

@@ -2,6 +2,7 @@ package storage
 
 import (
 	"context"
+	"crypto/rand"
 	"database/sql"
 	"errors"
 
@@ -25,7 +26,7 @@ func (s *Store) NewCourseClass(ctx context.Context, offering roster.Summary, mem
 		}
 	}
 	offering.Size = 0
-	err = s.transaction(ctx, func(tx *sql.Tx) error {
+	err = s.transaction(ctx, func(tx *queries) error {
 		var err error
 		offering.ID, err = insertClassOffering(ctx, tx, offering)
 		if err != nil || data == "" {
@@ -36,11 +37,11 @@ func (s *Store) NewCourseClass(ctx context.Context, offering roster.Summary, mem
 	return offering, err
 }
 
-func insertClassOffering(ctx context.Context, tx *sql.Tx, offering roster.Summary) (int64, error) {
+func insertClassOffering(ctx context.Context, tx *queries, offering roster.Summary) (int64, error) {
 	// The legacy name column is globally unique. Keep the internal key
 	// independent of metadata that can change after the class is created.
 	var id int64
-	if err := tx.QueryRowContext(ctx, "INSERT INTO classes(name) VALUES(? || lower(hex(randomblob(16)))) RETURNING id", "\x1fcourse/").Scan(&id); err != nil {
+	if err := tx.QueryRowContext(ctx, "INSERT INTO classes(name) VALUES(?) RETURNING id", "\x1fcourse/"+rand.Text()).Scan(&id); err != nil {
 		return 0, err
 	}
 	err := tx.QueryRowContext(ctx, `INSERT INTO class_offerings(class_id,course_number,term,year,display_name)
@@ -59,7 +60,7 @@ func (s *Store) UpdateCourseClass(ctx context.Context, offering roster.Summary) 
 	if err != nil {
 		return roster.Summary{}, err
 	}
-	err = s.transaction(ctx, func(tx *sql.Tx) error {
+	err = s.transaction(ctx, func(tx *queries) error {
 		_, err := classSummary(ctx, tx, offering.ID)
 		if err != nil {
 			return err
@@ -84,13 +85,14 @@ func (s *Store) UpdateCourseClass(ctx context.Context, offering roster.Summary) 
 }
 
 // DeleteCourseClass hides the class and its homework while preserving their links.
-func (s *Store) DeleteCourseClass(ctx context.Context, id int64) (err error) {
-	defer s.redact(&err)
-	err = s.db.QueryRowContext(ctx, "UPDATE classes SET deleted_at=unixepoch() WHERE id=? AND deleted_at IS NULL RETURNING id", id).Scan(&id)
-	if errors.Is(err, sql.ErrNoRows) {
-		return errors.New("this class is unavailable or already in the recycle bin")
-	}
-	return err
+func (s *Store) DeleteCourseClass(ctx context.Context, id int64) error {
+	return s.transaction(ctx, func(tx *queries) error {
+		err := tx.QueryRowContext(ctx, "UPDATE classes SET deleted_at=unixepoch() WHERE id=? AND deleted_at IS NULL RETURNING id", id).Scan(&id)
+		if errors.Is(err, sql.ErrNoRows) {
+			return errors.New("this class is unavailable or already in the recycle bin")
+		}
+		return err
+	})
 }
 
 // ImportClassRoster adds or refreshes members in an explicitly chosen class.
@@ -100,7 +102,7 @@ func (s *Store) ImportClassRoster(ctx context.Context, classID int64, members []
 		return roster.Summary{}, err
 	}
 	var offering roster.Summary
-	err = s.transaction(ctx, func(tx *sql.Tx) error {
+	err = s.transaction(ctx, func(tx *queries) error {
 		var err error
 		offering, err = classSummary(ctx, tx, classID)
 		if err != nil {

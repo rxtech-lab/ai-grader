@@ -27,7 +27,8 @@ type Settings struct {
 // A mutex serializes changes to the listener and its settings.
 type Service struct {
 	mu        sync.Mutex
-	db        *storage.Store
+	gate      *sync.RWMutex
+	endpoint  http.Handler
 	workspace string
 	path      string
 	settings  Settings
@@ -37,7 +38,12 @@ type Service struct {
 }
 
 func Open(db *storage.Store, workspace string) *Service {
-	s := &Service{db: db, workspace: workspace, path: filepath.Join(workspace, ".grader-mcp.json"), settings: Settings{Port: DefaultPort}}
+	return OpenWithGate(db, workspace, new(sync.RWMutex))
+}
+
+// OpenWithGate shares the activation barrier with web requests and grading.
+func OpenWithGate(db *storage.Store, workspace string, gate *sync.RWMutex) *Service {
+	s := &Service{gate: gate, endpoint: handler(db, workspace), workspace: workspace, path: filepath.Join(workspace, ".grader-mcp.json"), settings: Settings{Port: DefaultPort}}
 	data, err := os.ReadFile(s.path)
 	if errors.Is(err, os.ErrNotExist) {
 		return s
@@ -142,13 +148,34 @@ func (s *Service) listen(port int) (*http.Server, net.Listener, error) {
 	if err != nil {
 		return nil, nil, fmt.Errorf("start MCP on port %d: %w", port, err)
 	}
-	return &http.Server{Addr: address, Handler: handler(s.db, s.workspace), ReadHeaderTimeout: 5 * time.Second, IdleTimeout: 30 * time.Second}, listener, nil
+	return &http.Server{Addr: address, Handler: http.HandlerFunc(s.serve), ReadHeaderTimeout: 5 * time.Second, IdleTimeout: 30 * time.Second}, listener, nil
+}
+
+// PrepareReplacement builds a fresh MCP session namespace. The caller holds
+// the exclusive activation barrier until the replacement is committed.
+func (s *Service) PrepareReplacement(db *storage.Store) func() {
+	next := handler(db, s.workspace)
+	return func() { s.endpoint = next }
+}
+
+func (s *Service) serve(w http.ResponseWriter, r *http.Request) {
+	// Responses use JSON. A standalone SSE connection would pin a retired database.
+	if r.Method == http.MethodGet {
+		w.Header().Set("Allow", "POST, DELETE")
+		w.WriteHeader(http.StatusMethodNotAllowed)
+		return
+	}
+	s.gate.RLock()
+	defer s.gate.RUnlock()
+	if r.Context().Err() == nil {
+		s.endpoint.ServeHTTP(w, r)
+	}
 }
 
 func handler(db *storage.Store, workspace string) http.Handler {
 	server := newServer(db, workspace)
 	transport := mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return server }, &mcp.StreamableHTTPOptions{
-		Stateless: true, JSONResponse: true,
+		JSONResponse: true, SessionTimeout: 10 * time.Minute,
 	})
 	mux := http.NewServeMux()
 	mux.HandleFunc("/mcp", func(w http.ResponseWriter, r *http.Request) {

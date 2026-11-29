@@ -5,11 +5,13 @@ import (
 	"context"
 
 	"github.com/sirily11/ai-grader/internal/grader"
+	"github.com/sirily11/ai-grader/internal/runner"
 )
 
 // Request carries everything a provider needs for one grading turn.
 // An empty Model selects the provider's configured default.
 type Request struct {
+	Sandbox            *runner.Handle // Nil when execution is disabled.
 	Homework           grader.Homework
 	Submission         grader.Submission
 	Model              string

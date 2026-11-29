@@ -24,8 +24,8 @@ func (s *Store) CreateClass(ctx context.Context, name string, members []grader.S
 		return roster.Summary{}, err
 	}
 	result := roster.Summary{Name: name, Size: len(members)}
-	err = s.transaction(ctx, func(tx *sql.Tx) error {
-		err := tx.QueryRowContext(ctx, "INSERT INTO classes(name) VALUES(?) ON CONFLICT(name) DO NOTHING RETURNING id", name).Scan(&result.ID)
+	err = s.transaction(ctx, func(tx *queries) error {
+		err := tx.QueryRowContext(ctx, "INSERT INTO classes(name) VALUES(?) ON CONFLICT DO NOTHING RETURNING id", name).Scan(&result.ID)
 		if errors.Is(err, sql.ErrNoRows) {
 			return errors.New("a class with that name already exists; choose another name")
 		}
@@ -33,7 +33,7 @@ func (s *Store) CreateClass(ctx context.Context, name string, members []grader.S
 			return err
 		}
 		_, err = tx.ExecContext(ctx, `INSERT INTO class_members(class_id,position,student_id,name)
-			SELECT ?,key,json_extract(value,'$.studentId'),json_extract(value,'$.name') FROM json_each(?)`, result.ID, string(data))
+			SELECT ?,key,value->>'studentId',value->>'name' FROM `+tx.arrayRows("?", "entry"), result.ID, string(data))
 		if err != nil {
 			return err
 		}
@@ -53,7 +53,7 @@ func (s *Store) CreateCourseClass(ctx context.Context, offering roster.Summary, 
 	if err != nil {
 		return roster.Summary{}, err
 	}
-	err = s.transaction(ctx, func(tx *sql.Tx) error {
+	err = s.transaction(ctx, func(tx *queries) error {
 		err := tx.QueryRowContext(ctx, `SELECT class_id FROM class_offerings WHERE course_number=? AND term=? AND year=?`,
 			offering.CourseNumber, offering.Term, offering.Year).Scan(&offering.ID)
 		if errors.Is(err, sql.ErrNoRows) {
@@ -122,12 +122,12 @@ func classRosterData(members []grader.Student) (string, error) {
 	return string(data), err
 }
 
-func writeClassRoster(ctx context.Context, tx *sql.Tx, offering *roster.Summary, data string) error {
+func writeClassRoster(ctx context.Context, tx *queries, offering *roster.Summary, data string) error {
 	if err := upsertStudentProfiles(ctx, tx, data); err != nil {
 		return err
 	}
 	if _, err := tx.ExecContext(ctx, `WITH incoming AS (
-			SELECT key,json_extract(value,'$.studentId') AS student_id,json_extract(value,'$.name') AS name FROM json_each(?)
+			SELECT key,value->>'studentId' AS student_id,value->>'name' AS name FROM `+tx.arrayRows("?", "entry")+`
 		), current AS (
 			SELECT coalesce(max(position),-1) AS last_position FROM class_members WHERE class_id=?
 		)
@@ -140,17 +140,17 @@ func writeClassRoster(ctx context.Context, tx *sql.Tx, offering *roster.Summary,
 	}
 	if _, err := tx.ExecContext(ctx, `UPDATE class_members
 		SET name=(SELECT p.name FROM student_profiles p WHERE p.student_id=class_members.student_id)
-		WHERE class_id=? AND student_id IN (SELECT json_extract(value,'$.studentId') FROM json_each(?))`,
+		WHERE class_id=? AND student_id IN (SELECT value->>'studentId' FROM `+tx.arrayRows("?", "entry")+`)`,
 		offering.ID, data); err != nil {
 		return err
 	}
 	return tx.QueryRowContext(ctx, "SELECT count(*) FROM class_members m WHERE class_id=? AND NOT EXISTS (SELECT 1 FROM deleted_students WHERE student_id=m.student_id)", offering.ID).Scan(&offering.Size)
 }
 
-func upsertStudentProfiles(ctx context.Context, tx *sql.Tx, members string) error {
+func upsertStudentProfiles(ctx context.Context, tx *queries, members string) error {
 	var previous, current string
 	err := tx.QueryRowContext(ctx, `SELECT r.previous_id,r.student_id FROM student_id_redirects r
-		JOIN json_each(?) AS member ON json_extract(member.value,'$.studentId')=r.previous_id
+		JOIN `+tx.arrayRows("?", "member")+` ON member.value->>'studentId'=r.previous_id
 		ORDER BY member.key LIMIT 1`, members).Scan(&previous, &current)
 	if err == nil {
 		return fmt.Errorf("student ID %q was changed to %q; update the roster CSV before importing", previous, current)
@@ -159,9 +159,9 @@ func upsertStudentProfiles(ctx context.Context, tx *sql.Tx, members string) erro
 		return err
 	}
 	_, err = tx.ExecContext(ctx, `INSERT INTO student_profiles(student_id,name,first_name,last_name,email)
-		SELECT json_extract(value,'$.studentId'),json_extract(value,'$.name'),
-			coalesce(json_extract(value,'$.firstName'),''),coalesce(json_extract(value,'$.lastName'),''),coalesce(json_extract(value,'$.email'),'')
-		FROM json_each(?) WHERE json_extract(value,'$.studentId') <> ''
+		SELECT value->>'studentId',value->>'name',
+			coalesce(value->>'firstName',''),coalesce(value->>'lastName',''),coalesce(value->>'email','')
+		FROM `+tx.arrayRows("?", "entry")+` WHERE value->>'studentId' <> ''
 		ON CONFLICT(student_id) DO UPDATE SET name=excluded.name,
 			first_name=coalesce(nullif(excluded.first_name,''),student_profiles.first_name),
 			last_name=coalesce(nullif(excluded.last_name,''),student_profiles.last_name),
@@ -171,7 +171,7 @@ func upsertStudentProfiles(ctx context.Context, tx *sql.Tx, members string) erro
 
 func (s *Store) Classes(ctx context.Context) (result []roster.Summary, err error) {
 	defer s.redact(&err)
-	return classes(ctx, s.db)
+	return classes(ctx, s.queries())
 }
 
 func classes(ctx context.Context, db reader) (result []roster.Summary, err error) {
@@ -179,7 +179,7 @@ func classes(ctx context.Context, db reader) (result []roster.Summary, err error
 		coalesce(o.course_number,''),coalesce(o.term,''),coalesce(o.year,0)
 		FROM classes c LEFT JOIN class_offerings o ON o.class_id=c.id
 		LEFT JOIN class_members m ON m.class_id=c.id AND NOT EXISTS (SELECT 1 FROM deleted_students WHERE student_id=m.student_id)
-		WHERE c.deleted_at IS NULL GROUP BY c.id ORDER BY o.year DESC,coalesce(o.course_number,c.name) COLLATE NOCASE,o.term,c.id`)
+		WHERE c.deleted_at IS NULL GROUP BY c.id,c.name,o.year,o.term,o.course_number,o.display_name ORDER BY o.year DESC NULLS LAST,lower(coalesce(o.course_number,c.name)),o.term,c.id`)
 	if err != nil {
 		return nil, err
 	}
@@ -196,7 +196,7 @@ func classes(ctx context.Context, db reader) (result []roster.Summary, err error
 
 func (s *Store) StudentProfiles(ctx context.Context) (result []grader.Student, err error) {
 	defer s.redact(&err)
-	return studentProfiles(ctx, s.db)
+	return studentProfiles(ctx, s.queries())
 }
 
 func studentProfiles(ctx context.Context, db reader) (result []grader.Student, err error) {
@@ -227,7 +227,7 @@ func studentProfiles(ctx context.Context, db reader) (result []grader.Student, e
 	), ranked AS (
 		SELECT *, row_number() OVER (PARTITION BY student_id ORDER BY priority,class_id DESC) AS rank FROM candidates
 	)
-	SELECT student_id,name,first_name,last_name,email FROM ranked WHERE rank=1 AND NOT EXISTS (SELECT 1 FROM deleted_students d WHERE d.student_id=ranked.student_id) ORDER BY name COLLATE NOCASE,student_id`)
+	SELECT student_id,name,first_name,last_name,email FROM ranked WHERE rank=1 AND NOT EXISTS (SELECT 1 FROM deleted_students d WHERE d.student_id=ranked.student_id) ORDER BY lower(name),student_id`)
 	if err != nil {
 		return nil, err
 	}
@@ -246,7 +246,7 @@ func studentProfiles(ctx context.Context, db reader) (result []grader.Student, e
 
 func (s *Store) HomeworkClassID(ctx context.Context, hwID string) (id int64, err error) {
 	defer s.redact(&err)
-	return homeworkClassID(ctx, s.db, hwID)
+	return homeworkClassID(ctx, s.queries(), hwID)
 }
 
 func homeworkClassID(ctx context.Context, db reader, hwID string) (id int64, err error) {
@@ -263,7 +263,7 @@ func homeworkClassID(ctx context.Context, db reader, hwID string) (id int64, err
 
 func (s *Store) Class(ctx context.Context, id int64, hwID string) (roster.Class, error) {
 	var c roster.Class
-	err := s.transaction(ctx, func(tx *sql.Tx) error {
+	err := s.transaction(ctx, func(tx *queries) error {
 		var err error
 		c, err = readClass(ctx, tx, id, hwID)
 		return err
@@ -271,7 +271,7 @@ func (s *Store) Class(ctx context.Context, id int64, hwID string) (roster.Class,
 	return c, err
 }
 
-func readClass(ctx context.Context, tx *sql.Tx, id int64, hwID string) (roster.Class, error) {
+func readClass(ctx context.Context, tx *queries, id int64, hwID string) (roster.Class, error) {
 	if id == 0 {
 		return roster.Class{}, nil
 	}
@@ -342,7 +342,7 @@ type Gradebook struct {
 // cannot combine two different assignments of students to roster positions.
 func (s *Store) Gradebook(ctx context.Context, hwID string) (Gradebook, error) {
 	var book Gradebook
-	err := s.transaction(ctx, func(tx *sql.Tx) error {
+	err := s.transaction(ctx, func(tx *queries) error {
 		var err error
 		book, err = readGradebook(ctx, tx, hwID)
 		return err
@@ -350,7 +350,7 @@ func (s *Store) Gradebook(ctx context.Context, hwID string) (Gradebook, error) {
 	return book, err
 }
 
-func readGradebook(ctx context.Context, tx *sql.Tx, hwID string) (Gradebook, error) {
+func readGradebook(ctx context.Context, tx *queries, hwID string) (Gradebook, error) {
 	var book Gradebook
 	id, err := homeworkClassID(ctx, tx, hwID)
 	if err != nil {
@@ -371,7 +371,7 @@ func readGradebook(ctx context.Context, tx *sql.Tx, hwID string) (Gradebook, err
 // including for homework recorded before classes were introduced.
 func (s *Store) SubmissionStudents(ctx context.Context, hwID string) (result []grader.Student, err error) {
 	defer s.redact(&err)
-	rows, err := s.db.QueryContext(ctx, `SELECT student_id,name FROM students WHERE student_id IN (`+homeworkStudents+`)
+	rows, err := s.queries().QueryContext(ctx, `SELECT student_id,name FROM students WHERE student_id IN (`+homeworkStudents+`)
 		AND EXISTS (SELECT 1 FROM homeworks h `+homeworkClassJoins+` WHERE h.id=? AND `+activeHomework+`)
 		AND NOT (`+studentInBin("?", "students.student_id")+`) ORDER BY student_id`, hwID, hwID, hwID, hwID, hwID)
 	if err != nil {
@@ -398,7 +398,7 @@ type Batch struct {
 }
 
 func (s *Store) PrepareBatch(ctx context.Context, batch Batch) error {
-	return s.transaction(ctx, func(tx *sql.Tx) error {
+	return s.transaction(ctx, func(tx *queries) error {
 		hw := batch.Homework
 		var err error
 		if batch.ClassID != 0 {
@@ -431,7 +431,7 @@ func (s *Store) PrepareBatch(ctx context.Context, batch Batch) error {
 }
 
 func (s *Store) LinkClass(ctx context.Context, hwID string, classID int64, matches map[string]int) error {
-	return s.transaction(ctx, func(tx *sql.Tx) error {
+	return s.transaction(ctx, func(tx *queries) error {
 		if err := checkHomeworkDeletion(ctx, tx, hwID); err != nil {
 			return err
 		}
@@ -439,7 +439,7 @@ func (s *Store) LinkClass(ctx context.Context, hwID string, classID int64, match
 	})
 }
 
-func linkClass(ctx context.Context, tx *sql.Tx, hwID string, classID int64, matches map[string]int) error {
+func linkClass(ctx context.Context, tx *queries, hwID string, classID int64, matches map[string]int) error {
 	var differentOffering bool
 	if err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM homework_classes c
 		JOIN class_offerings o ON o.class_id=c.class_id WHERE c.homework_id=? AND c.class_id<>?)`, hwID, classID).Scan(&differentOffering); err != nil {
@@ -461,11 +461,11 @@ func linkClass(ctx context.Context, tx *sql.Tx, hwID string, classID int64, matc
 	if err != nil || len(matches) == 0 {
 		return err
 	}
-	const rosterMatches = `WITH visible AS (
+	rosterMatches := `WITH visible AS (
 		SELECT position,row_number() OVER (ORDER BY position)-1 AS idx FROM class_members m WHERE class_id=?1
 		AND NOT EXISTS (SELECT 1 FROM deleted_students WHERE student_id=m.student_id)
 	), requested AS (
-		SELECT e.key AS student_id,v.position FROM json_each(?2) e LEFT JOIN visible v ON v.idx=e.value
+		SELECT e.key AS student_id,v.position FROM ` + tx.objectRows("?2", "e") + ` LEFT JOIN visible v ON v.idx=CAST(e.value AS bigint)
 	) `
 	var conflict bool
 	if err := tx.QueryRowContext(ctx, rosterMatches+`SELECT EXISTS (SELECT 1 FROM requested r

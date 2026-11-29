@@ -4,11 +4,11 @@ AI Grader is a local desktop web app for grading homework with Codex. Grade many
 
 ## Run
 
-Install Go 1.25 or later and Node.js 20 or later, then run the following from the repository root.
+Install Go 1.26 or later and Node.js 24 or later, then run the following from the repository root.
 
 ```sh
 make build      # builds the Vite UI and embeds it in ./grader
-./grader        # opens http://127.0.0.1:7420 in your browser
+./grader        # opens http://localhost:7420 in your browser
 ```
 
 For grading, install the Codex CLI and sign in with `codex login`. The grader uses `codex app-server` over stdio. The assistant and export chat can also use the signed-in Claude Code CLI. For PDFs, install Poppler so `pdftoppm` and `pdfinfo` are on your path. Grade review, manual exports, and usage work without Codex. If Poppler cannot read a PDF's page catalog, the grader can use a local Node.js or Bun installation to recover a temporary copy for grading and review.
@@ -21,10 +21,16 @@ For grading, install the Codex CLI and sign in with `codex login`. The grader us
 | `--model ID`, `-m ID` | Grading model. Defaults to the saved setting or the Codex default. |
 | `--list-models` | Print the models reported by the installed Codex app-server and exit. |
 | `--codex PATH` | Select a specific Codex CLI executable. |
-| `--db PATH_OR_URL` | Open a local SQLite file or a Turso database. Defaults to `TURSO_DATABASE_URL`, then `grader.db`. |
+| `--db PATH` | Use a local SQLite file for this CLI session. |
+| `--build-info` | Print version, commit, channel, build number and bundled release notes. |
+| `--data-dir PATH` | Use a separate private application-support directory. |
 | `--run-code` | Give the grading agent access to the Docker code runner. |
 
-The app reads `.env` in the launch directory. Command-line options override the environment, including `GRADING_MODEL`. Supply a Turso token through `TURSO_AUTH_TOKEN`. Existing SQLite and Turso gradebooks open in place. Settings chosen in the app (model, parallel grading, and the submissions folder for each homework) are saved to `.grader-web.json` in the launch directory.
+Choose **Local SQLite**, **Turso**, or **PostgreSQL** in the first-launch dialog. **Test connection** inspects the destination. **Save and use** requests a PRF-capable passkey and verifies that it can reopen the encrypted vault. Confirm creation if the destination is empty. Use **Admin → Database** to switch gradebooks or replace credentials. Each connection opens its own classes, homework and grades.
+
+On macOS the vault lives in `~/Library/Application Support/AI Grader`. The desktop app completes passkey verification through your system browser. Browser clients use `localhost` on the service’s actual port. If you lose the passkey, **Reset saved connections** deletes the vault. Enter the original connection details to reopen your existing grades. **Import legacy connection** reads recognized database fields on request. After a verified save, remove those fields from the plaintext file shown in the dialog.
+
+Run `make desktop` on macOS to build `dist/AI Grader.app`. **Admin → About** shows the bundled notes offline. Release signing and feed promotion use the project’s release workflow. The vault remembers each saved gradebook’s submission folders. Grading model and concurrency settings use the workspace preferences file. Explicit `--db` sessions also use that file for submission folders.
 
 ### Choosing local files
 
@@ -65,16 +71,13 @@ The grader highlights each question and subpart it can locate in a PDF. Hover ov
 - **Mark** in the viewer toolbar lets you drag a box on a page to add a mark to a graded question. **Add mark** in a question card adds a page-level mark.
 - **Download annotated PDF** saves a copy with native highlights and comments.
 
-For repository submissions, the agent can list directories and read source from public GitHub repositories linked in the hand-in. To enable execution checks, prepare the images for the languages you grade, then launch with `--run-code`.
+The agent can inspect public GitHub repositories linked in a submission. Enable execution under **Admin → Containers** to give each grading attempt a new offline workspace. For a published app, pull the matching image with `docker pull ghcr.io/rxtech-lab/ai-grader/runner:<release-tag>`, using the tag shown in About. A fresh release installation selects that version by default. For local development, build an image with the following command.
 
 ```sh
-docker pull python:3.13-slim                 # Python
-docker pull node:24-slim                    # JavaScript and TypeScript
-docker build -t ai-grader-solidity:local runners/solidity
-./grader --run-code
+docker build -t ai-grader-runner:local runners/solidity
 ```
 
-Checks run in disposable containers with resource limits, a read-only root filesystem, and networking disabled.
+The image includes Git, Python, Go, Node.js, TypeScript, Bun, C, C++, solc, ethers, and Ganache. Open **Container log** beside the student to view command output and status. [Grading tools](docs/api/mcp-tools.md#attempt-tools)
 
 ## Group homework
 
@@ -94,12 +97,12 @@ Open a class and use the menu to **Edit class**, **Import roster CSV**, or **Del
 
 ## Gradebook MCP
 
-Open **Settings** (gear icon) to enable the Gradebook MCP server, change its port, and copy the URL. The default port is `8765`. Connect a local MCP client using Streamable HTTP at `http://127.0.0.1:8765/mcp`. [Gradebook MCP tools](docs/api/mcp-tools.md#gradebook-mcp)
+Open **Admin → Grading and MCP settings** (gear icon) to enable the Gradebook MCP server, change its port, and copy the URL. The default port is `8765`. Connect a local MCP client using Streamable HTTP at `http://127.0.0.1:8765/mcp`. [Gradebook MCP tools](docs/api/mcp-tools.md#gradebook-mcp)
 
 ## Development
 
 ```sh
-make dev        # Go API on :7420 and the Vite dev server with hot reload on :5173
+make dev        # Go API and Vite hot reload at localhost:7420
 go test ./...
 go vet ./...
 ```
@@ -108,4 +111,4 @@ The UI lives in `ui/` (Vite, React, Material UI, Motion) and is embedded from `u
 
 The web server depends on `agent.Provider`, which accepts a context, grading request, and progress callback and returns a validated grading result. Optional interfaces add the model catalog (`agent.ModelCatalog`), export chat (`agent.ExportPlanner`), and the assistant (`agent.Chatter`). Codex protocol messages and subprocess management stay inside `internal/agent`.
 
-With the three runner images installed, `GRADER_TEST_DOCKER=1 go test -count=1 ./internal/runner` also exercises all four languages.
+With the grading image built, `GRADER_TEST_DOCKER=1 go test -count=1 ./internal/runner` exercises the Docker lifecycle. Set `GRADER_TEST_PUBLIC_FETCH=1` to include public repository and package fetching.

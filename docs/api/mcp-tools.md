@@ -8,7 +8,7 @@ description: Reference for the local gradebook MCP server and Codex grading tool
 
 ## Gradebook MCP
 
-Open **Settings** (gear icon) to enable the server, set the port, and copy the connection URL. The server is disabled by default. Grader stores the enabled setting and port in `.grader-mcp.json` in the launch directory. If a new port is in use, the current listener stays active.
+Open **Admin → Grading and MCP settings** to enable the server, set the port, and copy the connection URL. The server is disabled by default. Grader stores the enabled setting and port in `.grader-mcp.json` in the launch directory. If a new port is in use, the current listener stays active.
 
 Use a local MCP client with the Streamable HTTP URL shown on screen. This `mcpServers` configuration uses the default port.
 
@@ -51,6 +51,8 @@ turn. The tools let Codex inspect public GitHub submissions and run optional
 code checks. Codex returns question scores and feedback as structured JSON.
 The grader validates the result and saves it with the turn's usage.
 
+For either deletion tool, ask the user to confirm and call the tool without a token. Ask the user to confirm again, then repeat the call with the returned `confirmation` token. The second call moves the item to the Recycle Bin.
+
 ## `read_submission_repository`
 
 This tool is available when the submission contains a GitHub repository link.
@@ -65,30 +67,20 @@ in that submission.
 
 Include private repository source in the submission archive.
 
-## `run_grading_code`
+## Attempt tools
 
-Start the grader with `--run-code` to enable this tool. Each call runs a
-self-contained snippet containing the relevant student code and a small check.
-The tool returns captured output and whether the process succeeded.
+Enable execution under **Admin → Containers** and select the grading image. The scheduler gives each attempt its own non-root, offline container. Both the private grading MCP server and the Codex turn bind their tools to that attempt. The workspace stays available across its tool calls and expires when grading finishes or is canceled.
 
-| Argument | Value |
+| Tool | Inputs and behavior |
 | --- | --- |
-| `language` | `python`, `javascript`, `typescript`, or `solidity`. |
-| `code` | Source and check to run, up to 256 KiB. |
+| `run_grading_code` | Supply `language`, `code` (up to 256 KiB), and optional `cwd`. Languages are `python`, `javascript`, `typescript`, `bun`, `go`, `c`, `cpp`, and `solidity`. Solidity checks use JavaScript with solc, ethers, and Ganache. Compile for the Shanghai EVM when using Ganache's Shanghai chain. |
+| `clone_submission_repository` | Supply a linked public GitHub `repository`, selected `ref`, and new relative `path`. Use `HEAD` for the default branch. The service resolves the commit and passes a bounded shallow Git pack into the workspace. |
+| `list_grading_files` | List a directory by `path`. Continue with `after` when the response has another page. |
+| `read_grading_file` | Read text at `path`. Pass `nextOffset` as `offset` to continue. |
+| `write_grading_file` | Create or replace `path` with `content`. |
+| `edit_grading_file` | Replace one exact occurrence of `old` with `new` at `path`. |
+| `delete_grading_file` | Delete a file or directory at a relative workspace `path`. |
+| `install_grading_dependencies` | Supply the relative project `cwd` and `manager`. For `npm` (the default), Grader verifies package-lock v2/v3 tarballs by SHA-512 and runs `npm ci` offline with scripts disabled. For `pip`, pin the dependencies and their transitive dependencies in requirements.txt. Grader selects compatible PyPI wheels, checks SHA-256 and installs offline. For `go`, Grader stages public Go proxy artifacts from go.sum, then runs `go mod download` and `go mod verify` offline. |
+| `execute_grading_command` | Supply an `argv` array and optional relative `cwd`. Output and exit status appear in the attempt log. |
 
-Python uses `python:3.13-slim`. JavaScript and TypeScript use `node:24-slim`.
-Solidity uses a JavaScript check with solc, ethers, and an in-memory Ganache node
-from the local `ai-grader-solidity:local` image. Compile for the Shanghai EVM to
-match the chain.
-
-Prepare the runtime images before grading. Calls run for up to 45 seconds in
-disposable Docker containers with a read-only root filesystem and networking
-disabled.
-
-```sh
-docker pull python:3.13-slim
-docker pull node:24-slim
-docker build -t ai-grader-solidity:local runners/solidity
-```
-
-For either deletion tool, ask the user to confirm and call the tool without a token. Ask the user to confirm again, then repeat the call with the returned `confirmation` token. The second call moves the item to the Recycle Bin.
+A retry or another student receives a fresh container. Teachers can replay retained attempt logs after restarting the app or switching gradebooks.

@@ -1,0 +1,92 @@
+name: Check
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  app:
+    runs-on: macos-15
+    env:
+      BUILD_RECORD: ${{ github.workspace }}/.ci-build-record.json
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: ui/package-lock.json
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+      - name: Install preview and grading test tools
+        run: brew install poppler
+      - name: Build UI and service from the push record
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python3 scripts/release/release.py record --record "$BUILD_RECORD"
+          make ui
+          scripts/build-service.sh arm64 ./grader "$BUILD_RECORD"
+          ./grader --build-info > "$RUNNER_TEMP/actual.json"
+          python3 scripts/release/release.py compare --record "$BUILD_RECORD" --actual "$RUNNER_TEMP/actual.json"
+      - name: Verify Go and release gates
+        run: |
+          go test ./...
+          go vet ./...
+          python3 -B scripts/release/test-gate.py
+      - name: Test first-launch database dialog
+        env:
+          BROWSER_TOOLS: ${{ runner.temp }}/browser
+        run: |
+          npm install --prefix "$BROWSER_TOOLS" --no-save playwright@1.60.0
+          "$BROWSER_TOOLS/node_modules/.bin/playwright" install chromium
+          node scripts/release/test-ui.cjs ./grader
+      - name: Build and inspect universal desktop
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SPARKLE_DIR: ${{ runner.temp }}/sparkle
+          APP_OUT: ${{ runner.temp }}/AI Grader.app
+        run: |
+          scripts/release/fetch-sparkle.sh "$SPARKLE_DIR"
+          python3 -B scripts/release/test-gate.py
+          make desktop ARCHS='arm64 x86_64'
+          test "$(plutil -extract SUFeedURL raw -o - "$APP_OUT/Contents/Info.plist")" = "https://${GITHUB_REPOSITORY%/*}.github.io/${GITHUB_REPOSITORY#*/}/appcast.xml"
+          "$APP_OUT/Contents/MacOS/AI Grader" --build-info > "$RUNNER_TEMP/actual.json"
+          python3 scripts/release/release.py compare --record "$BUILD_RECORD" --actual "$RUNNER_TEMP/actual.json"
+  runner:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - host: ubuntu-24.04
+            arch: amd64
+          - host: ubuntu-24.04-arm
+            arch: arm64
+    runs-on: ${{ matrix.host }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Build and run offline toolchain fixtures
+        env:
+          PLATFORM: linux/${{ matrix.arch }}
+        run: |
+          docker build --platform "$PLATFORM" -t ai-grader-runner:local runners/solidity
+          docker run --rm --platform "$PLATFORM" --network none --read-only --cap-drop ALL --security-opt no-new-privileges --memory 768m --pids-limit 96 --cpus 1 --tmpfs /tmp:rw,exec,nosuid,nodev,size=256m,mode=1777 ai-grader-runner:local grader-smoke
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+      - name: Exercise scoped grading tools and cleanup
+        env:
+          GRADER_TEST_DOCKER: '1'
+          GRADER_TEST_PUBLIC_FETCH: '1'
+        run: go test ./internal/runner -count=1

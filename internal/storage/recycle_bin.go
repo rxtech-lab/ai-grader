@@ -14,27 +14,9 @@ type RecycledItem struct {
 	DeletedAt int64  `json:"deletedAt,omitempty"`
 }
 
-func migrateRecycleBin(ctx context.Context, tx *sql.Tx) error {
-	if err := migrateHomeworkRecords(ctx, tx); err != nil {
-		return err
-	}
-	for _, table := range []string{"classes", "homeworks"} {
-		var exists bool
-		if err := tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM pragma_table_info(?) WHERE name='deleted_at')", table).Scan(&exists); err != nil {
-			return err
-		}
-		if !exists {
-			if _, err := tx.ExecContext(ctx, "ALTER TABLE "+table+" ADD COLUMN deleted_at INTEGER"); err != nil {
-				return err
-			}
-		}
-	}
-	return nil
-}
-
 func (s *Store) RecycleBin(ctx context.Context) (items []RecycledItem, err error) {
 	defer s.redact(&err)
-	rows, err := s.db.QueryContext(ctx, `SELECT * FROM (
+	rows, err := s.queries().QueryContext(ctx, `SELECT * FROM (
 		SELECT 'class' AS kind,cast(c.id AS text) AS id,coalesce(o.display_name,c.name) AS name,
 			coalesce(o.course_number || ' · ' || o.term || ' ' || o.year,'') AS parent,c.deleted_at AS deleted_at
 		FROM classes c LEFT JOIN class_offerings o ON o.class_id=c.id WHERE c.deleted_at IS NOT NULL
@@ -44,11 +26,11 @@ func (s *Store) RecycleBin(ctx context.Context) (items []RecycledItem, err error
 		UNION ALL
 		SELECT 'student',student_id,name,student_id,deleted_at FROM deleted_students
 		UNION ALL
-		SELECT 'annotation',a.id,coalesce(nullif(json_extract(a.annotation,'$.note'),''),'Mark'),
+		SELECT 'annotation',a.id,coalesce(nullif(`+s.queries().json("a.annotation")+`->>'note',''),'Mark'),
 			coalesce(h.display_title,h.title,a.homework_id) || ' · ' || coalesce(s.name,a.student_id),a.deleted_at
 		FROM deleted_annotations a LEFT JOIN homeworks h ON h.id=a.homework_id
 		LEFT JOIN students s ON s.student_id=a.student_id
-	) ORDER BY deleted_at DESC,kind,name COLLATE NOCASE,id`, canvasLateArchivePrefix, canvasLateArchivePrefix)
+	) AS recycled ORDER BY deleted_at DESC,kind,lower(name),id`, canvasLateArchivePrefix, canvasLateArchivePrefix)
 	if err != nil {
 		return nil, err
 	}
@@ -65,7 +47,7 @@ func (s *Store) RecycleBin(ctx context.Context) (items []RecycledItem, err error
 }
 
 func (s *Store) Restore(ctx context.Context, kind, id string) error {
-	return s.transaction(ctx, func(tx *sql.Tx) error {
+	return s.transaction(ctx, func(tx *queries) error {
 		var result sql.Result
 		var err error
 		switch kind {

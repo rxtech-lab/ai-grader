@@ -28,11 +28,12 @@ const (
 )
 
 type input struct {
-	Type   string `json:"type"`
-	Text   string `json:"text,omitempty"`
-	Path   string `json:"path,omitempty"`
-	file   string // Submission evidence only; never serialized into protocol inputs.
-	source annotationSource
+	Type      string `json:"type"`
+	Text      string `json:"text,omitempty"`
+	Path      string `json:"path,omitempty"`
+	file      string // Submission evidence only; never serialized into protocol inputs.
+	source    annotationSource
+	submitted bool // Limit repository tools to URLs from the hand-in.
 }
 
 type attachments struct {
@@ -60,6 +61,9 @@ func submissionInputs(ctx context.Context, files []string, dir string, reference
 	}
 	if len(a.unreadable) > 0 {
 		a.parts = append(a.parts, input{Type: "text", Text: fmt.Sprintf("Binary files omitted from the submission evidence: %q", a.unreadable)})
+	}
+	for i := range a.parts {
+		a.parts[i].submitted = true
 	}
 	a.label = "Instructor group reference"
 	for _, ref := range references {

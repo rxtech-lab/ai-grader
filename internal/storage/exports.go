@@ -12,7 +12,7 @@ import (
 )
 
 func (s *Store) ExportCatalog(ctx context.Context) (catalog export.Catalog, err error) {
-	err = s.transaction(ctx, func(tx *sql.Tx) error {
+	err = s.transaction(ctx, func(tx *queries) error {
 		catalog, _, err = readExportCatalog(ctx, tx, nil)
 		return err
 	})
@@ -54,13 +54,14 @@ func readExportCatalog(ctx context.Context, db reader, classIDs []int64) (export
 // BuildExport derives a report from one database snapshot. Normalizations are
 // applied only to the resulting rows, leaving each homework and record intact.
 func (s *Store) BuildExport(ctx context.Context, plan export.Plan) (report export.Report, err error) {
-	err = s.transaction(ctx, func(tx *sql.Tx) error {
+	err = s.transaction(ctx, func(tx *queries) error {
+		report = export.Report{}
 		return buildExport(ctx, tx, plan, &report)
 	})
 	return report, err
 }
 
-func buildExport(ctx context.Context, tx *sql.Tx, plan export.Plan, report *export.Report) error {
+func buildExport(ctx context.Context, tx *queries, plan export.Plan, report *export.Report) error {
 	catalog, homeworks, err := readExportCatalog(ctx, tx, plan.ClassIDs)
 	if err != nil {
 		return err
@@ -166,7 +167,7 @@ func (s *Store) SaveExport(ctx context.Context, name string, plan export.Plan) (
 	if err != nil {
 		return saved, err
 	}
-	err = s.transaction(ctx, func(tx *sql.Tx) error {
+	err = s.transaction(ctx, func(tx *queries) error {
 		catalog, _, err := readExportCatalog(ctx, tx, plan.ClassIDs)
 		if err != nil {
 			return err
@@ -175,7 +176,7 @@ func (s *Store) SaveExport(ctx context.Context, name string, plan export.Plan) (
 			return err
 		}
 		err = tx.QueryRowContext(ctx, `INSERT INTO saved_exports(name,plan) VALUES(?,?)
-			ON CONFLICT(name) DO NOTHING RETURNING id`, name, string(data)).Scan(&saved.ID)
+			ON CONFLICT DO NOTHING RETURNING id`, name, string(data)).Scan(&saved.ID)
 		if errors.Is(err, sql.ErrNoRows) {
 			return errors.New("an export with that name already exists; choose another name")
 		}
@@ -190,7 +191,7 @@ func (s *Store) SaveExport(ctx context.Context, name string, plan export.Plan) (
 
 func (s *Store) SavedExports(ctx context.Context) (saved []export.Saved, err error) {
 	defer s.redact(&err)
-	rows, err := s.db.QueryContext(ctx, "SELECT id,name,plan FROM saved_exports ORDER BY name COLLATE NOCASE,id")
+	rows, err := s.queries().QueryContext(ctx, "SELECT id,name,plan FROM saved_exports ORDER BY lower(name),id")
 	if err != nil {
 		return nil, err
 	}

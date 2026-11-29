@@ -1,26 +1,31 @@
 name: Create Release
 on:
-    workflow_dispatch:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+concurrency:
+  group: main-semantic-release
+  cancel-in-progress: false
 
 jobs:
-    create-release:
-        runs-on: ubuntu-latest
-        permissions:
-            contents: write
-        steps:
-            - name: Checkout
-              uses: actions/checkout@v6
-            - uses: actions/setup-node@v6
-              with:
-                  node-version: "22"
-            - name: Setup Git
-              run: |
-                  git config user.name "github-actions[bot]"
-                  git config user.email "github-actions[bot]@users.noreply.github.com"
-            - name: Create Release
-              uses: cycjimmy/semantic-release-action@v6
-              if: github.event_name == 'workflow_dispatch'
-              env:
-                  GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-              with:
-                  branch: main
+  release:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+      - name: Require the release publisher credential
+        env:
+          RELEASE_TOKEN: ${{ secrets.RELEASE_TOKEN }}
+        run: test -n "$RELEASE_TOKEN"
+      - uses: cycjimmy/semantic-release-action@v6
+        with:
+          branches: '["main"]'
+        env:
+          GITHUB_TOKEN: ${{ secrets.RELEASE_TOKEN }}

@@ -2,7 +2,6 @@ package storage
 
 import (
 	"context"
-	"database/sql"
 
 	"github.com/sirily11/ai-grader/internal/grader"
 	"github.com/sirily11/ai-grader/internal/roster"
@@ -19,12 +18,12 @@ type CourseWorkspace struct {
 }
 
 func (s *Store) CourseWorkspace(ctx context.Context, classID int64) (data CourseWorkspace, err error) {
-	err = s.transaction(ctx, func(tx *sql.Tx) error {
+	err = s.transaction(ctx, func(tx *queries) error {
 		class, err := readClass(ctx, tx, classID, "")
 		if err != nil {
 			return err
 		}
-		data.Class = class.Summary
+		data = CourseWorkspace{Class: class.Summary}
 		homeworks, err := classHomeworks(ctx, tx, classID)
 		if err != nil {
 			return err

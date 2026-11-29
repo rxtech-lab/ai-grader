@@ -3,11 +3,14 @@ NPM ?= npm
 PYTHON ?= python3
 BIN ?= grader
 
-.PHONY: build ui ui-deps run dev test vet check docs-check
+.PHONY: build desktop ui ui-deps run dev test vet check docs-check
 
 # Build the web UI, then embed it in a single Go binary.
 build: ui
-	$(GO) build -o "$(BIN)" .
+	./scripts/build-service.sh native "$(BIN)" "$(BUILD_RECORD)"
+
+desktop: ui
+	./scripts/build-desktop.sh
 
 ui: ui-deps
 	cd ui && $(NPM) run build
@@ -19,11 +22,11 @@ ui-deps:
 run: build
 	./$(BIN) $(ARGS)
 
-# Go API on :7420 plus the Vite dev server with hot reload on :5173.
+# Both the frontend and the JSON API use the Go listener's loopback origin.
 dev: ui-deps
-	@trap 'kill 0' INT TERM EXIT; \
-	$(GO) run . --no-open $(ARGS) & \
-	cd ui && $(NPM) run dev
+	@cd ui && $(NPM) run dev & watcher=$$!; \
+	trap 'kill "$$watcher" 2>/dev/null || true' EXIT INT TERM; \
+	$(GO) run . --dev-ui --no-open $(ARGS)
 
 test:
 	$(GO) test ./...

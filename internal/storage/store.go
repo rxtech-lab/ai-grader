@@ -1,4 +1,4 @@
-// Package storage persists grades using the original SQLite schema, locally or on Turso.
+// Package storage persists local and remote gradebooks.
 package storage
 
 import (
@@ -11,99 +11,25 @@ import (
 	"errors"
 	"fmt"
 	"math"
-	"net/url"
-	"path/filepath"
 	"slices"
 	"strings"
 	"time"
 
+	"github.com/lib/pq"
 	"github.com/sirily11/ai-grader/internal/grader"
-	"github.com/tursodatabase/libsql-client-go/libsql"
-	_ "modernc.org/sqlite"
 )
 
 //go:embed schema.sql
 var schema string
 
+//go:embed postgres.sql
+var postgresSchema string
+
 type Store struct {
-	db        *sql.DB
-	authToken string
-}
-
-type reader interface {
-	QueryContext(context.Context, string, ...any) (*sql.Rows, error)
-	QueryRowContext(context.Context, string, ...any) *sql.Row
-}
-
-func Open(ctx context.Context, path, token string) (*Store, error) {
-	var db *sql.DB
-	var err error
-	if strings.Contains(path, "://") && !strings.HasPrefix(path, "file:") {
-		// Authentication is passed separately. Never forward a malformed URL,
-		// its userinfo, or a query string to an error message from the driver.
-		u, parseErr := url.Parse(path)
-		if parseErr != nil || u.User != nil || u.RawQuery != "" || u.Fragment != "" || u.Host == "" {
-			return nil, errors.New("invalid Turso database URL; pass credentials using TURSO_AUTH_TOKEN")
-		}
-		var opts []libsql.Option
-		if token != "" {
-			opts = append(opts, libsql.WithAuthToken(token))
-		}
-		connector, err := libsql.NewConnector(path, opts...)
-		if err != nil {
-			return nil, err
-		}
-		db = sql.OpenDB(resilientConnector{connector})
-		db.SetConnMaxIdleTime(30 * time.Second)
-	} else {
-		if path == "" {
-			path = "grader.db"
-		}
-		if path != ":memory:" && !strings.HasPrefix(path, "file:") {
-			p, err := filepath.Abs(path)
-			if err != nil {
-				return nil, err
-			}
-			path = (&url.URL{Scheme: "file", Path: filepath.ToSlash(p)}).String()
-		}
-		sep := "?"
-		if strings.Contains(path, "?") {
-			sep = "&"
-		}
-		db, err = sql.Open("sqlite", path+sep+"_pragma=foreign_keys(1)&_pragma=busy_timeout(5000)")
-		if err != nil {
-			return nil, err
-		}
-		// Keep one persistent connection, including for in-memory databases.
-		db.SetMaxOpenConns(1)
-	}
-	store := &Store{db: db, authToken: token}
-	if err := store.transaction(ctx, func(tx *sql.Tx) error {
-		for statement := range strings.SplitSeq(schema, ";") {
-			if strings.TrimSpace(statement) == "" {
-				continue
-			}
-			if _, err := tx.ExecContext(ctx, statement); err != nil {
-				return err
-			}
-		}
-		if err := migrateRecycleBin(ctx, tx); err != nil {
-			return err
-		}
-		var hasAnnotation bool
-		if err := tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM pragma_table_info('graded_questions') WHERE name='pdf_annotation')").Scan(&hasAnnotation); err != nil {
-			return err
-		}
-		if !hasAnnotation {
-			_, err := tx.ExecContext(ctx, "ALTER TABLE graded_questions ADD COLUMN pdf_annotation TEXT")
-			return err
-		}
-		return nil
-	}); err != nil {
-		db.Close()
-		return nil, fmt.Errorf("initialize grade database: %w", err)
-	}
-	return store, nil
+	db            *sql.DB
+	authToken     string
+	postgres      bool
+	readOnlyToken bool
 }
 
 // The HTTP driver includes server response bodies in its errors. Keep reflected
@@ -123,17 +49,19 @@ func (s *Store) Close() (err error) {
 	return s.db.Close()
 }
 
-// transaction runs work in a database transaction. When the connection drops
-// before COMMIT, nothing was applied, so the work is rerun on a fresh connection.
-func (s *Store) transaction(ctx context.Context, run func(*sql.Tx) error) (err error) {
+// Retry a transaction that the database rolled back. A lost response to
+// COMMIT leaves its outcome unknown, so that case must never be replayed.
+func (s *Store) transaction(ctx context.Context, run func(*queries) error) (err error) {
 	defer s.redact(&err)
 	for attempt := 1; ; attempt++ {
 		err = s.transactionOnce(ctx, run)
+		var pg *pq.Error
+		conflict := errors.As(err, &pg) && (pg.Code == "40001" || pg.Code == "40P01")
 		var commit errCommit
-		if errors.As(err, &commit) {
+		if errors.As(err, &commit) && !conflict {
 			return commit.error
 		}
-		if !transient(err) || attempt == transactionAttempts || ctx.Err() != nil {
+		if (!conflict && !transient(err)) || attempt == transactionAttempts || ctx.Err() != nil {
 			return err
 		}
 		select {
@@ -144,13 +72,19 @@ func (s *Store) transaction(ctx context.Context, run func(*sql.Tx) error) (err e
 	}
 }
 
-func (s *Store) transactionOnce(ctx context.Context, run func(*sql.Tx) error) error {
-	tx, err := s.db.BeginTx(ctx, nil)
+func (s *Store) transactionOnce(ctx context.Context, run func(*queries) error) error {
+	var opts *sql.TxOptions
+	if s.postgres {
+		// Grade calculations, optimistic edits and exports depend on all
+		// reads and writes in an operation seeing one consistent snapshot.
+		opts = &sql.TxOptions{Isolation: sql.LevelSerializable}
+	}
+	tx, err := s.db.BeginTx(ctx, opts)
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback()
-	if err := run(tx); err != nil {
+	if err := run(&queries{executor: tx, postgres: s.postgres}); err != nil {
 		return err
 	}
 	if err := tx.Commit(); err != nil {
@@ -162,7 +96,7 @@ func (s *Store) transactionOnce(ctx context.Context, run func(*sql.Tx) error) er
 // Prepare reconciles the rubric by question index and registers new submissions.
 // Reopening a batch retains existing scores and feedback, including zero scores.
 func (s *Store) Prepare(ctx context.Context, hw grader.Homework, submissions []grader.Submission) error {
-	return s.transaction(ctx, func(tx *sql.Tx) error {
+	return s.transaction(ctx, func(tx *queries) error {
 		hw, err := resolveHomeworkClass(ctx, tx, hw)
 		if err != nil {
 			return err
@@ -185,7 +119,7 @@ func (s *Store) updateHomework(ctx context.Context, previous, revised grader.Hom
 	if previous.ID != revised.ID {
 		return errors.New("keep the ID of a saved homework")
 	}
-	return s.transaction(ctx, func(tx *sql.Tx) error {
+	return s.transaction(ctx, func(tx *queries) error {
 		if err := checkCurrentHomework(ctx, tx, previous); err != nil {
 			return err
 		}
@@ -206,7 +140,7 @@ func (s *Store) updateHomework(ctx context.Context, previous, revised grader.Hom
 }
 
 func (s *Store) CreateHomework(ctx context.Context, hw grader.Homework, workspace string) error {
-	return s.transaction(ctx, func(tx *sql.Tx) error {
+	return s.transaction(ctx, func(tx *queries) error {
 		hw, err := resolveHomeworkClass(ctx, tx, hw)
 		if err != nil {
 			return err
@@ -231,7 +165,7 @@ const homeworkStudents = `SELECT g.student_id FROM graded_questions g JOIN quest
 	UNION SELECT student_id FROM usage WHERE homework_id=?
 	UNION SELECT student_id FROM homework_feedback WHERE homework_id=?`
 
-func prepare(ctx context.Context, tx *sql.Tx, hw grader.Homework, submissions []grader.Submission) error {
+func prepare(ctx context.Context, tx *queries, hw grader.Homework, submissions []grader.Submission) error {
 	if err := hw.Validate(); err != nil {
 		return err
 	}
@@ -277,18 +211,18 @@ func prepare(ctx context.Context, tx *sql.Tx, hw grader.Homework, submissions []
 		}
 	}
 	if _, err := tx.ExecContext(ctx, `INSERT INTO questions(homework_id,"index",title,possible_score)
-			SELECT ?,key,json_extract(value,'$.title'),json_extract(value,'$.totalPoints') FROM json_each(?, '$.questions') WHERE true
+			SELECT ?,key,value->>'title',cast(value->>'totalPoints' AS double precision) FROM `+tx.arrayRows(tx.json("?")+"->'questions'", "entry")+` WHERE true
 			ON CONFLICT(homework_id,"index") DO UPDATE SET title=excluded.title, possible_score=excluded.possible_score`,
 		hwID, string(spec)); err != nil {
 		return err
 	}
 	if _, err := tx.ExecContext(ctx, `INSERT INTO students(student_id,name)
-			SELECT json_extract(value,'$.studentId'),json_extract(value,'$.name') FROM json_each(?) WHERE true
+			SELECT value->>'studentId',value->>'name' FROM `+tx.arrayRows("?", "entry")+` WHERE true
 			ON CONFLICT(student_id) DO UPDATE SET name=excluded.name`, string(students)); err != nil {
 		return err
 	}
 	if _, err := tx.ExecContext(ctx, `WITH enrolled AS (`+homeworkStudents+`
-			UNION SELECT json_extract(value,'$.studentId') FROM json_each(?))
+			UNION SELECT value->>'studentId' FROM `+tx.arrayRows("?", "entry")+`)
 			INSERT INTO graded_questions(student_id,question_id)
 			SELECT enrolled.student_id,q.id FROM enrolled CROSS JOIN questions q WHERE q.homework_id=? AND q."index"<?
 			ON CONFLICT(student_id,question_id) DO NOTHING`, hwID, hwID, hwID, string(students), hwID, len(hw.Questions)); err != nil {
@@ -311,7 +245,7 @@ func (e *GradedQuestionConflict) Error() string {
 // The old schema identifies questions by position. Updating a graded position
 // in place would silently move its score to another question, while deleting it
 // would cascade into both grades and contract records. Check before changing it.
-func protectGradedQuestions(ctx context.Context, tx *sql.Tx, hw grader.Homework) error {
+func protectGradedQuestions(ctx context.Context, tx *queries, hw grader.Homework) error {
 	changes, err := gradedQuestionChanges(ctx, tx, hw)
 	if err != nil {
 		return err
@@ -325,9 +259,9 @@ func protectGradedQuestions(ctx context.Context, tx *sql.Tx, hw grader.Homework)
 const savedMark = `(g.graded_at IS NOT NULL OR g.score<>0 OR coalesce(g.feedback,'')<>'' OR
 	coalesce(g.pdf_annotation,'')<>'' OR EXISTS (SELECT 1 FROM contracts c WHERE c.graded_question_id=g.id))`
 
-func gradedQuestionChanges(ctx context.Context, tx *sql.Tx, hw grader.Homework) ([]int, error) {
+func gradedQuestionChanges(ctx context.Context, tx *queries, hw grader.Homework) ([]int, error) {
 	rows, err := tx.QueryContext(ctx, `SELECT q."index", q.title, q.possible_score,
-		json_extract(h.spec, '$.questions[' || q."index" || ']')
+		`+tx.json("h.spec")+`->'questions'->>CAST(q."index" AS INTEGER)
 		FROM questions q JOIN homeworks h ON h.id=q.homework_id
 		WHERE q.homework_id=? AND EXISTS (
 			SELECT 1 FROM graded_questions g WHERE g.question_id=q.id AND `+savedMark+`
@@ -375,9 +309,9 @@ func questionWithoutAnswers(q grader.Question) grader.Question {
 	return q
 }
 
-func resetRevisedGrades(ctx context.Context, tx *sql.Tx, hw grader.Homework, modeChanged bool) error {
+func resetRevisedGrades(ctx context.Context, tx *queries, hw grader.Homework, modeChanged bool) error {
 	hwID := hw.GradebookID()
-	var changes []int
+	changes := []int{}
 	if modeChanged {
 		// Some legacy students are represented only by saved feedback or usage.
 		// Give them placeholders before clearing those results.
@@ -406,8 +340,8 @@ func resetRevisedGrades(ctx context.Context, tx *sql.Tx, hw grader.Homework, mod
 	if err != nil {
 		return err
 	}
-	const targets = `FROM graded_questions g JOIN questions q ON q.id=g.question_id
-		WHERE q.homework_id=? AND (? OR q."index" IN (SELECT value FROM json_each(?)))`
+	targets := `FROM graded_questions g JOIN questions q ON q.id=g.question_id
+		WHERE q.homework_id=? AND (? OR q."index" IN (SELECT cast(value AS integer) FROM ` + tx.arrayRows("?", "entry") + `))`
 	if _, err := tx.ExecContext(ctx, `DELETE FROM homework_feedback WHERE homework_id=? AND
 		(? OR student_id IN (SELECT g.student_id `+targets+` AND `+savedMark+`))`, hwID, modeChanged, hwID, modeChanged, string(indices)); err != nil {
 		return err
@@ -428,7 +362,7 @@ func equalJSON(a, b any) bool {
 	return errLeft == nil && errRight == nil && bytes.Equal(left, right)
 }
 
-func checkCurrentHomework(ctx context.Context, tx *sql.Tx, hw grader.Homework) error {
+func checkCurrentHomework(ctx context.Context, tx *queries, hw grader.Homework) error {
 	var raw string
 	var deleted bool
 	var classID int64
@@ -462,7 +396,7 @@ func (s *Store) Save(ctx context.Context, hw grader.Homework, student grader.Stu
 	if err := result.Validate(hw); err != nil {
 		return err
 	}
-	return s.transaction(ctx, func(tx *sql.Tx) error {
+	return s.transaction(ctx, func(tx *queries) error {
 		hw, err := resolveHomeworkClass(ctx, tx, hw)
 		if err != nil {
 			return err
@@ -499,7 +433,7 @@ func (s *Store) SaveQuestionGrade(ctx context.Context, hw grader.Homework, stude
 	if g.Index < 0 || g.Index >= len(hw.Questions) || math.IsNaN(g.Score) || math.IsInf(g.Score, 0) || g.Score < 0 || g.Score > hw.Questions[g.Index].TotalPoints {
 		return errors.New("invalid question grade")
 	}
-	return s.transaction(ctx, func(tx *sql.Tx) error {
+	return s.transaction(ctx, func(tx *queries) error {
 		hw, err := resolveHomeworkClass(ctx, tx, hw)
 		if err != nil {
 			return err
@@ -522,7 +456,7 @@ func (s *Store) SaveQuestionGrade(ctx context.Context, hw grader.Homework, stude
 		if err != nil {
 			return err
 		}
-		rows, err := tx.ExecContext(ctx, `UPDATE graded_questions SET score=?,feedback=?,pdf_annotation=json_extract(?,'$.annotations'),graded_at=unixepoch()
+		rows, err := tx.ExecContext(ctx, `UPDATE graded_questions SET score=?,feedback=?,pdf_annotation=`+tx.json("?")+`->>'annotations',graded_at=unixepoch()
 			WHERE student_id=? AND question_id IN (SELECT id FROM questions WHERE homework_id=? AND "index"=?)`,
 			g.Score, g.Feedback, string(grade), student.ID, hw.GradebookID(), g.Index)
 		if err != nil {
@@ -537,15 +471,15 @@ func (s *Store) SaveQuestionGrade(ctx context.Context, hw grader.Homework, stude
 	})
 }
 
-func saveAssessment(ctx context.Context, tx *sql.Tx, hw grader.Homework, studentID string, scores []grader.Grade, feedback string) error {
+func saveAssessment(ctx context.Context, tx *queries, hw grader.Homework, studentID string, scores []grader.Grade, feedback string) error {
 	grades, err := json.Marshal(scores)
 	if err != nil {
 		return err
 	}
-	rows, err := tx.ExecContext(ctx, `UPDATE graded_questions AS g SET score=json_extract(entry.value,'$.score'),
-			feedback=json_extract(entry.value,'$.feedback'),pdf_annotation=json_extract(entry.value,'$.annotations'),graded_at=unixepoch()
-			FROM questions q, json_each(?) entry
-			WHERE g.student_id=? AND g.question_id=q.id AND q.homework_id=? AND q."index"=json_extract(entry.value,'$.index')`,
+	rows, err := tx.ExecContext(ctx, `UPDATE graded_questions AS g SET score=cast(entry.value->>'score' AS double precision),
+			feedback=entry.value->>'feedback',pdf_annotation=entry.value->>'annotations',graded_at=unixepoch()
+			FROM questions q, `+tx.arrayRows("?", "entry")+`
+			WHERE g.student_id=? AND g.question_id=q.id AND q.homework_id=? AND q."index"=cast(entry.value->>'index' AS int)`,
 		string(grades), studentID, hw.GradebookID())
 	if err != nil {
 		return err
@@ -562,7 +496,7 @@ func saveAssessment(ctx context.Context, tx *sql.Tx, hw grader.Homework, student
 	return err
 }
 
-func saveUsage(ctx context.Context, tx *sql.Tx, hwID, studentID string, u grader.Usage) error {
+func saveUsage(ctx context.Context, tx *queries, hwID, studentID string, u grader.Usage) error {
 	_, err := tx.ExecContext(ctx, `INSERT INTO usage(student_id,homework_id,model,input_tokens,output_tokens,cache_read_tokens,cache_creation_tokens,total_cost_usd)
 			VALUES(?,?,?,?,?,?,?,?) ON CONFLICT(student_id,homework_id) DO UPDATE SET model=excluded.model,input_tokens=excluded.input_tokens,
 			output_tokens=excluded.output_tokens,cache_read_tokens=excluded.cache_read_tokens,cache_creation_tokens=excluded.cache_creation_tokens,
@@ -572,15 +506,15 @@ func saveUsage(ctx context.Context, tx *sql.Tx, hwID, studentID string, u grader
 
 func (s *Store) Homeworks(ctx context.Context) (result []grader.Homework, err error) {
 	defer s.redact(&err)
-	return readHomeworks(ctx, s.db, `SELECT `+homeworkColumns+` FROM homeworks h `+homeworkClassJoins+`
-		WHERE `+activeHomework+` ORDER BY coalesce(h.display_title,h.title) COLLATE NOCASE,h.id`)
+	return readHomeworks(ctx, s.queries(), `SELECT `+homeworkColumns+` FROM homeworks h `+homeworkClassJoins+`
+		WHERE `+activeHomework+` ORDER BY lower(coalesce(h.display_title,h.title)),h.id`)
 }
 
 func (s *Store) WorkspaceSpecs(ctx context.Context, workspace string) (result []grader.Homework, err error) {
 	defer s.redact(&err)
-	return readHomeworks(ctx, s.db, `SELECT `+homeworkColumns+` FROM workspace_specs w
+	return readHomeworks(ctx, s.queries(), `SELECT `+homeworkColumns+` FROM workspace_specs w
 		JOIN homeworks h ON h.id=w.homework_id `+homeworkClassJoins+`
-		WHERE w.workspace=? AND `+activeHomework+` ORDER BY h.title COLLATE NOCASE,h.id`, workspace)
+		WHERE w.workspace=? AND `+activeHomework+` ORDER BY lower(h.title),h.id`, workspace)
 }
 
 func readHomeworks(ctx context.Context, db reader, query string, args ...any) (result []grader.Homework, err error) {
@@ -615,7 +549,7 @@ func readHomeworks(ctx context.Context, db reader, query string, args ...any) (r
 
 func (s *Store) Records(ctx context.Context, hwID string) (result []grader.Record, err error) {
 	defer s.redact(&err)
-	return records(ctx, s.db, hwID)
+	return records(ctx, s.queries(), hwID)
 }
 
 func (s *Store) StudentRecords(ctx context.Context, hwID, studentID string) (result []grader.Record, err error) {
@@ -623,7 +557,7 @@ func (s *Store) StudentRecords(ctx context.Context, hwID, studentID string) (res
 	if studentID == "" {
 		return nil, errors.New("choose a student ID")
 	}
-	return readRecords(ctx, s.db, hwID, studentID)
+	return readRecords(ctx, s.queries(), hwID, studentID)
 }
 
 func records(ctx context.Context, db reader, hwID string) ([]grader.Record, error) {
@@ -669,7 +603,7 @@ func readRecords(ctx context.Context, db reader, hwID, studentID string) (result
 						AND NOT (`+studentInBin("h.id", "used.student_id")+`))))
 		WHERE `+activeHomework+` AND NOT (`+studentInBin("h.id", "s.student_id")+`)
 			AND (?='' OR coalesce(nullif(member.student_id,''),redirect.student_id,s.student_id)=?)
-		ORDER BY display_name COLLATE NOCASE,s.student_id,marked.idx`, hwID, hwID, hwID, hwID, hwID, hwID, hwID, hwID, studentID, studentID)
+		ORDER BY lower(coalesce(profile.name,member.name,s.name)),s.student_id,marked.idx`, hwID, hwID, hwID, hwID, hwID, hwID, hwID, hwID, studentID, studentID)
 	if err != nil {
 		return nil, err
 	}
@@ -702,14 +636,15 @@ func readRecords(ctx context.Context, db reader, hwID, studentID string) (result
 	return result, rows.Err()
 }
 
-func (s *Store) UpdateScore(ctx context.Context, hwID, studentID string, index int, score float64) (err error) {
-	defer s.redact(&err)
-	return updateScore(ctx, s.db.ExecContext, hwID, studentID, index, score)
+func (s *Store) UpdateScore(ctx context.Context, hwID, studentID string, index int, score float64) error {
+	return s.transaction(ctx, func(tx *queries) error {
+		return updateScore(ctx, tx.ExecContext, hwID, studentID, index, score)
+	})
 }
 
 // UpdateScoreForHomework rejects edits made against an older rubric.
 func (s *Store) UpdateScoreForHomework(ctx context.Context, hw grader.Homework, studentID string, index int, score float64) error {
-	return s.transaction(ctx, func(tx *sql.Tx) error {
+	return s.transaction(ctx, func(tx *queries) error {
 		if err := checkCurrentHomework(ctx, tx, hw); err != nil {
 			return err
 		}
@@ -741,14 +676,15 @@ func updateScore(ctx context.Context, exec gradeExec, hwID, studentID string, in
 	return nil
 }
 
-func (s *Store) UpdateAnnotations(ctx context.Context, hwID, studentID string, index int, annotations grader.PDFAnnotations) (err error) {
-	defer s.redact(&err)
-	return updateAnnotations(ctx, s.db.ExecContext, hwID, studentID, index, annotations)
+func (s *Store) UpdateAnnotations(ctx context.Context, hwID, studentID string, index int, annotations grader.PDFAnnotations) error {
+	return s.transaction(ctx, func(tx *queries) error {
+		return updateAnnotations(ctx, tx.ExecContext, hwID, studentID, index, annotations)
+	})
 }
 
 // UpdateAnnotationsForHomework rejects edits made against an older rubric.
 func (s *Store) UpdateAnnotationsForHomework(ctx context.Context, hw grader.Homework, studentID string, index int, annotations grader.PDFAnnotations) error {
-	return s.transaction(ctx, func(tx *sql.Tx) error {
+	return s.transaction(ctx, func(tx *queries) error {
 		if err := checkCurrentHomework(ctx, tx, hw); err != nil {
 			return err
 		}

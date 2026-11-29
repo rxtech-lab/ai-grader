@@ -1,22 +1,16 @@
 ---
 slug: architecture/database
 title: Database Schema
-description: SQLite and Turso data model for homework, grades, feedback, and usage
+description: SQLite, Turso and PostgreSQL data model for homework, grades, feedback, and usage
 ---
 
 # Database Schema
 
-Persistence uses Go's `database/sql` package. `internal/storage/store.go`
-opens a local SQLite file or a Turso database and applies the embedded
-`internal/storage/schema.sql` on startup. The schema uses the same tables
-as existing gradebooks, so those files and databases can be opened in place.
+The loopback service starts with a setup or unlock screen. **Admin → Database** probes a local SQLite filename, a Turso URL and token, or a PostgreSQL connection string with TLS options. Testing uses a disposable connection and leaves missing SQLite files uncreated. Saving a connection classifies the schema, applies recorded migrations under a database lock, and activates the corresponding gradebook. The original Bun schema can be upgraded in place.
 
-- **Local SQLite** opens the file supplied with `--db` and defaults to
-  `./grader.db` when neither a flag nor a database URL is supplied.
-- **Turso** uses a URL supplied with `--db` or `TURSO_DATABASE_URL`.
-  Supply the token separately with `TURSO_AUTH_TOKEN`.
-- **Tests** can open an SQLite database with `:memory:` through the same
-  store and schema.
+The passkey vault encrypts all profiles, the active selection, and each gradebook’s submission folder choices in the user's application-support directory. A WebAuthn assertion supplies the PRF result for key derivation. Enrollment requires a second assertion to decrypt the staged vault. **Reset saved connections** removes the encrypted vault and its managed temporary copies. The databases remain at their existing locations.
+
+An explicit `--db PATH` opens a local SQLite file for a CLI session. Tests can use a private temporary file or an in-memory store.
 
 ## Tables
 

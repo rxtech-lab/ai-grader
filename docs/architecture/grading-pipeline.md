@@ -37,8 +37,7 @@ output and opens a fresh read-only, ephemeral thread for each submission.
 The instructor's rubric and submission evidence are sent in one turn with a
 JSON output schema. When the submission links to a supported public GitHub
 repository, Codex can read relevant files through a tool provided by the
-grader. Running checks against submitted code requires `--run-code` and the
-appropriate Docker images. [Grading Tools](../api/mcp-tools.md)
+grader. When execution is enabled in **Admin → Containers**, the scheduler assigns one isolated workspace to each attempt. Recovery captures runtime logs and removes abandoned resources before grading resumes. [Grading Tools](../api/mcp-tools.md)
 
 ## How scores are recorded
 

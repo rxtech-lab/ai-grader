@@ -2,6 +2,7 @@ package storage
 
 import (
 	"context"
+	"crypto/rand"
 	"database/sql"
 	"errors"
 	"slices"
@@ -21,7 +22,7 @@ func (s *Store) BatchSubmissionStudents(ctx context.Context, batch Batch) (stude
 	if marker < 0 {
 		return students, nil
 	}
-	archive, err := hasLegacyCanvasLate(ctx, s.db, batch.Homework, batch.ClassID, batch.Submissions)
+	archive, err := hasLegacyCanvasLate(ctx, s.queries(), batch.Homework, batch.ClassID, batch.Submissions)
 	if archive {
 		students = slices.Delete(students, marker, marker+1)
 	}
@@ -80,12 +81,12 @@ func hasLegacyCanvasLate(ctx context.Context, db reader, hw grader.Homework, cla
 // same transaction, without assigning any of them the shared score.
 const canvasLateArchivePrefix = "\x1fcanvas-late/"
 
-func archiveCanvasLate(ctx context.Context, tx *sql.Tx, hwID string) error {
+func archiveCanvasLate(ctx context.Context, tx *queries, hwID string) error {
 	var archiveID string
 	err := tx.QueryRowContext(ctx, `INSERT INTO homeworks(id,title,description,total_points,spec,display_title,is_deleted,created_at)
-		SELECT ? || id || '/' || lower(hex(randomblob(16))),title,description,total_points,spec,
+		SELECT ? || id || '/' || ?,title,description,total_points,spec,
 		coalesce(display_title,title) || ' (archived Canvas LATE record)',1,created_at
-		FROM homeworks WHERE id=? AND is_deleted=0 RETURNING id`, canvasLateArchivePrefix, hwID).Scan(&archiveID)
+		FROM homeworks WHERE id=? AND is_deleted=0 RETURNING id`, canvasLateArchivePrefix, rand.Text(), hwID).Scan(&archiveID)
 	if err != nil {
 		return err
 	}

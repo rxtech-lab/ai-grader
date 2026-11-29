@@ -1,8 +1,7 @@
 # Grader development
 
 Build with `make build`, which compiles the Vite UI in `ui/` and embeds it in
-the Go binary. Run `make dev` for the Go API (`go run . --no-open`, port 7420)
-plus the Vite dev server with hot reload (port 5173). Use a temporary SQLite
+the Go binary. Run `make dev` for the Go API and a watched UI build on the same localhost origin (port 7420). Use a temporary SQLite
 file with `--db` when testing interactively. Run `go test ./...` and
 `go vet ./...` from the repository root. Use `gofmt` for Go source.
 

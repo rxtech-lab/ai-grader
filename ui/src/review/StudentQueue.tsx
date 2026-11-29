@@ -2,6 +2,8 @@ import { useMemo, useState, type MouseEvent, type KeyboardEvent } from "react";
 import {
   Box, Checkbox, Chip, CircularProgress, IconButton, ListItemButton, ListItemIcon, Menu, MenuItem, Stack, ToggleButton, ToggleButtonGroup, Tooltip, Typography,
 } from "@mui/material";
+import TerminalRounded from "@mui/icons-material/TerminalRounded";
+import { ContainerLogDialog } from "../components/ContainerLogDialog";
 import ErrorRounded from "@mui/icons-material/ErrorRounded";
 import ScheduleRounded from "@mui/icons-material/ScheduleRounded";
 import PlayArrowRounded from "@mui/icons-material/PlayArrowRounded";
@@ -25,6 +27,7 @@ export function StudentQueue({ session, jobs, selected, onSelect, onViewGrades, 
   onViewSubmission: (id: string) => void;
   checked: Set<number>; onCheck: (queue: number, on: boolean) => void; onGrade: (view: RowView) => void; onCancel: (queue: number) => void;
 }) {
+  const [attempt, setAttempt] = useState<{ id: string; title: string } | null>(null);
   const [query, setQuery] = useState("");
   const [filter, setFilter] = useState<Filter>("all");
   const [menu, setMenu] = useState<RowMenu | null>(null);
@@ -61,6 +64,7 @@ export function StudentQueue({ session, jobs, selected, onSelect, onViewGrades, 
               <QueueRow session={session} view={v} selected={selected === v.row.id} onSelect={() => onSelect(v.row.id)}
                 checked={v.row.queue >= 0 && checked.has(v.row.queue)} onCheck={(on) => onCheck(v.row.queue, on)}
                 menuOpen={target?.row.id === v.row.id}
+                onLog={id => setAttempt({ id, title: v.row.name })}
                 onMenu={(anchor) => setMenu({ rowId: v.row.id, anchor })}
                 onContext={(position) => setMenu({ rowId: v.row.id, position })} />
             </motion.div>
@@ -68,6 +72,7 @@ export function StudentQueue({ session, jobs, selected, onSelect, onViewGrades, 
         </AnimatePresence>
         {shown.length === 0 && <Typography color="text.secondary" sx={{ p: 3, textAlign: "center" }}>No students.</Typography>}
       </Box>
+      <ContainerLogDialog attempt={attempt} onClose={() => setAttempt(null)} />
       {target && (
         <Menu anchorEl={anchor} anchorReference={position ? "anchorPosition" : "anchorEl"} anchorPosition={position}
           open onClose={close} slotProps={{ list: { "aria-label": `Actions for ${target.row.name}` } }}>
@@ -95,14 +100,15 @@ export function StudentQueue({ session, jobs, selected, onSelect, onViewGrades, 
   );
 }
 
-function QueueRow({ session, view, selected, onSelect, checked, onCheck, menuOpen, onMenu, onContext }: {
+function QueueRow({ session, view, selected, onSelect, checked, onCheck, menuOpen, onMenu, onContext, onLog }: {
   session: HomeworkSession; view: RowView; selected: boolean; onSelect: () => void;
-  checked: boolean; onCheck: (on: boolean) => void; menuOpen: boolean;
+  checked: boolean; onCheck: (on: boolean) => void; menuOpen: boolean; onLog: (id: string) => void;
   onMenu: (anchor: HTMLElement) => void; onContext: (position: { left: number; top: number }) => void;
 }) {
   const hw = session.homework;
   const { final } = scoreOf(session, view.grades);
   const status = view.job?.status;
+  const attemptId = view.job?.attemptId;
   const openContext = (e: MouseEvent<HTMLElement>) => {
     e.preventDefault();
     onContext({ left: e.clientX, top: e.clientY });
@@ -139,6 +145,8 @@ function QueueRow({ session, view, selected, onSelect, checked, onCheck, menuOpe
           <Chip size="small" variant={view.record?.complete ? "filled" : "outlined"} color={scoreColor(final, hw.totalPoints)} label={fmt(final)} sx={{ minWidth: 44 }} />
         ) : null}
       </Stack>
+      {attemptId && <Tooltip title="Container log"><IconButton size="small" aria-label={`Container log for ${view.row.name}`} aria-haspopup="dialog"
+        onClick={e => { e.stopPropagation(); onLog(attemptId); }}><TerminalRounded fontSize="small" /></IconButton></Tooltip>}
       <IconButton size="small" aria-label={`Actions for ${view.row.name}`} aria-haspopup="menu" aria-expanded={menuOpen}
         onClick={(e) => { e.stopPropagation(); onMenu(e.currentTarget); }}>
         <MoreVertRounded fontSize="small" />

@@ -120,6 +120,7 @@ export interface LogLine {
 }
 
 export interface Job {
+  attemptId?: string;
   index: number;
   status: JobStatus;
   error?: string;

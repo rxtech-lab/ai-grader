@@ -122,5 +122,5 @@ questions:
 
 Use each question's `description` to explain what earns full or partial credit
 and when to deduct points. The grader reviews code statically by default.
-Enable `--run-code` and prepare the Docker image for the assignment's language
+Enable the grading image in **Admin → Containers**
 when the rubric requires observed behavior such as a Solidity `Transfer` event.

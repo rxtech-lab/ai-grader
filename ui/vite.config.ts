@@ -1,19 +1,11 @@
 import { defineConfig } from "vite";
 import react from "@vitejs/plugin-react";
 
-// During development, proxy the API to `go run . --no-open` on port 7420.
-// The Origin header is dropped so the Go server's same-origin check passes.
+// The Go listener proxies UI and hot-reload traffic to Vite during development.
+// API traffic always goes directly to the same canonical Grader origin.
 export default defineConfig({
   plugins: [react()],
-  server: {
-    port: 5173,
-    proxy: {
-      "/api": {
-        target: "http://127.0.0.1:7420",
-        changeOrigin: true,
-        configure: (proxy) => proxy.on("proxyReq", (req) => req.removeHeader("origin")),
-      },
-    },
-  },
+  envDir: false,
+  server: { host: "127.0.0.1", port: 5173, strictPort: true },
   build: { outDir: "dist", emptyOutDir: true, chunkSizeWarningLimit: 1500 },
 });
