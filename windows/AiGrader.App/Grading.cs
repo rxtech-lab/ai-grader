@@ -171,7 +171,10 @@ internal sealed partial class MainWindow
         editor.Children.Add(feedback);
         editor.Children.Add(markList);
         editor.Children.Add(activity);
-        editorPane.Children.Add(new ScrollViewer { Content = editor });
+        var editorScroll = new ScrollViewer { Content = editor };
+        AutomationProperties.SetName(editorScroll, "Grade inspector");
+        AutomationProperties.SetAutomationId(editorScroll, "grades-editor");
+        editorPane.Children.Add(editorScroll);
         AddResizer(queuePane, false);
         AddResizer(editorPane, true);
         search.TextChanged += (_, _) =>
@@ -208,7 +211,11 @@ internal sealed partial class MainWindow
                 e.Cancel = true;
                 return;
             }
-            DispatcherQueue.TryEnqueue(RestorePassage);
+        };
+        gradesSplit.PaneClosed += (_, _) =>
+        {
+            if (inHomework && !gradesSplit.IsPaneOpen && savedPosition != null)
+                DispatcherQueue.TryEnqueue(RestorePassage);
         };
         Shortcut(
             VirtualKey.F,
@@ -378,7 +385,6 @@ internal sealed partial class MainWindow
         allowingClose = true;
         gradesSplit.IsPaneOpen = false;
         allowingClose = false;
-        RestorePassage();
     }
 
     void Back()

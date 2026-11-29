@@ -14,7 +14,7 @@ if ($Action -eq 'resize') {
     [void][GraderWindow]::GetClientRect($handle,[ref]$client)
     "scale=$scale width=$([Math]::Round($client.Right/$scale))";return
 }
-if ($Action -eq 'key') {
+if ($Action -in 'key','mouse') {
     Add-Type -TypeDefinition @'
 using System;
 using System.ComponentModel;
@@ -29,6 +29,30 @@ public static class GraderKeyboard {
     [DllImport("user32.dll")] static extern bool BringWindowToTop(IntPtr hwnd);
     [DllImport("user32.dll")] static extern uint MapVirtualKey(uint vk,uint mode);
     [DllImport("user32.dll")] static extern void keybd_event(byte vk, byte scan, uint flags, UIntPtr extra);
+    [StructLayout(LayoutKind.Sequential)] public struct Point { public int X,Y; }
+    [StructLayout(LayoutKind.Sequential)] public struct Rect { public int Left,Top,Right,Bottom; }
+    [DllImport("user32")] static extern IntPtr SetThreadDpiAwarenessContext(IntPtr value);
+    [DllImport("user32")] static extern bool GetCursorPos(out Point point);
+    [DllImport("user32")] static extern bool SetCursorPos(int x,int y);
+    [DllImport("user32")] static extern bool GetWindowRect(IntPtr hwnd,out Rect rect);
+    [DllImport("user32")] static extern void mouse_event(uint flags,uint dx,uint dy,uint data,UIntPtr extra);
+    public static bool Mouse(IntPtr hwnd, bool back) {
+        if (!Send(hwnd,new byte[0])) return false;
+        SetThreadDpiAwarenessContext(new IntPtr(-4));
+        Point old;
+        Rect rect;
+        if (!GetCursorPos(out old) || !GetWindowRect(hwnd,out rect)) return false;
+        int x=rect.Left+(int)((rect.Right-rect.Left)*(back ? 0.75 : 0.35));
+        int y=rect.Top+(int)((rect.Bottom-rect.Top)*0.55);
+        if (!SetCursorPos(x,y)) return false;
+        try {
+            Thread.Sleep(50);
+            mouse_event(back ? 128u : 2u,0,0,back ? 1u : 0u,UIntPtr.Zero);
+            mouse_event(back ? 256u : 4u,0,0,back ? 1u : 0u,UIntPtr.Zero);
+            Thread.Sleep(100);
+        } finally { SetCursorPos(old.X,old.Y); }
+        return true;
+    }
     public static bool Send(IntPtr hwnd, byte[] keys) {
         uint here = GetCurrentThreadId(), foreground = GetWindowThreadProcessId(GetForegroundWindow(),IntPtr.Zero);
         bool attached = foreground != 0 && foreground != here && AttachThreadInput(here, foreground, true);
@@ -45,7 +69,8 @@ public static class GraderKeyboard {
     }
 }
 '@
-    $keys = @{next=@(17,18,40);previous=@(17,18,38);return=@(13);grades=@(17,71);escape=@(27);back=@(18,37);search=@(17,70);quit=@(18,115)}
+    if ($Action -eq 'mouse') { [GraderKeyboard]::Mouse($handle,$Control -eq 'back').ToString().ToLowerInvariant(); return }
+    $keys = @{next=@(17,18,40);previous=@(17,18,38);return=@(13);grades=@(17,71);escape=@(27);back=@(18,37);search=@(17,70);quit=@(18,115);tab=@(9);shiftTab=@(16,9)}
     if (![GraderKeyboard]::Send([IntPtr]$handle,[byte[]]$keys[$Control])) { 'false'; return }
     'true'; return
 }
@@ -64,6 +89,11 @@ if (!$e) {
 }
 if (!$e) { 'false'; return }
 switch ($Action) {
+    'focusedInside' {
+        $focus = [System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::HasKeyboardFocusProperty,$true)
+        ($null -ne $e.FindFirst([System.Windows.Automation.TreeScope]::Subtree,$focus)).ToString().ToLowerInvariant()
+        return
+    }
     'selectionIs' {
         $text = $e.GetCurrentPattern([System.Windows.Automation.TextPattern]::Pattern)
         $selection = $text.GetSelection()

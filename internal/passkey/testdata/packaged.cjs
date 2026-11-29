@@ -101,10 +101,20 @@ async function windowsResizeChecks(hw) {
   await control("key","escape");assert.equal(accessibility("value","score-002-0"),"10");
   await control("key","escape");await control("focused","submission-passage");
   await control("range","submission-passage","3","6");await control("key","grades");await control("focused","score-002-0");
+  for(const key of ["tab","tab","tab","tab","shiftTab","shiftTab"]){
+    await control("key",key);
+    await until(()=>accessibility("focusedInside","grades-editor")==="true" || accessibility("focused","Grade pane width")==="true","Tab stays in the Grades overlay");
+  }
+  await control("focus","score-002-0");
   await control("set","score-002-0","9");await control("key","return");await control("focused","score-002-0");
   await until(async()=>(await request("GET",hw)).records.find(r=>r.student.studentId==="002").grades[0]?.score===9,"Enter committed");
   await control("set","score-002-0","10");await control("key","back");await control("focused","submission-passage");
   await control("selectionIs","submission-passage","answer");
+  await control("key","grades");await control("focused","score-002-0");await control("set","score-002-0","8.5");
+  await control("mouse","dismiss");await control("focused","submission-passage");
+  await until(async()=>(await request("GET",hw)).records.find(r=>r.student.studentId==="002").grades[0]?.score===8.5,"light-dismiss committed");
+  await control("key","grades");await control("focused","score-002-0");await control("set","score-002-0","10");
+  await control("mouse","back");await control("focused","submission-passage");await control("selectionIs","submission-passage","answer");
   await control("key","back");await control("exists","homework-proof");
   console.log("Windows narrow editing, selection, Enter, Escape, Back and passage restoration passed at",scale);
   accessibility("resize","1350");await control("press","homework-proof");
