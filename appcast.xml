@@ -1,0 +1,57 @@
+<?xml version='1.0' encoding='utf-8'?>
+<rss xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle" version="2.0"><channel><title>AI Grader</title><item><title>AI Grader v1.0.0</title><sparkle:version>73</sparkle:version><sparkle:shortVersionString>1.0.0</sparkle:shortVersionString><sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion><description>&lt;pre&gt;# 1.0.0 (2026-11-29)
+
+
+* feat(grader)!: replace the terminal UI with a local web workspace ([#9](https://github.com/rxtech-lab/ai-grader/issues/9)) ([bb3ce5f](https://github.com/rxtech-lab/ai-grader/commit/bb3ce5f8a904b5fbf0ee641b579665b2251c3563))
+
+
+### Bug Fixes
+
+* executeFunctionCall cannot should find abi by contract address ([91d3950](https://github.com/rxtech-lab/ai-grader/commit/91d395009b3270602c5d643bdefce4382e7a4f58))
+* grading and regrading problem ([9f1bc43](https://github.com/rxtech-lab/ai-grader/commit/9f1bc43418f8dd7a3bba4dceeff3e73e228f8ad6))
+* verify Pages access and fetch pinned grading submissions directly ([d115d57](https://github.com/rxtech-lab/ai-grader/commit/d115d579cbcebda0e2d0a1557f59b5815cea607b))
+
+
+### Features
+
+* add archive extraction tool and update grading prompts ([2565cb8](https://github.com/rxtech-lab/ai-grader/commit/2565cb82e4bd60049a4c41da5ca5c7b3457a160b))
+* add Git workflow support for grading submissions ([a8ef677](https://github.com/rxtech-lab/ai-grader/commit/a8ef67757eb56b64301dc632991ff0afa1b34f4e))
+* add passkey-protected gradebooks, isolated grading and signed macOS updates ([82cd2e6](https://github.com/rxtech-lab/ai-grader/commit/82cd2e6e08f924a8eeefb4db43509136ac85bec9))
+* add recycle bin and text annotations ([#10](https://github.com/rxtech-lab/ai-grader/issues/10)) ([6cb210c](https://github.com/rxtech-lab/ai-grader/commit/6cb210cc4b271685532bb434289faa4e15ef7194))
+* add tests for executeCallContractFunction to enhance contract interaction ([cd052bd](https://github.com/rxtech-lab/ai-grader/commit/cd052bd251a4b08f31e14d41ebd0f4e062597216))
+* add view component ([f105e23](https://github.com/rxtech-lab/ai-grader/commit/f105e238300bb4b64d4735c90fc05b7a1bcdd2da))
+* enhance grading process with updated file exploration guidelines and error handling ([7adb822](https://github.com/rxtech-lab/ai-grader/commit/7adb8222d380f45e4654ba9e1ca83d49acc07fee))
+* enhance grading system with Solidity support and UI improvements ([e56f69e](https://github.com/rxtech-lab/ai-grader/commit/e56f69e26f3e4784ee9a67642ba09750a78d29c9))
+* enhance model selection and CLI options for grading ([c7f042b](https://github.com/rxtech-lab/ai-grader/commit/c7f042b9035bac122935361446b77f8195e03bf0))
+* enhance Solidity deployment with constructor arguments support ([897ab6a](https://github.com/rxtech-lab/ai-grader/commit/897ab6ac93b8dc4c71a11105055738da8aebb4cb))
+* enhance Solidity function calls with optional value parameter ([c6b1e81](https://github.com/rxtech-lab/ai-grader/commit/c6b1e81ff9be39fd25968af5caf3265c28af85a2))
+* enhance student list and detail views with improved scoring and navigation ([d25873d](https://github.com/rxtech-lab/ai-grader/commit/d25873d163fe12c1556a6b6b40706296b46f9a51))
+* expand classroom grading workflows ([#6](https://github.com/rxtech-lab/ai-grader/issues/6)) ([2d1f01f](https://github.com/rxtech-lab/ai-grader/commit/2d1f01f35d19a073ca038774b010a29cacae7e84))
+* **gradebook:** add local MCP and saved grade review ([#8](https://github.com/rxtech-lab/ai-grader/issues/8)) ([7cf2fdc](https://github.com/rxtech-lab/ai-grader/commit/7cf2fdcb9e336920bd3b2f07efd5f98988231248))
+* **grading:** improve homework editing and pdf review ([#7](https://github.com/rxtech-lab/ai-grader/issues/7)) ([86a51ae](https://github.com/rxtech-lab/ai-grader/commit/86a51aed54c81a42e16004e1effc06573a4f4db6))
+* implement auto mode functionality in grading system ([4724871](https://github.com/rxtech-lab/ai-grader/commit/47248719bb0c3eb636db55b97dbbc13be0428d23))
+* implement export functionality for homework grades ([7f6ae1b](https://github.com/rxtech-lab/ai-grader/commit/7f6ae1b5ac10eac42584ea9d36cd887dfb8b8f3b))
+* implement PathInput component for enhanced file path input ([1beb316](https://github.com/rxtech-lab/ai-grader/commit/1beb31679da9a009adae07626995f30efb96fa79))
+* implement usage tracking and reporting features ([0698206](https://github.com/rxtech-lab/ai-grader/commit/0698206fd61c96d0724cb3a83b2f119e11921bd4))
+* implement usage tracking for homework grading ([de2f2c9](https://github.com/rxtech-lab/ai-grader/commit/de2f2c9f91ba0ef36b72f11ae05e76adc7cc83cb))
+* improve feedback display in ConfirmToNextView component ([7cf4a57](https://github.com/rxtech-lab/ai-grader/commit/7cf4a57bd30ff6482222bd48e0e54dd11565f62a))
+* integrate OpenZeppelin contracts and enhance Solidity compilation ([b7ac509](https://github.com/rxtech-lab/ai-grader/commit/b7ac5096557ac68ec4f0b89a44d51e53065de9b6))
+* refactor code ([a20797d](https://github.com/rxtech-lab/ai-grader/commit/a20797d010f193784de83f377f6634e56a5b0c0c))
+* streamline contract management and enhance Solidity tooling ([b0c8607](https://github.com/rxtech-lab/ai-grader/commit/b0c8607c30d82c7b3296ea8c034f6c25b3ff3aca))
+* update grading system to support async operations and database integration ([7c91a7c](https://github.com/rxtech-lab/ai-grader/commit/7c91a7c707c4133f5acd4fe8fdddb7e0badd8b75))
+* use drizzle kit ([fdfc22c](https://github.com/rxtech-lab/ai-grader/commit/fdfc22c4dfae8a07e72f35506d7a41f2a7aec261))
+
+
+### BREAKING CHANGES
+
+* The grader opens a local browser workspace. Use make build to embed the frontend assets.
+
+* fix(assistant): keep the chat window anchored to its launcher
+
+
+
+&lt;/pre&gt;</description><enclosure url="https://rxtech-lab.github.io/ai-grader/releases/v1.0.0/AI-Grader-macOS-universal.zip" length="22789177" type="application/octet-stream" sparkle:edSignature="MNrKl3LjVjV18tnlWega54OMXiN9NTsMa080PHKqJD7U1CMdoGIYUH/0snXvUFOBKMX7zaG3r2rvQW8Y2tUDDQ==" /></item></channel></rss>
+<!-- sparkle-signatures:
+edSignature: gifpxq4hTkjusQs3T+JGBzm34zSpLQrGtRUDgb4uIYnhnUVZlql5MuI7mkK2eV1ZBV1RN3w5Dt7W70getSlcDg==
+length: 5934
+-->
