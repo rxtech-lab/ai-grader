@@ -124,7 +124,7 @@ func TestCanvasRecoveryRequiresACorroboratedUpload(t *testing.T) {
 		{"literal ID on roster", []grader.Submission{ada}, class.ID, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			got, err := hasLegacyCanvasLate(ctx, db.db, hw, tc.classID, tc.subs)
+			got, err := hasLegacyCanvasLate(ctx, db.queries(), hw, tc.classID, tc.subs)
 			if err != nil || got != tc.want {
 				t.Fatalf("archive=%t, error=%v", got, err)
 			}

@@ -2,7 +2,6 @@ package storage
 
 import (
 	"context"
-	"database/sql"
 	"errors"
 	"fmt"
 	"path/filepath"
@@ -20,7 +19,7 @@ func (s *Store) SaveGroup(ctx context.Context, hw grader.Homework, sub grader.Su
 	if err := result.Validate(hw); err != nil {
 		return saved, err
 	}
-	err := s.transaction(ctx, func(tx *sql.Tx) error {
+	err := s.transaction(ctx, func(tx *queries) error {
 		hw, err := homeworkForClass(ctx, tx, hw, classID)
 		if err != nil {
 			return err
@@ -103,7 +102,7 @@ func (s *Store) SaveGroup(ctx context.Context, hw grader.Homework, sub grader.Su
 	return saved, err
 }
 
-func removeGroupMember(ctx context.Context, tx *sql.Tx, hwID, studentID string) error {
+func removeGroupMember(ctx context.Context, tx *queries, hwID, studentID string) error {
 	for _, statement := range []string{
 		`DELETE FROM usage WHERE homework_id=? AND student_id=?`,
 		`DELETE FROM homework_feedback WHERE homework_id=? AND student_id=?`,

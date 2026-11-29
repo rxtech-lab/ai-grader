@@ -1,0 +1,266 @@
+name: Publish verified distributions
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Published stable source tag to stage or retry
+        type: string
+        required: true
+
+permissions:
+  contents: read
+concurrency:
+  group: grader-release-publication
+  cancel-in-progress: false
+
+env:
+  TAG: ${{ github.event.release.tag_name || inputs.tag }}
+
+jobs:
+  prepare:
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      pages: read
+    outputs:
+      mode: ${{ steps.metadata.outputs.mode }}
+      image: ${{ steps.metadata.outputs.image }}
+      commit: ${{ steps.metadata.outputs.commit }}
+      build: ${{ steps.metadata.outputs.build }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: refs/tags/${{ env.TAG }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Check tagged private source, public Pages endpoint and current stable version
+        id: metadata
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python3 scripts/release/release.py record --tag "$TAG" --record "$RUNNER_TEMP/record.json"
+          mode=$(python3 scripts/release/release.py preflight --record "$RUNNER_TEMP/record.json")
+          {
+            echo "mode=$mode"
+            echo "image=ghcr.io/${GITHUB_REPOSITORY,,}/runner"
+            echo "commit=$(git rev-parse HEAD)"
+            echo "build=$(jq -r .build "$RUNNER_TEMP/record.json")"
+          } >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: build-record
+          path: ${{ runner.temp }}/record.json
+          retention-days: 7
+  stage-app:
+    needs: prepare
+    runs-on: macos-15
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ needs.prepare.outputs.commit }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: build-record
+          path: ${{ runner.temp }}
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: ui/package-lock.json
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+      - name: Fetch pinned Sparkle distribution
+        if: needs.prepare.outputs.mode == 'stage'
+        run: scripts/release/fetch-sparkle.sh "$RUNNER_TEMP/sparkle"
+      - name: Build, Developer ID sign, notarize, staple and sign assets
+        if: needs.prepare.outputs.mode == 'stage'
+        env:
+          BUILD_RECORD: ${{ runner.temp }}/record.json
+          SPARKLE_DIR: ${{ runner.temp }}/sparkle
+          OUTPUT: ${{ runner.temp }}/dist
+          BUILD_CERTIFICATE_BASE64: ${{ secrets.BUILD_CERTIFICATE_BASE64 }}
+          P12_PASSWORD: ${{ secrets.P12_PASSWORD }}
+          SIGNING_CERTIFICATE_NAME: ${{ secrets.SIGNING_CERTIFICATE_NAME }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_ID_PWD: ${{ secrets.APPLE_ID_PWD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          SPARKLE_KEY: ${{ secrets.SPARKLE_KEY }}
+        run: scripts/release/sign-and-package.sh
+      - name: Upload exact-tag release assets
+        if: needs.prepare.outputs.mode == 'stage'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BUILD_RECORD: ${{ runner.temp }}/record.json
+          OUTPUT: ${{ runner.temp }}/dist
+        run: |
+          test "$(python3 scripts/release/release.py preflight --record "$BUILD_RECORD")" = stage
+          scripts/release/stage-assets.sh
+  stage-image:
+    needs: prepare
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      packages: write
+    outputs:
+      digest: ${{ steps.resolve.outputs.digest }}
+    env:
+      RUNNER_IMAGE: ${{ needs.prepare.outputs.image }}
+      SOURCE_COMMIT: ${{ needs.prepare.outputs.commit }}
+      BUILD_NUMBER: ${{ needs.prepare.outputs.build }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ needs.prepare.outputs.commit }}
+          persist-credentials: false
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+      - uses: docker/setup-qemu-action@v3
+        if: needs.prepare.outputs.mode == 'stage'
+      - uses: docker/setup-buildx-action@v3
+      - name: Stage versioned runner image
+        if: needs.prepare.outputs.mode == 'stage'
+        run: bash scripts/release/build-image.sh
+      - name: Capture immutable image index
+        id: resolve
+        run: |
+          docker buildx imagetools inspect "$RUNNER_IMAGE:$TAG" --format '{{json .Manifest}}' > "$RUNNER_TEMP/manifest.json"
+          digest=$(jq -er '.digest | select(test("^sha256:[0-9a-f]{64}$"))' "$RUNNER_TEMP/manifest.json")
+          jq -e '[.manifests[].platform | select(.os=="linux") | .architecture] | unique == ["amd64","arm64"]' "$RUNNER_TEMP/manifest.json"
+          echo "digest=$digest" >> "$GITHUB_OUTPUT"
+  stage-pages:
+    needs: [prepare, stage-app]
+    uses: ./.github/workflows/release-pages.yaml
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    with:
+      commit: ${{ needs.prepare.outputs.commit }}
+      phase: stage
+  verify-app:
+    needs: [prepare, stage-pages]
+    strategy:
+      fail-fast: false
+      matrix:
+        host: [macos-15, macos-15-intel]
+    runs-on: ${{ matrix.host }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ needs.prepare.outputs.commit }}
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+      - uses: actions/download-artifact@v4
+        with:
+          name: build-record
+          path: ${{ runner.temp }}
+      - name: Anonymously download and assess the public distributions
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BUILD_RECORD: ${{ runner.temp }}/record.json
+          OUTPUT: ${{ runner.temp }}/downloaded
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: |
+          scripts/release/verify-macos.sh
+          shasum -a 256 "$OUTPUT/SHA256SUMS" | cut -d ' ' -f 1 > "$RUNNER_TEMP/verified-$(uname -m).sha256"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: checked-assets-${{ matrix.host }}
+          path: ${{ runner.temp }}/verified-*.sha256
+          retention-days: 7
+  verify-image:
+    needs: [prepare, stage-image]
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - host: ubuntu-24.04
+            arch: amd64
+          - host: ubuntu-24.04-arm
+            arch: arm64
+    runs-on: ${{ matrix.host }}
+    env:
+      RUNNER_IMAGE: ${{ needs.prepare.outputs.image }}
+      VERIFIED_DIGEST: ${{ needs.stage-image.outputs.digest }}
+      SOURCE_COMMIT: ${{ needs.prepare.outputs.commit }}
+      ARCH: ${{ matrix.arch }}
+    steps:
+      - name: Pull without registry credentials and smoke-test native architecture
+        run: |
+          anonymous=$(mktemp -d)
+          echo '{"auths":{}}' > "$anonymous/config.json"
+          image="$RUNNER_IMAGE@$VERIFIED_DIGEST"
+          docker --config "$anonymous" pull --platform "linux/$ARCH" "$image"
+          test "$(docker --config "$anonymous" image inspect --format '{{.Architecture}}' "$image")" = "$ARCH"
+          test "$(docker --config "$anonymous" image inspect --format '{{index .Config.Labels "org.opencontainers.image.revision"}}' "$image")" = "$SOURCE_COMMIT"
+          test "$(docker --config "$anonymous" image inspect --format '{{index .Config.Labels "org.opencontainers.image.version"}}' "$image")" = "$TAG"
+          docker --config "$anonymous" run --rm --network none --read-only --cap-drop ALL --security-opt no-new-privileges --memory 768m --pids-limit 96 --cpus 1 --tmpfs /tmp:rw,exec,nosuid,nodev,size=256m,mode=1777 --platform "linux/$ARCH" "$image" grader-smoke
+  promote:
+    needs: [prepare, stage-image, verify-app, verify-image]
+    permissions:
+      contents: write
+      packages: write
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ needs.prepare.outputs.commit }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: build-record
+          path: ${{ runner.temp }}
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: checked-assets-*
+          path: ${{ runner.temp }}/native-checks
+          merge-multiple: true
+      - name: Recheck public release, advance image latest, then update signed feed
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERIFIED_DIGEST: ${{ needs.stage-image.outputs.digest }}
+          NATIVE_CHECKS: ${{ runner.temp }}/native-checks
+          RUNNER_IMAGE: ${{ needs.prepare.outputs.image }}
+        run: |
+          mkdir "$RUNNER_TEMP/verified"
+          python3 scripts/release/release.py record --tag "$TAG" --record "$RUNNER_TEMP/current-source.json"
+          python3 scripts/release/release.py compare --record "$RUNNER_TEMP/record.json" --actual "$RUNNER_TEMP/current-source.json"
+          python3 scripts/release/release.py promote --record "$RUNNER_TEMP/record.json" --folder "$RUNNER_TEMP/verified"
+  publish-stable-pages:
+    needs: [prepare, promote]
+    uses: ./.github/workflows/release-pages.yaml
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    with:
+      commit: ${{ needs.prepare.outputs.commit }}
+      phase: stable

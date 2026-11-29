@@ -18,6 +18,7 @@ import (
 	"github.com/sirily11/ai-grader/internal/grader"
 	"github.com/sirily11/ai-grader/internal/input"
 	"github.com/sirily11/ai-grader/internal/roster"
+	"github.com/sirily11/ai-grader/internal/runner"
 	"github.com/sirily11/ai-grader/internal/storage"
 	"github.com/sirily11/ai-grader/internal/viewer"
 )
@@ -45,6 +46,8 @@ type logLine struct {
 // job is the grading state of one hand-in in the queue.
 type job struct {
 	status     string
+	attempt    *runner.Handle
+	done       chan struct{}
 	err        string
 	log        []logLine
 	grades     map[int]grader.Grade
@@ -57,6 +60,7 @@ type job struct {
 }
 
 type jobDTO struct {
+	AttemptID  string                        `json:"attemptId,omitempty"`
 	Index      int                           `json:"index"`
 	Status     string                        `json:"status"`
 	Error      string                        `json:"error,omitempty"`
@@ -116,6 +120,7 @@ type session struct {
 	jobs           []*job
 	pending        []queuedGrade
 	running        int
+	waiting        bool
 	generation     uint64
 	revision       uint64
 	changed        chan struct{}
@@ -141,6 +146,10 @@ func (s *Server) session(r *http.Request) (*session, error) {
 	}
 	key := hw.GradebookID()
 	s.mu.Lock()
+	if s.closed {
+		s.mu.Unlock()
+		return nil, httpError(http.StatusConflict, "the gradebook was switched")
+	}
 	sess := s.sessions[key]
 	created := sess == nil
 	if created {
@@ -155,9 +164,14 @@ func (s *Server) session(r *http.Request) (*session, error) {
 	sess.useGradebook(book)
 	sess.mu.Unlock()
 	if created {
-		source, reference := s.prefs.Source(key)
-		if source == "" {
-			source = s.findSavedSubmissions(r.Context(), hw)
+		var source, reference string
+		if s.sources != nil {
+			source, reference = s.sources.Source(key)
+		} else {
+			source, reference = s.prefs.Source(key)
+			if source == "" {
+				source = s.findSavedSubmissions(r.Context(), hw)
+			}
 		}
 		if source != "" {
 			if subs, err := sess.discover(source, reference); err == nil {
@@ -414,6 +428,9 @@ func (sess *session) jobView(i int) jobDTO {
 	// Copy mutable state; the snapshot is encoded after mu is released.
 	out := jobDTO{Index: i, Status: j.status, Error: j.err, Log: append([]logLine{}, j.log...), Drawings: maps.Clone(j.drawings),
 		StartedAt: j.startedAt, FinishedAt: j.finishedAt, Grades: []grader.Grade{}}
+	if j.attempt != nil {
+		out.AttemptID = j.attempt.ID
+	}
 	if j.question != nil {
 		q := *j.question
 		out.Question = &q
@@ -455,9 +472,6 @@ func (s *Server) setSource(r *http.Request, in sourceInput) (any, error) {
 	sess, err := s.session(r)
 	if err != nil {
 		return nil, err
-	}
-	if sess.busy() {
-		return nil, httpError(http.StatusConflict, "finish or cancel grading before changing the submissions")
 	}
 	if strings.TrimSpace(in.Path) == "" {
 		return nil, errors.New("choose a submissions folder, archive or file")
@@ -563,7 +577,40 @@ func (s *Server) confirmSource(r *http.Request, in struct {
 	return nil, sess.apply(r.Context(), m)
 }
 
+// Source replacement holds op, so a new grade request cannot enqueue work
+// between cancellation and installing the new source generation.
+func (sess *session) stopForReplacement(ctx context.Context) error {
+	sess.mu.Lock()
+	var done []<-chan struct{}
+	for _, j := range sess.jobs {
+		if j.status == jobQueued {
+			j.status = jobIdle
+			j.rev++
+		}
+		if j.cancel != nil && j.finishedAt == 0 {
+			j.status = jobCanceling
+			j.rev++
+			j.cancel()
+			done = append(done, j.done)
+		}
+	}
+	sess.pending = nil
+	sess.touch()
+	sess.mu.Unlock()
+	for _, ch := range done {
+		select {
+		case <-ch:
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
+	return nil
+}
+
 func (sess *session) apply(ctx context.Context, m *pendingMatch) error {
+	if err := sess.stopForReplacement(ctx); err != nil {
+		return err
+	}
 	sess.mu.Lock()
 	hw, class := sess.hw, sess.class
 	sess.mu.Unlock()
@@ -580,7 +627,13 @@ func (sess *session) apply(ctx context.Context, m *pendingMatch) error {
 	sess.useGradebook(book)
 	sess.mu.Unlock()
 	sess.install(m.source, m.reference, m.submissions, true)
-	sess.srv.prefs.SetSource(sess.key, m.source, m.reference)
+	if sess.srv.sources != nil {
+		if err := sess.srv.sources.SetSource(sess.key, m.source, m.reference); err != nil {
+			return fmt.Errorf("submissions opened, but their location could not be saved: %w", err)
+		}
+	} else {
+		sess.srv.prefs.SetSource(sess.key, m.source, m.reference)
+	}
 	return nil
 }
 
@@ -639,11 +692,22 @@ func (s *Server) grade(r *http.Request, in struct {
 	SkipCompleted      bool   `json:"skipCompleted"`
 	RegradeInstruction string `json:"regradeInstruction"`
 }) (any, error) {
+	if s.sandboxes != nil {
+		if err := s.sandboxes.Admission(); err != nil {
+			return nil, &statusError{http.StatusServiceUnavailable, err}
+		}
+	}
 	sess, err := s.session(r)
 	if err != nil {
 		return nil, err
 	}
+	sess.op.Lock()
+	defer sess.op.Unlock()
 	sess.mu.Lock()
+	if sess.closed {
+		sess.mu.Unlock()
+		return nil, httpError(http.StatusConflict, "the gradebook was switched")
+	}
 	if !sess.prepared {
 		sess.mu.Unlock()
 		return nil, httpError(http.StatusPreconditionRequired, "confirm the submissions before grading")
@@ -708,25 +772,58 @@ func (sess *session) pump() {
 	model, limit := sess.srv.gradingSettings()
 	sess.mu.Lock()
 	defer sess.mu.Unlock()
-	for sess.running < limit && len(sess.pending) > 0 {
+	for !sess.closed && sess.running < limit && len(sess.pending) > 0 {
 		queued := sess.pending[0]
-		sess.pending[0] = queuedGrade{}
-		sess.pending = sess.pending[1:]
 		i := queued.index
 		ctx, cancel := context.WithCancel(sess.srv.ctx)
-		j := &job{status: jobGrading, cancel: cancel, startedAt: time.Now().UnixMilli(), grades: map[int]grader.Grade{}, drawings: map[int]grader.PDFAnnotations{}, rev: sess.jobs[i].rev + 1}
+		var attempt *runner.Handle
+		if mgr := sess.srv.sandboxes; mgr != nil {
+			var wait <-chan struct{}
+			student := sess.queue[i].Student
+			who := strings.TrimSpace(student.Name + " " + student.DisplayID())
+			attempt, wait = mgr.Reserve(ctx, cancel, sess.hw.GradebookTitle(), who)
+			if wait != nil {
+				cancel()
+				if !sess.waiting {
+					sess.waiting = true
+					go func() {
+						select {
+						case <-wait:
+						case <-sess.srv.ctx.Done():
+							return
+						}
+						sess.mu.Lock()
+						sess.waiting = false
+						sess.mu.Unlock()
+						sess.pump()
+					}()
+				}
+				break
+			}
+		}
+		sess.pending[0] = queuedGrade{}
+		sess.pending = sess.pending[1:]
+		j := &job{attempt: attempt, done: make(chan struct{}), status: jobGrading, cancel: cancel, startedAt: time.Now().UnixMilli(), grades: map[int]grader.Grade{}, drawings: map[int]grader.PDFAnnotations{}, rev: sess.jobs[i].rev + 1}
 		sess.jobs[i] = j
 		sess.running++
 		req := agent.Request{Homework: sess.hw, Submission: sess.queue[i], Model: model, RegradeInstruction: queued.regradeInstruction}
 		if sess.hw.GroupWork {
 			req.ClassMembers, req.GroupReference = sess.class.Members, sess.reference
 		}
+		sess.srv.workers.Add(1)
 		go sess.run(ctx, i, j, req, sess.class.ID, sess.generation)
 	}
 	sess.touch()
 }
 
 func (sess *session) run(ctx context.Context, i int, j *job, req agent.Request, classID int64, generation uint64) {
+	defer sess.srv.workers.Done()
+	defer close(j.done)
+	if j.attempt != nil {
+		var detach context.CancelFunc
+		ctx, detach = j.attempt.Context(ctx)
+		defer detach()
+	}
 	db := sess.srv.db
 	update := func(fn func()) {
 		sess.mu.Lock()
@@ -744,12 +841,22 @@ func (sess *session) run(ctx context.Context, i int, j *job, req agent.Request, 
 		}
 		update(func() { applyEvent(j, req.Homework, "", e) })
 		if e.Kind == agent.EventGrade && !req.Homework.GroupWork {
-			go sess.refreshRecords(ctx)
+			sess.refreshRecords(ctx)
 		}
 		return nil
 	}
 	progress := func(text string) { update(func() { applyEvent(j, req.Homework, text, agent.Event{}) }) }
-	result, err := sess.srv.provider.Grade(ctx, req, progress)
+	var result grader.Result
+	var err error
+	if j.attempt != nil {
+		err = j.attempt.Start(ctx)
+		if j.attempt.Enabled() {
+			req.Sandbox = j.attempt
+		}
+	}
+	if err == nil {
+		result, err = sess.srv.provider.Grade(ctx, req, progress)
+	}
 	if err == nil {
 		err = ctx.Err()
 	}
@@ -760,7 +867,12 @@ func (sess *session) run(ctx context.Context, i int, j *job, req agent.Request, 
 			err = db.Save(ctx, req.Homework, req.Submission.Student, result)
 		}
 	}
-	sess.refreshRecords(context.WithoutCancel(ctx))
+	if j.attempt != nil {
+		err = errors.Join(err, j.attempt.Finish(err))
+	}
+	refresh, stopRefresh := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	sess.refreshRecords(refresh)
+	stopRefresh()
 	sess.mu.Lock()
 	j.cancel()
 	j.finishedAt = time.Now().UnixMilli()

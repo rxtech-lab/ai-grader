@@ -19,30 +19,42 @@ import (
 	"github.com/sirily11/ai-grader/internal/agent"
 	"github.com/sirily11/ai-grader/internal/confirmation"
 	"github.com/sirily11/ai-grader/internal/gradebookmcp"
+	"github.com/sirily11/ai-grader/internal/runner"
 	"github.com/sirily11/ai-grader/internal/storage"
 )
 
 // Options configures a Server.
 type Options struct {
 	DB          *storage.Store
+	Sandboxes   *runner.Manager
 	Provider    agent.Provider
 	Claude      agent.Chatter // Optional Claude Code backend for assistant and export chat.
 	MCP         *gradebookmcp.Service
-	Workspace   string // Launch directory, used for workspace settings and relative paths.
-	Model       string // Preset grading model, empty for the provider default.
+	Workspace   string            // Launch directory, used for workspace settings and relative paths.
+	Sources     SourcePreferences // Scoped to the active connection when using a vault.
+	Model       string            // Preset grading model, empty for the provider default.
 	RunCode     bool
 	Concurrency int
 	UI          fs.FS // Built single-page app. Nil serves a placeholder page.
 }
 
+type SourcePreferences interface {
+	Source(homework string) (string, string)
+	SetSource(homework, path, reference string) error
+}
+
 // Server owns per-homework grading sessions for the life of the process.
 type Server struct {
 	ctx       context.Context
+	stop      context.CancelFunc
 	db        *storage.Store
 	provider  agent.Provider
 	claude    agent.Chatter
 	mcp       *gradebookmcp.Service
 	workspace string
+	sandboxes *runner.Manager
+	workers   sync.WaitGroup
+	closed    bool
 	runCode   bool
 	ui        fs.FS
 
@@ -55,15 +67,18 @@ type Server struct {
 	model       string
 	concurrency int
 	prefs       *preferences
+	sources     SourcePreferences
 }
 
 const maxConcurrency = 16
 
 // New creates a server. ctx bounds every grading turn it starts.
 func New(ctx context.Context, opts Options) *Server {
-	s := &Server{ctx: ctx, db: opts.DB, provider: opts.Provider, claude: opts.Claude, mcp: opts.MCP, workspace: opts.Workspace,
+	ctx, cancel := context.WithCancel(ctx)
+	s := &Server{ctx: ctx, stop: cancel, sandboxes: opts.Sandboxes, db: opts.DB, provider: opts.Provider, claude: opts.Claude, mcp: opts.MCP, workspace: opts.Workspace,
 		runCode: opts.RunCode, ui: opts.UI, model: opts.Model, sessions: map[string]*session{}}
 	s.prefs = loadPreferences(opts.Workspace)
+	s.sources = opts.Sources
 	s.concurrency = opts.Concurrency
 	if s.concurrency <= 0 {
 		s.concurrency = s.prefs.Concurrency()
@@ -75,21 +90,35 @@ func New(ctx context.Context, opts Options) *Server {
 	return s
 }
 
-// Close cancels nothing by itself; grading stops with the server context.
-// It releases rendered page caches.
+// Close stops admission to the old gradebook and joins in-flight writes and
+// sandbox disposal before its caller releases the database.
 func (s *Server) Close() {
 	s.mu.Lock()
-	defer s.mu.Unlock()
+	s.closed = true
+	s.stop()
 	for _, sess := range s.sessions {
 		sess.close()
 	}
+	s.mu.Unlock()
+	s.workers.Wait()
+}
+
+func (s *Server) GradingActive() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, sess := range s.sessions {
+		if sess.busy() {
+			return true
+		}
+	}
+	return false
 }
 
 // Handler returns the HTTP handler for the API and the UI.
 func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
 	s.routes(mux)
-	mux.Handle("/", s.uiHandler())
+	mux.Handle("/", UIHandler(s.ui))
 	return guard(mux)
 }
 
@@ -126,14 +155,14 @@ func guard(next http.Handler) http.Handler {
 	})
 }
 
-func (s *Server) uiHandler() http.Handler {
-	if s.ui == nil {
+func UIHandler(ui fs.FS) http.Handler {
+	if ui == nil {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			w.Header().Set("Content-Type", "text/html; charset=utf-8")
 			io.WriteString(w, placeholder)
 		})
 	}
-	files := http.FileServerFS(s.ui)
+	files := http.FileServerFS(ui)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if strings.HasPrefix(r.URL.Path, "/api/") {
 			http.NotFound(w, r)
@@ -141,7 +170,7 @@ func (s *Server) uiHandler() http.Handler {
 		}
 		name := strings.TrimPrefix(path.Clean(r.URL.Path), "/")
 		if name != "" {
-			if info, err := fs.Stat(s.ui, name); err == nil && !info.IsDir() {
+			if info, err := fs.Stat(ui, name); err == nil && !info.IsDir() {
 				if strings.HasPrefix(name, "assets/") {
 					w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
 				}
@@ -150,7 +179,7 @@ func (s *Server) uiHandler() http.Handler {
 			}
 		}
 		// Client-side routes load the app shell.
-		index, err := fs.ReadFile(s.ui, "index.html")
+		index, err := fs.ReadFile(ui, "index.html")
 		if err != nil {
 			w.Header().Set("Content-Type", "text/html; charset=utf-8")
 			io.WriteString(w, placeholder)
@@ -197,6 +226,9 @@ func respond(w http.ResponseWriter, v any, err error) {
 			status = se.status
 		} else if errors.Is(err, context.Canceled) {
 			status = 499
+		}
+		if status == http.StatusServiceUnavailable {
+			w.Header().Set("Retry-After", "2")
 		}
 		writeError(w, status, err)
 		return

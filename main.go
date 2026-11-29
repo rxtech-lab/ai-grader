@@ -3,40 +3,44 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
 	"io"
 	"net"
 	"net/http"
+	"net/http/httputil"
+	"net/url"
 	"os"
 	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"strings"
 	"syscall"
 	"time"
 
-	"github.com/joho/godotenv"
 	"github.com/sirily11/ai-grader/internal/agent"
-	"github.com/sirily11/ai-grader/internal/gradebookmcp"
-	"github.com/sirily11/ai-grader/internal/storage"
+	"github.com/sirily11/ai-grader/internal/bootstrap"
+	"github.com/sirily11/ai-grader/internal/buildinfo"
+	"github.com/sirily11/ai-grader/internal/runner"
 	"github.com/sirily11/ai-grader/internal/viewer"
 	"github.com/sirily11/ai-grader/internal/web"
 	"github.com/sirily11/ai-grader/ui"
 )
 
 func run(ctx context.Context, args []string, out io.Writer) error {
-	// Keep Bun's .env behavior for existing installations. Exported variables win.
-	if err := godotenv.Load(); err != nil && !errors.Is(err, os.ErrNotExist) {
-		return err
-	}
 	flags := flag.NewFlagSet("grader", flag.ContinueOnError)
 	flags.SetOutput(out)
 	model := os.Getenv("GRADING_MODEL")
 	flags.StringVar(&model, "model", model, "Codex model ID (defaults to the saved choice or the Codex default)")
 	flags.StringVar(&model, "m", model, "shorthand for --model")
 	list := flags.Bool("list-models", false, "list grading models from Codex app-server")
-	dbPath := flags.String("db", "", "SQLite file or Turso URL (defaults to TURSO_DATABASE_URL or grader.db)")
+	dbPath := flags.String("db", "", "explicit local SQLite file for this CLI session")
+	build := flags.Bool("build-info", false, "print the embedded build record and exit")
+	dataDir := flags.String("data-dir", "", "application-support directory for this installation")
+	devUI := flags.Bool("dev-ui", false, "use the loopback Vite server for frontend development")
+	uiDir := flags.String("ui-dir", "", "serve a local web UI build during development")
 	binary := flags.String("codex", "codex", "Codex CLI executable")
 	claudeBinary := flags.String("claude", "claude", "Claude Code CLI executable for assistant and export chat")
 	runCode := flags.Bool("run-code", false, "enable code checks in local Docker containers")
@@ -49,7 +53,10 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 	if flags.NArg() != 0 {
 		return fmt.Errorf("unexpected argument %q", flags.Arg(0))
 	}
-	provider := agent.Codex{Binary: *binary, RunCode: *runCode}
+	if *build {
+		return json.NewEncoder(out).Encode(buildinfo.Current())
+	}
+	provider := agent.Codex{Binary: *binary}
 	if *list {
 		return printModels(ctx, out, provider)
 	}
@@ -60,14 +67,9 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 	if ip := net.ParseIP(host); host != "localhost" && (ip == nil || !ip.IsLoopback()) {
 		return errors.New("--addr must be a loopback address such as 127.0.0.1:7420")
 	}
-	if *dbPath == "" {
-		*dbPath = os.Getenv("TURSO_DATABASE_URL")
+	if *dbPath != "" && strings.Contains(*dbPath, "://") && !strings.HasPrefix(*dbPath, "file:") {
+		return errors.New("--db accepts a local SQLite filename; configure remote databases in Admin → Database")
 	}
-	db, err := storage.Open(ctx, *dbPath, os.Getenv("TURSO_AUTH_TOKEN"))
-	if err != nil {
-		return err
-	}
-	defer db.Close()
 	workspace, err := os.Getwd()
 	if err != nil {
 		return err
@@ -76,32 +78,90 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 	if err != nil {
 		return err
 	}
-	mcpService := gradebookmcp.Open(db, workspace)
-	defer mcpService.Close()
-
+	if *dataDir == "" {
+		root, err := os.UserConfigDir()
+		if err != nil {
+			return err
+		}
+		*dataDir = filepath.Join(root, "AI Grader")
+	}
+	if err := os.MkdirAll(*dataDir, 0700); err != nil {
+		return err
+	}
+	dirInfo, err := os.Lstat(*dataDir)
+	if err != nil || !dirInfo.IsDir() || dirInfo.Mode().Perm()&0077 != 0 {
+		return errors.New("use a private application-support directory (mode 0700)")
+	}
+	manager, err := runner.OpenManager(filepath.Join(*dataDir, "sandbox"))
+	if err != nil {
+		return err
+	}
+	defer manager.Close()
 	var claude agent.Chatter
 	if path, err := exec.LookPath(*claudeBinary); err == nil {
 		if path, err = filepath.Abs(path); err == nil {
 			claude = agent.Claude{Binary: path}
 		}
 	}
-	app := web.New(ctx, web.Options{DB: db, Provider: provider, Claude: claude, MCP: mcpService, Workspace: workspace,
-		Model: model, RunCode: *runCode, Concurrency: *concurrency, UI: ui.FS()})
-	defer app.Close()
 	listener, err := net.Listen("tcp", *addr)
 	if err != nil {
 		return fmt.Errorf("start web interface: %w", err)
 	}
-	server := &http.Server{Handler: app.Handler(), ReadHeaderTimeout: 10 * time.Second}
-	url := "http://" + listener.Addr().String() + "/"
-	fmt.Fprintf(out, "AI Grader is running at %s\nPress Ctrl+C to stop.\n", url)
-	if !*noOpen {
-		if err := viewer.OpenBrowser(url); err != nil {
-			fmt.Fprintln(out, "Open the address above in your browser.")
-		}
+	defer listener.Close()
+	port := listener.Addr().(*net.TCPAddr).Port
+	origin := fmt.Sprintf("http://localhost:%d", port)
+	files := ui.FS()
+	if *uiDir != "" {
+		files = os.DirFS(*uiDir)
+	}
+	token := os.Getenv("GRADER_DESKTOP_LAUNCH_TOKEN")
+	os.Unsetenv("GRADER_DESKTOP_LAUNCH_TOKEN")
+	if token != "" {
+		var parentGone context.CancelFunc
+		ctx, parentGone = context.WithCancel(ctx)
+		defer parentGone()
+		go func() {
+			// The native parent keeps the write end open. A crash closes it too.
+			var b [1]byte
+			_, _ = os.Stdin.Read(b[:])
+			parentGone()
+		}()
+	}
+	app, err := bootstrap.New(ctx, web.Options{Provider: provider, Claude: claude, Workspace: workspace,
+		Model: model, RunCode: *runCode, Concurrency: *concurrency, UI: files, Sandboxes: manager}, *dataDir, origin, token)
+	if err != nil {
+		return err
+	}
+	defer app.Close()
+	if *devUI {
+		target, _ := url.Parse("http://127.0.0.1:5173")
+		app.SetDevelopmentUI(httputil.NewSingleHostReverseProxy(target))
+	}
+	server := &http.Server{Handler: app, ReadHeaderTimeout: 10 * time.Second}
+	if token != "" {
+		// Private pipe read by the parent macOS app. This line is never logged.
+		fmt.Fprintf(out, "GRADER_DESKTOP %s %s\n", token, origin)
+	} else {
+		fmt.Fprintf(out, "AI Grader is running at %s/\nPress Ctrl+C to stop.\n", origin)
 	}
 	errs := make(chan error, 1)
 	go func() { errs <- server.Serve(listener) }()
+	defer server.Close()
+	recovered := make(chan struct{})
+	go func() {
+		defer close(recovered)
+		_ = manager.ReconcileLaunch(ctx, *runCode) // failures remain retryable in Admin → Containers
+	}()
+	if *dbPath != "" {
+		if err := app.CLI(ctx, *dbPath); err != nil {
+			return err
+		}
+	}
+	if !*noOpen {
+		if err := viewer.OpenBrowser(origin + "/"); err != nil {
+			fmt.Fprintln(out, "Open the address above in your browser.")
+		}
+	}
 	select {
 	case err := <-errs:
 		return err
@@ -110,6 +170,10 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 	shutdown, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
 	server.Shutdown(shutdown)
+	select {
+	case <-recovered:
+	case <-shutdown.Done():
+	}
 	return nil
 }
 

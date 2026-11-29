@@ -1,100 +1,134 @@
-// Package runner executes coding checks in short-lived containers when enabled.
+// Package runner owns the sandbox used for one grading attempt.
 package runner
 
 import (
 	"bytes"
 	"context"
-	"crypto/rand"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
-	"os/exec"
+	"io/fs"
 	"strings"
 	"time"
+
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+	"github.com/sirily11/ai-grader/internal/repository"
 )
 
 const ToolName = "run_grading_code"
+const helper = "/opt/grader/workspace.py"
+
+type attemptExecutor interface {
+	Alive() error
+	Context(context.Context) (context.Context, context.CancelFunc)
+	Exec(context.Context, []string, io.Reader) (string, error)
+}
+
+func helperArgs(action string) []string {
+	// Isolated Python never imports sitecustomize or a module from the submission.
+	return []string{"/usr/bin/python3", "-I", helper, action}
+}
+
+func object(properties map[string]any, required ...string) map[string]any {
+	out := map[string]any{"type": "object", "properties": properties, "additionalProperties": false}
+	if len(required) > 0 {
+		out["required"] = required
+	}
+	return out
+}
+
+func textProperty(maximum int) map[string]any {
+	return map[string]any{"type": "string", "maxLength": maximum}
+}
 
 func Spec() map[string]any {
-	return map[string]any{
-		"type": "function", "name": ToolName,
-		"description": "Run a self-contained grading check in a disposable container. Supply student code and a small test together. For Solidity, supply a JavaScript test using require('solc'), require('ethers'), and require('ganache'). Compile for evmVersion shanghai to match the in-memory chain. Print observed results.",
-		"inputSchema": map[string]any{"type": "object", "properties": map[string]any{
-			"language": map[string]any{"type": "string", "enum": []string{"python", "javascript", "typescript", "solidity"}},
-			"code":     map[string]any{"type": "string"},
-		}, "required": []string{"language", "code"}, "additionalProperties": false},
-	}
+	return map[string]any{"type": "function", "name": ToolName,
+		"description": "Run source in this attempt's offline workspace. For Solidity, provide a JavaScript test using solc, ethers and Ganache with the Shanghai EVM target.",
+		"inputSchema": object(map[string]any{
+			"language": map[string]any{"type": "string", "enum": []string{"python", "javascript", "typescript", "bun", "go", "c", "cpp", "solidity"}},
+			"code":     textProperty(256 << 10),
+			"cwd":      textProperty(4096),
+		}, "language", "code")}
 }
 
-func runtimeArgs(language string) ([]string, error) {
-	switch language {
-	case "python":
-		return []string{"python:3.13-slim", "python", "-I", "-"}, nil
-	case "javascript":
-		return []string{"node:24-slim", "node", "-"}, nil
-	case "typescript":
-		return []string{"node:24-slim", "node", "--input-type=module-typescript", "-"}, nil
-	case "solidity":
-		return []string{"ai-grader-solidity:local", "node", "-"}, nil
-	default:
-		return nil, fmt.Errorf("unsupported language %q", language)
+// NewToolServer closes every tool over the handle issued by the scheduler.
+// This server is private to that turn. Its tools accept no attempt selector.
+func NewToolServer(h attemptExecutor, repos repository.Reader) *mcp.Server {
+	s := mcp.NewServer(&mcp.Implementation{Name: "grader-attempt", Version: "1"}, nil)
+	path := textProperty(4096)
+	content := textProperty(256 << 10)
+	add := func(name, description string, schema any, call func(context.Context, json.RawMessage) (string, error)) {
+		mcp.AddTool(s, &mcp.Tool{Name: name, Description: description, InputSchema: schema},
+			func(ctx context.Context, _ *mcp.CallToolRequest, in json.RawMessage) (*mcp.CallToolResult, any, error) {
+				if err := h.Alive(); err != nil {
+					return nil, nil, err
+				}
+				bound, cancel := h.Context(ctx)
+				defer cancel()
+				ctx, stop := context.WithTimeout(bound, 2*time.Minute)
+				defer stop()
+				output, err := call(ctx, in)
+				if err != nil {
+					return nil, nil, fmt.Errorf("%s%w", outputPrefix(output), err)
+				}
+				return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: output}}}, nil, nil
+			})
 	}
+	operation := func(action string) func(context.Context, json.RawMessage) (string, error) {
+		return func(ctx context.Context, in json.RawMessage) (string, error) {
+			return h.Exec(ctx, helperArgs(action), bytes.NewReader(in))
+		}
+	}
+	run := Spec()
+	add(ToolName, run["description"].(string), run["inputSchema"], operation("run"))
+	add("list_grading_files", "List names in a workspace directory. Pass after for the next page.",
+		object(map[string]any{"path": path, "after": path}), operation("list"))
+	add("read_grading_file", "Read a page from a workspace text file. Use nextOffset to continue.",
+		object(map[string]any{"path": path, "offset": map[string]any{"type": "integer", "minimum": 0}}, "path"), operation("read"))
+	add("write_grading_file", "Create or replace a text file in an existing workspace directory.",
+		object(map[string]any{"path": path, "content": content}, "path", "content"), operation("write"))
+	add("edit_grading_file", "Replace a unique exact text occurrence in a workspace file.",
+		object(map[string]any{"path": path, "old": content, "new": content}, "path", "old", "new"), operation("edit"))
+	add("delete_grading_file", "Delete a workspace file or directory.",
+		object(map[string]any{"path": path}, "path"), operation("delete"))
+	add("execute_grading_command", "Execute a command or tests offline in the selected workspace directory. Pass an argument array.",
+		object(map[string]any{"cwd": path, "argv": map[string]any{"type": "array", "items": textProperty(16384), "minItems": 1, "maxItems": 128}}, "argv"), operation("exec"))
+	add("install_grading_dependencies", "Install locked public dependencies offline. Select npm (package-lock.json v2 or v3, install scripts disabled), pip (pinned requirements.txt, wheels only), or go (go.mod and go.sum). Defaults to npm.",
+		object(map[string]any{"cwd": path, "manager": map[string]any{"type": "string", "enum": []string{"npm", "pip", "go"}}}), func(ctx context.Context, in json.RawMessage) (string, error) {
+			var req struct{ Cwd, Manager string }
+			if err := json.Unmarshal(in, &req); err != nil {
+				return "", err
+			}
+			if req.Manager == "" || req.Manager == "npm" {
+				return installLocked(ctx, h, req.Cwd)
+			}
+			return installPackages(ctx, h, req.Manager, req.Cwd)
+		})
+	if len(repos) > 0 {
+		add("clone_submission_repository", "Make a shallow checkout of the selected commit, branch or tag from a submitted public GitHub repository. Use HEAD for a link to its default branch. Select a new workspace directory.",
+			object(map[string]any{"repository": map[string]any{"type": "string", "enum": []string(repos)}, "ref": textProperty(255), "path": path}, "repository", "ref", "path"),
+			func(ctx context.Context, in json.RawMessage) (string, error) {
+				var args struct{ Repository, Ref, Path string }
+				if err := json.Unmarshal(in, &args); err != nil {
+					return "", err
+				}
+				if args.Path == "." || !fs.ValidPath(args.Path) || strings.ContainsAny(args.Path, "\\\x00") {
+					return "", errors.New("choose a relative checkout directory")
+				}
+				sha, pack, err := repos.CheckoutPack(ctx, args.Repository, args.Ref)
+				if err != nil {
+					return "", err
+				}
+				return h.Exec(ctx, append(helperArgs("checkout"), args.Path, sha), bytes.NewReader(pack))
+			})
+	}
+	return s
 }
 
-// Limited output still drains the process pipes so a noisy program cannot hang the grader.
-type outputBuffer struct {
-	buf       bytes.Buffer
-	truncated bool
-}
-
-func (b *outputBuffer) Write(p []byte) (int, error) {
-	const limit = 16 << 10
-	count := len(p)
-	if count > limit-b.buf.Len() {
-		p = p[:limit-b.buf.Len()]
-		b.truncated = true
+func outputPrefix(output string) string {
+	if output == "" {
+		return ""
 	}
-	_, err := b.buf.Write(p)
-	return count, err
-}
-
-func Call(ctx context.Context, args json.RawMessage) (string, error) {
-	var req struct {
-		Language string
-		Code     string
-	}
-	if err := json.Unmarshal(args, &req); err != nil {
-		return "", err
-	}
-	if req.Code == "" || len(req.Code) > 256<<10 {
-		return "", fmt.Errorf("expected 1 to 262144 bytes of code")
-	}
-	runtime, err := runtimeArgs(req.Language)
-	if err != nil {
-		return "", err
-	}
-	var id [12]byte
-	if _, err := io.ReadFull(rand.Reader, id[:]); err != nil {
-		return "", err
-	}
-	name := fmt.Sprintf("ai-grader-%x", id)
-	flags := []string{"run", "--rm", "--pull=never", "--name", name, "-i", "--network=none", "--read-only", "--cap-drop=ALL", "--security-opt=no-new-privileges", "--user=65534:65534", "--pids-limit=64", "--memory=512m", "--cpus=1", "--tmpfs=/tmp:rw,nosuid,nodev,size=32m", "--env", "HOME=/tmp"}
-	ctx, cancel := context.WithTimeout(ctx, 45*time.Second)
-	defer cancel()
-	cmd := exec.CommandContext(ctx, "docker", append(flags, runtime...)...)
-	cmd.Stdin = strings.NewReader(req.Code)
-	output := &outputBuffer{}
-	cmd.Stdout, cmd.Stderr = output, output
-	err = cmd.Run()
-	if ctx.Err() != nil {
-		cleanup, stop := context.WithTimeout(context.Background(), 5*time.Second)
-		defer stop()
-		_ = exec.CommandContext(cleanup, "docker", "rm", "-f", name).Run()
-		return "", ctx.Err()
-	}
-	result := output.buf.String()
-	if output.truncated {
-		result += "\n(output truncated)"
-	}
-	return result, err
+	return strings.TrimSpace(output) + "\n"
 }

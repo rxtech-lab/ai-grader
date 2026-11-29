@@ -2,6 +2,7 @@ package storage
 
 import (
 	"context"
+	"crypto/rand"
 	"database/sql"
 	"encoding/json"
 	"errors"
@@ -13,7 +14,7 @@ import (
 )
 
 func (s *Store) DeleteAnnotation(ctx context.Context, hw grader.Homework, student string, index, position int, expected grader.PDFAnnotation, adjustScore bool) error {
-	return s.transaction(ctx, func(tx *sql.Tx) error {
+	return s.transaction(ctx, func(tx *queries) error {
 		if err := checkCurrentHomework(ctx, tx, hw); err != nil {
 			return err
 		}
@@ -43,7 +44,7 @@ func (s *Store) DeleteAnnotation(ctx context.Context, hw grader.Homework, studen
 			return err
 		}
 		if _, err := tx.ExecContext(ctx, `INSERT INTO deleted_annotations(id,grade_id,annotation,homework_id,student_id,deleted_at)
-			VALUES(lower(hex(randomblob(16))),?,?,?,?,unixepoch())`, gradeID, string(payload), hw.GradebookID(), student); err != nil {
+			VALUES(?,?,?,?,?,unixepoch())`, rand.Text(), gradeID, string(payload), hw.GradebookID(), student); err != nil {
 			return err
 		}
 		if err := updateAnnotations(ctx, tx.ExecContext, hw.GradebookID(), student, index, slices.Delete(marks, position, position+1)); err != nil {
@@ -57,7 +58,7 @@ func (s *Store) DeleteAnnotation(ctx context.Context, hw grader.Homework, studen
 	})
 }
 
-func restoreAnnotation(ctx context.Context, tx *sql.Tx, id string) (sql.Result, error) {
+func restoreAnnotation(ctx context.Context, tx *queries, id string) (sql.Result, error) {
 	var raw, archivedMark, homework, student string
 	var index int
 	err := tx.QueryRowContext(ctx, `SELECT coalesce(g.pdf_annotation,'null'),a.annotation,a.homework_id,a.student_id,q."index"

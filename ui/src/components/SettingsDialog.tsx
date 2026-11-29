@@ -70,7 +70,6 @@ export function SettingsDialog({ open, onClose }: { open: boolean; onClose: () =
             <Slider value={concurrency} min={1} max={16} step={1} marks onChange={(_, v) => setConcurrency(v as number)} valueLabelDisplay="auto" />
             <Typography variant="caption" color="text.secondary">How many hand-ins are graded at the same time. Each runs its own Codex agent.</Typography>
           </Box>
-          {settings.runCode && <Alert severity="info">Code checks run in local Docker containers (--run-code).</Alert>}
           <Divider />
           <Box>
             <Typography variant="overline" color="text.secondary">Gradebook MCP</Typography>

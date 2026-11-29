@@ -99,6 +99,9 @@ type settingsDTO struct {
 func (s *Server) getSettings(*http.Request, none) (any, error) {
 	model, concurrency := s.gradingSettings()
 	out := settingsDTO{Model: model, Concurrency: concurrency, RunCode: s.runCode, Workspace: s.workspace, Separator: string(os.PathSeparator)}
+	if s.sandboxes != nil {
+		out.RunCode = s.sandboxes.Settings().Enabled
+	}
 	out.Home, _ = os.UserHomeDir()
 	_, out.Chat = s.provider.(agent.Chatter)
 	out.ClaudeChat = s.claude != nil

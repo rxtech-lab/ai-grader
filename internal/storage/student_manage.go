@@ -56,7 +56,7 @@ func (s *Store) UpdateStudent(ctx context.Context, previous, revised grader.Stud
 	if revised.Name == "" {
 		return grader.Student{}, errors.New("enter a first or last name")
 	}
-	err := s.transaction(ctx, func(tx *sql.Tx) error {
+	err := s.transaction(ctx, func(tx *queries) error {
 		current, err := readStudent(ctx, tx, previous.ID)
 		if err != nil {
 			return err
@@ -78,7 +78,7 @@ func (s *Store) UpdateStudent(ctx context.Context, previous, revised grader.Stud
 	return revised, err
 }
 
-func changeStudentID(ctx context.Context, tx *sql.Tx, previousID string, revised grader.Student) error {
+func changeStudentID(ctx context.Context, tx *queries, previousID string, revised grader.Student) error {
 	var inUse bool
 	if err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM student_profiles WHERE student_id=?1
 		UNION ALL SELECT 1 FROM deleted_students WHERE student_id=?1
@@ -128,7 +128,7 @@ func studentImpact(ctx context.Context, db reader, id string) (impact StudentImp
 }
 
 func (s *Store) StudentImpact(ctx context.Context, id string) (impact StudentImpact, err error) {
-	err = s.transaction(ctx, func(tx *sql.Tx) error {
+	err = s.transaction(ctx, func(tx *queries) error {
 		if _, err := readStudent(ctx, tx, id); err != nil {
 			return err
 		}
@@ -141,7 +141,7 @@ func (s *Store) StudentImpact(ctx context.Context, id string) (impact StudentImp
 
 // DeleteStudent hides an identity without removing enrollments or marks.
 func (s *Store) DeleteStudent(ctx context.Context, id string, expected StudentImpact) error {
-	return s.transaction(ctx, func(tx *sql.Tx) error {
+	return s.transaction(ctx, func(tx *queries) error {
 		student, err := readStudent(ctx, tx, id)
 		if err != nil {
 			return err

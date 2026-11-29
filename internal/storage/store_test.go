@@ -12,6 +12,7 @@ import (
 	"testing"
 
 	"github.com/sirily11/ai-grader/internal/grader"
+	"github.com/sirily11/ai-grader/internal/vault"
 )
 
 func TestResumeRegradeAndLegacyRecords(t *testing.T) {
@@ -29,21 +30,35 @@ func TestResumeRegradeAndLegacyRecords(t *testing.T) {
 	if _, err := legacy.ExecContext(ctx, string(data)); err != nil {
 		t.Fatal(err)
 	}
-	store, err := Open(ctx, path, "")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer store.Close()
 	// These rows represent the old app, including a completed zero and a
 	// placeholder with no grading timestamp.
-	_, err = store.db.ExecContext(ctx, `
+	_, err = legacy.ExecContext(ctx, `
 INSERT INTO homeworks(id,title,description,total_points,spec) VALUES('hw','HW','',100,'{"id":"hw","title":"HW","description":"","totalPoints":100,"questions":[{"title":"A","description":"","totalPoints":3},{"title":"B","description":"","totalPoints":7}]}');
 INSERT INTO students(student_id,name) VALUES('007','Sam');
 INSERT INTO questions(id,homework_id,"index",title,possible_score) VALUES(11,'hw',0,'A',3),(12,'hw',1,'B',7);
 INSERT INTO graded_questions(student_id,question_id,score,feedback,graded_at) VALUES('007',11,0,'Attempted',12),('007',12,0,'',NULL);
+INSERT INTO contracts(graded_question_id,address,abi) SELECT id,'fixture-contract','[]' FROM graded_questions WHERE question_id=11;
+INSERT INTO homework_feedback(homework_id,student_id,feedback) VALUES('hw','007','Legacy overall');
 INSERT INTO usage(homework_id,student_id,model,input_tokens,total_cost_usd) VALUES('hw','007','legacy',23,0.42);`)
 	if err != nil {
 		t.Fatal(err)
+	}
+	if err = legacy.Close(); err != nil {
+		t.Fatal(err)
+	}
+	p := vault.Profile{Kind: "sqlite", Location: path}
+	before, err := Probe(ctx, p)
+	if err != nil || before.Kind != "recognized" || before.Version != 0 || before.Grades != 1 || before.Students != 1 || before.Homeworks != 1 {
+		t.Fatalf("legacy probe %+v, %v", before, err)
+	}
+	store, versions, err := Activate(ctx, p, false)
+	if err != nil || len(versions) != currentVersion {
+		t.Fatalf("legacy activation %v, %v", versions, err)
+	}
+	defer store.Close()
+	var contracts int
+	if err = store.db.QueryRowContext(ctx, "SELECT count(*) FROM contracts WHERE address='fixture-contract' AND abi='[]'").Scan(&contracts); err != nil || contracts != 1 {
+		t.Fatal("legacy contract", contracts, err)
 	}
 	work, err := store.Homeworks(ctx)
 	if err != nil || len(work) != 1 {
@@ -59,7 +74,8 @@ INSERT INTO usage(homework_id,student_id,model,input_tokens,total_cost_usd) VALU
 	if err != nil || len(all) != 2 {
 		t.Fatalf("records %v, %v", all, err)
 	}
-	if all[0].Complete || len(all[0].Grades) != 1 || all[0].Grades[0].Feedback != "Attempted" || !all[0].HasUsage || all[0].Usage.TotalCostUSD != 0.42 || all[1].HasUsage {
+	if all[0].Complete || len(all[0].Grades) != 1 || all[0].Grades[0].Feedback != "Attempted" || all[0].Grades[0].Score != 0 ||
+		all[0].Feedback != "Legacy overall" || !all[0].HasUsage || all[0].Usage.TotalCostUSD != 0.42 || all[1].HasUsage {
 		t.Fatalf("legacy data %v", all)
 	}
 	result := grader.Result{Grades: []grader.Grade{{Index: 0, Score: 0, Feedback: "Attempted"}, {Index: 1, Score: 6, Feedback: "Good"}}, Feedback: "Overall",

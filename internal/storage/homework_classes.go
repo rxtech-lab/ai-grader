@@ -14,7 +14,7 @@ import (
 // An older rubric without offering metadata can be assigned during grading.
 func (s *Store) ResolveHomeworkClass(ctx context.Context, hw grader.Homework) (result grader.Homework, err error) {
 	defer s.redact(&err)
-	return resolveHomeworkClass(ctx, s.db, hw)
+	return resolveHomeworkClass(ctx, s.queries(), hw)
 }
 
 func resolveHomeworkClass(ctx context.Context, db reader, hw grader.Homework) (grader.Homework, error) {
@@ -26,7 +26,7 @@ func resolveHomeworkClass(ctx context.Context, db reader, hw grader.Homework) (g
 	}
 	var id int64
 	err := db.QueryRowContext(ctx, `SELECT class_id FROM class_offerings
-		WHERE course_number=? COLLATE NOCASE AND term=? COLLATE NOCASE AND year=?`,
+		WHERE lower(course_number)=lower(?) AND lower(term)=lower(?) AND year=?`,
 		strings.Join(strings.Fields(hw.CourseNumber), ""), strings.TrimSpace(hw.Term), hw.Year).Scan(&id)
 	if errors.Is(err, sql.ErrNoRows) {
 		return hw, fmt.Errorf("import the roster for %s %s %d to use this homework", hw.CourseNumber, hw.Term, hw.Year)
@@ -41,7 +41,7 @@ func resolveHomeworkClass(ctx context.Context, db reader, hw grader.Homework) (g
 // A legacy record already associated with this offering keeps its original key.
 func (s *Store) HomeworkForClass(ctx context.Context, hw grader.Homework, classID int64) (result grader.Homework, err error) {
 	defer s.redact(&err)
-	return homeworkForClass(ctx, s.db, hw, classID)
+	return homeworkForClass(ctx, s.queries(), hw, classID)
 }
 
 func homeworkForClass(ctx context.Context, db reader, hw grader.Homework, classID int64) (grader.Homework, error) {
@@ -81,19 +81,19 @@ func homeworkForClass(ctx context.Context, db reader, hw grader.Homework, classI
 
 func (s *Store) ClassHomeworks(ctx context.Context, classID int64) (result []grader.Homework, err error) {
 	defer s.redact(&err)
-	return classHomeworks(ctx, s.db, classID)
+	return classHomeworks(ctx, s.queries(), classID)
 }
 
 func classHomeworks(ctx context.Context, db reader, classID int64) ([]grader.Homework, error) {
 	return readHomeworks(ctx, db, `SELECT `+homeworkColumns+` FROM homeworks h `+homeworkClassJoins+`
-		WHERE `+activeHomework+` AND c.class_id=? ORDER BY coalesce(h.display_title,h.title) COLLATE NOCASE,h.id`, classID)
+		WHERE `+activeHomework+` AND c.class_id=? ORDER BY lower(coalesce(h.display_title,h.title)),h.id`, classID)
 }
 
 // StudentHomeworks includes records saved under a submission ID matched to the
 // student's official roster ID as well as marks saved directly under that ID.
 func (s *Store) StudentHomeworks(ctx context.Context, studentID string) (result []grader.Homework, err error) {
 	defer s.redact(&err)
-	return readHomeworks(ctx, s.db, `WITH enrolled AS (
+	return readHomeworks(ctx, s.queries(), `WITH enrolled AS (
 		SELECT q.homework_id,g.student_id FROM graded_questions g JOIN questions q ON q.id=g.question_id
 		UNION SELECT homework_id,student_id FROM homework_feedback
 		UNION SELECT homework_id,student_id FROM usage
@@ -105,7 +105,7 @@ func (s *Store) StudentHomeworks(ctx context.Context, studentID string) (result 
 			LEFT JOIN student_id_redirects redirect ON redirect.previous_id=e.student_id
 			WHERE e.homework_id=h.id AND coalesce(nullif(member.student_id,''),redirect.student_id,e.student_id)=?
 			AND NOT EXISTS (SELECT 1 FROM deleted_students WHERE student_id=?)
-		) ORDER BY o.year DESC,o.term,o.course_number COLLATE NOCASE,coalesce(h.display_title,h.title) COLLATE NOCASE,h.id`, studentID, studentID)
+		) ORDER BY o.year DESC,o.term,lower(o.course_number),lower(coalesce(h.display_title,h.title)),h.id`, studentID, studentID)
 }
 
 const homeworkColumns = `h.id,h.spec,coalesce(h.display_title,h.title),coalesce(c.class_id,0),

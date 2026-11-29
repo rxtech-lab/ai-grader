@@ -49,12 +49,6 @@ or homework, the conversation includes that offering as context. Drag the
 upper-left resize handle, or focus it and use the arrow keys, to adjust the window.
 The chat size is saved for the browser tab.
 
-## Relevant environment variables
+## Model override
 
-| Variable | Used for |
-| --- | --- |
-| `GRADING_MODEL` | Preset model ID or `codex` for the configured default. The `--model` flag takes precedence. |
-| `TURSO_DATABASE_URL`, `TURSO_AUTH_TOKEN` | Database connection (see [Database Schema](../architecture/database.md)) |
-
-The app loads `.env` from the launch directory. Exported environment variables
-take precedence over values in that file.
+Set `GRADING_MODEL` in the process environment to preset the grading model. The `--model` flag takes precedence. Choose database connections in **Admin → Database**.

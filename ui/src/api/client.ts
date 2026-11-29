@@ -1,7 +1,14 @@
+import { localSession } from "./passkeys";
 import type {
   ChatAgent, ChatMessage, ChatSelection, ClassInfo, DirListing, ExportPlan, GradeRecord, Homework, HomeworkSession, Model, Report, RecycledItem,
   SavedExport, Settings, Student, Annotation,
 } from "./types";
+
+let generation = "";
+export function selectGeneration(value: string) { generation = value; }
+export function versionedURL(path: string) {
+  return path + (path.includes("?") ? "&" : "?") + "generation=" + encodeURIComponent(generation);
+}
 
 export class ApiError extends Error {
   constructor(message: string, readonly status: number) {
@@ -13,7 +20,7 @@ async function request<T>(method: string, path: string, body?: unknown, signal?:
   const res = await fetch(path, {
     method,
     signal,
-    headers: { ...(body === undefined ? {} : { "Content-Type": "application/json" }),
+    headers: { "X-Grader-Generation": generation, "X-Grader-Session": await localSession(), ...(body === undefined ? {} : { "Content-Type": "application/json" }),
       ...(confirmation ? { "X-Grader-Delete-Token": confirmation } : {}) },
     body: body === undefined ? undefined : JSON.stringify(body),
   });
@@ -124,7 +131,7 @@ export async function streamChat(messages: ChatMessage[], context: string, selec
   const res = await fetch("/api/chat", {
     method: "POST",
     signal,
-    headers: { "Content-Type": "application/json" },
+    headers: { "Content-Type": "application/json", "X-Grader-Generation": generation, "X-Grader-Session": await localSession() },
     body: JSON.stringify({ messages, context, ...selection }),
   });
   if (!res.ok || !res.body) {

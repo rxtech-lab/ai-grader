@@ -1,0 +1,11 @@
+{
+  "name": "ai-grader-runner",
+  "version": "1.0.0",
+  "private": true,
+  "dependencies": {
+    "ethers": "6.16.0",
+    "ganache": "7.9.2",
+    "solc": "0.8.35",
+    "typescript": "5.9.3"
+  }
+}

@@ -11,7 +11,7 @@ import ZoomOutRounded from "@mui/icons-material/ZoomOutRounded";
 import CommentRounded from "@mui/icons-material/CommentRounded";
 import FolderOffRounded from "@mui/icons-material/FolderOffRounded";
 import { AnimatePresence, motion } from "motion/react";
-import { errorText, hwPath } from "../api/client";
+import { errorText, hwPath, versionedURL } from "../api/client";
 import type { Bounds, HomeworkSession, SubmissionFile } from "../api/types";
 import { useFeedback } from "../components/Feedback";
 import { downloadAnnotated, markTitle, marksOnFile, type Mark } from "./annotations";
@@ -63,7 +63,8 @@ export function SubmissionViewer({ session, view, focus, canEdit, onEditMark, on
     );
   }
   const file = files[Math.min(active, files.length - 1)];
-  const url = `${base}/${file.id}`;
+  const path = `${base}/${file.id}`;
+  const url = versionedURL(path);
   const isPDF = file.kind === "pdf";
   const isDocument = file.kind === "document";
   const isText = file.kind === "text";
@@ -121,7 +122,7 @@ export function SubmissionViewer({ session, view, focus, canEdit, onEditMark, on
       )}
       <Box sx={{ flex: 1, minHeight: 0, overflow: "auto", bgcolor: (t) => (t.palette.mode === "dark" ? "#0D0F13" : "#E9EBF2") }}>
         {hasPages && (
-          <PdfPages key={url} url={url} file={file} marks={marks.filter((m) => m.mark.textStart == null)} zoom={zoom} draw={draw && canEdit}
+          <PdfPages key={url} url={path} file={file} marks={marks.filter((m) => m.mark.textStart == null)} zoom={zoom} draw={draw && canEdit}
             focusPage={fileFocus?.textStart == null ? fileFocus : null} onMark={(m) => !m.pending && canEdit && onEditMark(m)}
             onDraw={(page, bounds) => { setDraw(false); onNewMark({ question: null, position: -1, original: null, file: file.key, page, bounds }); }} />
         )}
@@ -154,7 +155,7 @@ function PdfPages({ url, file, marks, zoom, draw, focusPage, onMark, onDraw }: {
   const refs = useRef<Record<number, HTMLDivElement | null>>({});
   useEffect(() => {
     const controller = new AbortController();
-    fetch(`${url}/pages`, { signal: controller.signal }).then(async (r) => {
+    fetch(versionedURL(`${url}/pages`), { signal: controller.signal }).then(async (r) => {
       const data = await r.json();
       if (!r.ok) throw new Error(data.error || `Preview unavailable (HTTP ${r.status})`);
       setPages(data.pages);
@@ -170,7 +171,7 @@ function PdfPages({ url, file, marks, zoom, draw, focusPage, onMark, onDraw }: {
     <Box sx={{ py: 3, px: 2 }}>
       {Array.from({ length: pages }, (_, i) => i + 1).map((p) => (
         <Box key={p} ref={(el: HTMLDivElement | null) => { refs.current[p] = el; }} sx={{ width: previewWidth(zoom), mx: "auto", mb: 2, scrollMarginTop: 16 }}>
-          <PdfPage src={`${url}/pages/${p}`} page={p} marks={marks.filter((m) => m.mark.page === p)} draw={draw}
+          <PdfPage src={versionedURL(`${url}/pages/${p}`)} page={p} marks={marks.filter((m) => m.mark.page === p)} draw={draw}
             highlighted={focusPage?.page === p ? focusPage.nonce : 0} onMark={onMark} onDraw={(b) => onDraw(p, b)} />
           <Typography variant="caption" color="text.secondary" sx={{ display: "block", textAlign: "center", mt: 0.5 }}>Page {p} of {pages}</Typography>
         </Box>

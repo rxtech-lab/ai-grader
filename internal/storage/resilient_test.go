@@ -93,7 +93,7 @@ func TestDroppedTursoConnectionsAreRetried(t *testing.T) {
 	}
 	c.stale.Store(4) // More stale connections than database/sql retries alone.
 	s := &Store{db: db}
-	if err := s.transaction(ctx, func(tx *sql.Tx) error {
+	if err := s.transaction(ctx, func(tx *queries) error {
 		_, err := tx.ExecContext(ctx, "UPDATE x SET y=2")
 		return err
 	}); err != nil {
@@ -117,7 +117,7 @@ func TestAmbiguousCommitIsNotRetried(t *testing.T) {
 	db := sql.OpenDB(resilientConnector{c})
 	defer db.Close()
 	s := &Store{db: db}
-	err := s.transaction(ctx, func(tx *sql.Tx) error {
+	err := s.transaction(ctx, func(tx *queries) error {
 		_, err := tx.ExecContext(ctx, "INSERT INTO x VALUES(1)")
 		return err
 	})
