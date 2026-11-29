@@ -22,6 +22,7 @@ final class Desktop: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKSc
     private var launchOptions = ServiceLaunchOptions(arguments: [])
     #if canImport(Sparkle)
     private var updater: SPUStandardUpdaterController?
+    private var updateMenuItem: NSMenuItem?
     #endif
     private var acknowledgment: String {
         let info = Bundle.main.infoDictionary ?? [:]
@@ -29,6 +30,7 @@ final class Desktop: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKSc
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        configureApplicationMenu()
         window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1180, height: 760),
                           styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
         window.title = "AI Grader"
@@ -36,6 +38,68 @@ final class Desktop: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKSc
         window.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
         do { try launch() } catch { fail(error.localizedDescription) }
+    }
+
+    private func configureApplicationMenu() {
+        let bar = NSApp.mainMenu ?? NSMenu()
+        let menu: NSMenu
+        if let existing = bar.items.first?.submenu { menu = existing }
+        else {
+            menu = NSMenu(title: "AI Grader")
+            let app = NSMenuItem()
+            app.submenu = menu
+            bar.insertItem(app, at: 0)
+        }
+        let about = menu.items.first(where: { $0.action == #selector(NSApplication.orderFrontStandardAboutPanel(_:)) }) ?? NSMenuItem()
+        about.title = "About AI Grader"
+        about.target = self
+        about.action = #selector(showAbout(_:))
+        if about.menu == nil { menu.insertItem(about, at: 0) }
+        #if canImport(Sparkle)
+        if Bundle.main.object(forInfoDictionaryKey: "SUFeedURL") != nil {
+            let item = NSMenuItem(title: "Check for Updates…", action: nil, keyEquivalent: "")
+            item.isEnabled = false
+            menu.insertItem(item, at: menu.index(of: about) + 1)
+            updateMenuItem = item
+        }
+        #endif
+        if !menu.items.contains(where: { $0.action == #selector(NSApplication.terminate(_:)) }) {
+            menu.addItem(.separator())
+            menu.addItem(withTitle: "Quit AI Grader", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q").target = NSApp
+        }
+        NSApp.mainMenu = bar
+    }
+
+    @objc private func showAbout(_ sender: Any?) {
+        // Use the same offline build record as the web About dialog. Opening the
+        // native panel leaves any connection draft in the main window in place.
+        guard let executable = Bundle.main.url(forAuxiliaryExecutable: "grader-service") else {
+            NSApp.orderFrontStandardAboutPanel(sender); return
+        }
+        DispatchQueue.global().async {
+            struct Build: Decodable { let version, notes: String }
+            let process = Process(), pipe = Pipe()
+            process.executableURL = executable
+            process.arguments = ["--build-info"]
+            process.standardOutput = pipe
+            var record: Build?
+            if (try? process.run()) != nil {
+                let data = pipe.fileHandleForReading.readDataToEndOfFile()
+                process.waitUntilExit()
+                if process.terminationStatus == 0 { record = try? JSONDecoder().decode(Build.self, from: data) }
+            }
+            let build = record
+            DispatchQueue.main.async {
+                var options: [NSApplication.AboutPanelOptionKey: Any] = [:]
+                if let build {
+                    options[.applicationVersion] = build.version
+                    if !build.notes.isEmpty {
+                        options[.credits] = (try? NSAttributedString(markdown: build.notes)) ?? NSAttributedString(string: build.notes)
+                    }
+                }
+                NSApp.orderFrontStandardAboutPanel(options: options)
+            }
+        }
     }
 
     private func launch() throws {
@@ -111,7 +175,7 @@ final class Desktop: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKSc
           const call = (action, value) => window.webkit.messageHandlers.grader.postMessage({nonce:'\(nonce)', action, value});
           Object.defineProperty(window,'graderDesktop',{value:Object.freeze({
             session:()=>call('session'), handoff:url=>call('handoff',url), pickSQLite:create=>call('file',create),
-            update:()=>call('update'), about:()=>call('about'), acknowledge:()=>call('acknowledge')})});
+            update:()=>call('update'), checkForUpdates:()=>call('checkForUpdates'), about:()=>call('about'), acknowledge:()=>call('acknowledge')})});
         }
         """
         controller.addUserScript(WKUserScript(source: js, injectionTime: .atDocumentStart, forMainFrameOnly: true))
@@ -122,6 +186,8 @@ final class Desktop: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKSc
         #if canImport(Sparkle)
         if Bundle.main.object(forInfoDictionaryKey: "SUFeedURL") != nil {
             updater = SPUStandardUpdaterController(startingUpdater: true, updaterDelegate: self, userDriverDelegate: nil)
+            updateMenuItem?.target = updater
+            updateMenuItem?.action = #selector(SPUStandardUpdaterController.checkForUpdates(_:))
         }
         #endif
     }
@@ -152,16 +218,28 @@ final class Desktop: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKSc
         switch data["action"] as? String {
         case "session": reply(secret, nil)
         case "about":
+            var checkSupported = false, canCheck = false
             #if canImport(Sparkle)
             if let engine = updater?.updater, engine.canCheckForUpdates, Date().timeIntervalSince(lastUpdateCheck) > 300 {
                 lastUpdateCheck = Date()
                 engine.checkForUpdateInformation()
             }
+            checkSupported = updater != nil
+            canCheck = updater?.updater.canCheckForUpdates == true
             #endif
-            reply(["needsAcknowledgment": !UserDefaults.standard.bool(forKey: acknowledgment), "updateAvailable": updateAvailable], nil)
+            reply(["needsAcknowledgment": !UserDefaults.standard.bool(forKey: acknowledgment), "updateAvailable": updateAvailable,
+                   "checkSupported": checkSupported, "canCheck": canCheck], nil)
         case "acknowledge":
             UserDefaults.standard.set(true, forKey: acknowledgment)
             reply(true, nil)
+        case "checkForUpdates":
+            #if canImport(Sparkle)
+            guard let updater, updater.updater.canCheckForUpdates else { reply(nil, "An update check is currently unavailable."); return }
+            updater.checkForUpdates(nil)
+            reply(true, nil)
+            #else
+            reply(nil, "This build does not include the updater.")
+            #endif
         case "update":
             #if canImport(Sparkle)
             if updateAvailable, let updater, updater.updater.canCheckForUpdates {

@@ -54,11 +54,25 @@ async function check() {
     await page.getByRole("button", { name: "Admin", exact: true }).click();
     await page.getByRole("button", { name: "About", exact: true }).click();
     await checkNotes(page, "About AI Grader");
-    await page.addInitScript(() => { window.graderDesktop = {
-      session: async () => undefined, about: async () => ({ needsAcknowledgment: true, updateAvailable: false }), acknowledge: async () => {},
-    }; });
+    const checkUpdates = page.getByRole("button", { name: "Check for Updates…" });
+    assert.equal(await checkUpdates.count(), 0);
+    await page.addInitScript(() => {
+      let acknowledged = false;
+      window.graderDesktop = {
+        session: async () => undefined,
+        about: async () => ({ needsAcknowledgment: !acknowledged, updateAvailable: false, checkSupported: true, canCheck: true }),
+        acknowledge: async () => { acknowledged = true; },
+        checkForUpdates: async () => { document.documentElement.dataset.updateChecked = "yes"; },
+      };
+    });
     await page.reload();
     await checkNotes(page, "Release notes");
+    await page.getByRole("button", { name: "Continue" }).click();
+    await page.getByRole("button", { name: "Close", exact: true }).click();
+    await page.getByRole("button", { name: "Admin", exact: true }).click();
+    await page.getByRole("button", { name: "About", exact: true }).click();
+    await checkUpdates.click();
+    await page.waitForFunction(() => document.documentElement.dataset.updateChecked === "yes");
   } finally {
     try { await browser?.close(); } finally {
       server.kill("SIGTERM");

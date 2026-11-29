@@ -3,7 +3,8 @@ type Native = {
   handoff(url: string): Promise<void>;
   pickSQLite(create: boolean): Promise<string | null>;
   update(): Promise<void>;
-  about(): Promise<{ needsAcknowledgment: boolean; updateAvailable: boolean }>;
+  checkForUpdates(): Promise<void>;
+  about(): Promise<{ needsAcknowledgment: boolean; updateAvailable: boolean; checkSupported: boolean; canCheck: boolean }>;
   acknowledge(): Promise<void>;
 };
 declare global { interface Window { graderDesktop?: Native } }

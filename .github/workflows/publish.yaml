@@ -145,6 +145,7 @@ jobs:
     needs: [prepare, stage-app]
     uses: ./.github/workflows/release-pages.yaml
     permissions:
+      actions: read
       contents: read
       pages: write
       id-token: write
@@ -259,6 +260,7 @@ jobs:
     needs: [prepare, promote]
     uses: ./.github/workflows/release-pages.yaml
     permissions:
+      actions: read
       contents: read
       pages: write
       id-token: write

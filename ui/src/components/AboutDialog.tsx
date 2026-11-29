@@ -36,14 +36,14 @@ function ReleaseNotes({ notes, version }: { notes: string; version: string }) {
 export function AboutDialog({ onClose, notesOnly = false }: { onClose: () => void; notesOnly?: boolean }) {
   const [record, setRecord] = useState<BuildInfo>();
   const [err, setErr] = useState("");
-  const [update, setUpdate] = useState(false);
+  const [update, setUpdate] = useState({ updateAvailable: false, checkSupported: false, canCheck: false });
   const feedback = useFeedback();
   useEffect(() => { fetch("/api/build").then(r => r.json()).then(setRecord).catch(e => setErr(errorText(e))); }, []);
   useEffect(() => {
     const bridge = window.graderDesktop;
     if (!bridge) return;
     let live = true;
-    const refresh = () => bridge.about().then(v => { if (live) setUpdate(v.updateAvailable); }).catch(() => {});
+    const refresh = () => bridge.about().then(v => { if (live) setUpdate(v); }).catch(() => {});
     refresh(); const id = window.setInterval(refresh, 2000);
     return () => { live = false; clearInterval(id); };
   }, []);
@@ -60,7 +60,8 @@ export function AboutDialog({ onClose, notesOnly = false }: { onClose: () => voi
         {record.notes.trim() ? <ReleaseNotes notes={record.notes} version={record.notesVersion} />
           : <Typography>No release notes were published for this build.</Typography>}</>}
     </Stack></DialogContent>
-    <DialogActions>{update && <Button variant="contained" onClick={() => feedback.run("Preparing update…", () => window.graderDesktop!.update())}>Install update</Button>}
+    <DialogActions>{!notesOnly && update.checkSupported && <Button disabled={!update.canCheck} onClick={() => feedback.run("Checking for updates…", () => window.graderDesktop!.checkForUpdates())}>Check for Updates…</Button>}
+      {update.updateAvailable && <Button variant="contained" disabled={update.canCheck === false} onClick={() => feedback.run("Preparing update…", () => window.graderDesktop!.update())}>Install update</Button>}
       <Button onClick={close}>{notesOnly ? "Continue" : "Close"}</Button></DialogActions>
   </Dialog>;
 }
