@@ -1,4 +1,4 @@
-param([ValidateSet('scale','dpi','getContrast','contrast','getTheme','theme')][string]$Action, [int]$AppPid, [string]$Value)
+param([ValidateSet('scale','dpi','getContrast','contrast','getTheme','theme','startReader','stopReader')][string]$Action, [int]$AppPid, [string]$Value)
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName UIAutomationClient,UIAutomationTypes
 Add-Type -TypeDefinition @'
@@ -16,6 +16,22 @@ $personalize = 'HKCU:/Software/Microsoft/Windows/CurrentVersion/Themes/Personali
 function Dpi {
     $window = [System.Diagnostics.Process]::GetProcessById($AppPid).MainWindowHandle
     return [int]([GraderDisplay]::GetDpiForWindow($window)*100/96)
+}
+if ($Action -eq 'startReader') {
+    $prior = Get-Process Narrator -ErrorAction SilentlyContinue
+    if ($prior) { 'existing'; return }
+    $reader = Start-Process "$env:SystemRoot/System32/Narrator.exe" -PassThru
+    Start-Sleep -Milliseconds 1200
+    $running = Get-Process Narrator -ErrorAction SilentlyContinue | Select-Object -First 1
+    if (!$running) { throw 'Narrator did not start in the test desktop.' }
+    $running.Id; return
+}
+if ($Action -eq 'stopReader') {
+    if ($Value -match '^\d+$') {
+        $reader = Get-Process -Id ([int]$Value) -ErrorAction SilentlyContinue
+        if ($reader -and $reader.Name -eq 'Narrator') { Stop-Process -InputObject $reader }
+    }
+    return
 }
 if ($Action -eq 'dpi') { Dpi; return }
 if ($Action -in 'getContrast','contrast') {
@@ -35,7 +51,7 @@ if ($Action -eq 'getTheme') {
 if ($Action -eq 'theme') {
     if ($Value -eq 'unset') { Remove-ItemProperty $personalize AppsUseLightTheme -ErrorAction SilentlyContinue }
     else {
-        New-Item $personalize -Force | Out-Null
+        if (!(Test-Path $personalize)) { New-Item $personalize -Force | Out-Null }
         New-ItemProperty $personalize -Name AppsUseLightTheme -Value ([int]$Value) -PropertyType DWord -Force | Out-Null
     }
     $result = [UIntPtr]::Zero

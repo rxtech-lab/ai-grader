@@ -72,6 +72,11 @@ async function windowsAppearanceChecks(hw) {
     assert.equal(display("getContrast"),"1");
     await control("focus","score-002-0");await control("key","next");await control("focused","score-003-0");
     console.log("Windows light, dark and high-contrast settings retained accessible score fields and keyboard navigation.");
+    const reader=display("startReader");
+    try {
+      await control("focus","score-003-0");await control("key","previous");await control("focused","score-002-0");
+      console.log("With Windows Narrator running, keyboard navigation placed focus on Bo’s matching score field.");
+    } finally { display("stopReader",reader); }
   } finally {
     display("contrast",contrast);display("theme",theme);display("scale",dpi);
   }

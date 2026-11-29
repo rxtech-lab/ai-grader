@@ -14,6 +14,10 @@ go build -tags grader_fault_test -o "$work/probe" ./internal/passkey/testdata/pr
 mv -f "$work/probe" "$mac/grader-service"
 codesign --force -s - "$mac/grader-service"
 codesign --force -s - "$work/Grader Proof.app"
-bun --no-env-file build web/src/api/passkeys.ts --target=browser --outfile="$work/client.js"
+if [[ -n ${ESBUILD:-} ]]; then
+    "$ESBUILD" web/src/api/passkeys.ts --bundle --format=esm --outfile="$work/client.js"
+else
+    bun --no-env-file build web/src/api/passkeys.ts --target=browser --outfile="$work/client.js"
+fi
 swiftc internal/passkey/testdata/accessibility.swift -o "$work/accessibility"
 node internal/passkey/testdata/packaged.cjs "$work" "$mac/AI Grader" "$app/Contents/MacOS/grader-service"

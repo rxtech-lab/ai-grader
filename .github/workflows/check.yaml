@@ -45,7 +45,7 @@ jobs:
         env:
           BROWSER_TOOLS: ${{ runner.temp }}/browser
         run: |
-          npm install --prefix "$BROWSER_TOOLS" --no-save playwright@1.60.0
+          npm install --prefix "$BROWSER_TOOLS" --no-save playwright@1.60.0 esbuild
           "$BROWSER_TOOLS/node_modules/.bin/playwright" install chromium
           node scripts/release/test-ui.cjs ./grader
           node scripts/test-review.cjs ./grader
@@ -68,6 +68,11 @@ jobs:
           test "$(plutil -extract SUFeedURL raw -o - "$APP_OUT/Contents/Info.plist")" = "https://${GITHUB_REPOSITORY%/*}.github.io/${GITHUB_REPOSITORY#*/}/appcast.xml"
           "$APP_OUT/Contents/MacOS/AI Grader" --build-info > "$RUNNER_TEMP/actual.json"
           python3 scripts/release/release.py compare --record "$BUILD_RECORD" --actual "$RUNNER_TEMP/actual.json"
+      - name: Probe hosted accessibility and exercise native appearance and VoiceOver
+        env:
+          APP_OUT: ${{ runner.temp }}/AI Grader.app
+          BROWSER_TOOLS: ${{ runner.temp }}/browser
+        run: scripts/test-macos-appearance.sh "$APP_OUT"
   runner:
     strategy:
       fail-fast: false

@@ -4,6 +4,10 @@ import Foundation
 // Read only the disposable app's accessibility tree. Native tests use the same
 // named controls and actions that assistive technology uses.
 let args = CommandLine.arguments
+if args.count == 2 && args[1] == "--trusted" {
+  print(AXIsProcessTrusted() ? "true" : "false")
+  exit(0)
+}
 guard args.count >= 4, let pid = Int32(args[1]) else { exit(2) }
 let app = AXUIElementCreateApplication(pid)
 func attribute(_ element: AXUIElement, _ key: String) -> CFTypeRef? {
