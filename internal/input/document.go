@@ -66,7 +66,7 @@ func DocumentPDF(ctx context.Context, src, name, dir string) (string, error) {
 	if !strings.HasPrefix(profilePath, "/") {
 		profilePath = "/" + profilePath
 	}
-	profile := url.URL{Scheme: "file", Path: profilePath}
+	profile := url.URL{Scheme: "file", Path: filepath.ToSlash(profilePath)}
 	cmd := exec.CommandContext(ctx, office, "-env:UserInstallation="+profile.String(),
 		"--headless", "--convert-to", "pdf", "--outdir", dir, staged)
 	if err := cmd.Run(); err != nil {
@@ -530,6 +530,16 @@ func officeBinary() string {
 	for _, name := range []string{"soffice", "libreoffice"} {
 		if p, err := exec.LookPath(name); err == nil {
 			return p
+		}
+	}
+	if runtime.GOOS == "windows" {
+		for _, env := range []string{"ProgramW6432", "ProgramFiles", "ProgramFiles(x86)"} {
+			if root := os.Getenv(env); root != "" {
+				binary := filepath.Join(root, "LibreOffice", "program", "soffice.exe")
+				if info, err := os.Stat(binary); err == nil && info.Mode().IsRegular() {
+					return binary
+				}
+			}
 		}
 	}
 	if runtime.GOOS == "darwin" {

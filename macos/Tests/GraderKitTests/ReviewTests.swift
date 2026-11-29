@@ -1,0 +1,38 @@
+import XCTest
+@testable import GraderKit
+
+final class ReviewTests: XCTestCase {
+    func testOriginsAndTickets() throws {
+        let origin = try LaunchProtocol.origin("GRADER_DESKTOP correct http://localhost:3214",token:"correct")
+        for bad in ["http://localhost:3214?extra","http://localhost:3214@elsewhere","http://localhost:3214/path","http://127.0.0.1:3214"] {
+            XCTAssertThrowsError(try LaunchProtocol.origin("GRADER_DESKTOP correct "+bad,token:"correct"))
+        }
+        XCTAssertThrowsError(try LaunchProtocol.origin("GRADER_DESKTOP incorrect http://localhost:3214",token:"correct"))
+        XCTAssertNoThrow(try LaunchProtocol.handoff("http://localhost:3214/passkey#abcdefghijklmnopqrst",origin:origin))
+        XCTAssertThrowsError(try LaunchProtocol.handoff("http://localhost:3215/passkey#abcdefghijklmnopqrst",origin:origin))
+    }
+    func testFilteredAdvanceAndGeneration() {
+        let hw = Homework(id:"proof",title:"Proof",description:"",name:"Proof",totalPoints:10,groupWork:false,classId:1,questions:[])
+        let rows = ["A","B","C"].enumerated().map { Row(id:$1,name:$1,displayId:$1,kind:"student",record:$0,submission:$0,queue:$0) }
+        func snapshot(_ a:Bool,_ gen:Int)->Snapshot {
+            let records = [a,true,false].map { Record(complete:$0,grades:[],feedback:"",memberEvidence:nil,groupFile:nil) }
+            return Snapshot(generation:gen,queued:0,running:0,homework:hw,rows:rows,records:records,files:[],jobs:nil,source:"",reference:"",notice:"")
+        }
+        var review = Review();review.filter = .todo;review.apply(snapshot(false,1))
+        review.jobs[0] = Job(index:0,status:"grading",error:nil,grades:[Grade(index:0,score:8,feedback:"Live",annotations:nil)],log:nil,drawings:nil)
+        XCTAssertEqual(review.grades(rows[0]).first?.score,8)
+        review.apply(snapshot(true,1));XCTAssertEqual(review.visible.map(\.id),["A","C"])
+        review.selected = review.neighbor(1);XCTAssertEqual(review.current?.id,"C");XCTAssertEqual(review.visible.map(\.id),["C"])
+        review.apply(snapshot(true,2));XCTAssertTrue(review.jobs.isEmpty)
+    }
+    func testJournalSurvivesRestart() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer {try? FileManager.default.removeItem(at:dir)}
+        let edit = MarkEdit(key:EditKey(book:"one",route:"route",row:"A",criterion:0),position:-1,expected:nil,mark:Mark(file:"answer.pdf",page:1),adjust:true)
+        let pending = PendingMark(route:"route",edit:edit)
+        try Journal(support:dir).persist(pending)
+        let restarted = Journal(support:dir)
+        XCTAssertEqual(try restarted.pending(book:"one").map(\.id),[edit.operationId]);XCTAssertTrue(try restarted.pending(book:"two").isEmpty)
+        try restarted.finish(pending);XCTAssertTrue(try restarted.pending(book:"one").isEmpty)
+    }
+}

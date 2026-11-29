@@ -30,7 +30,9 @@ Choose **Local SQLite**, **Turso**, or **PostgreSQL** in the first-launch dialog
 
 On macOS the vault lives in `~/Library/Application Support/AI Grader`. The desktop app completes passkey verification through your system browser. Browser clients use `localhost` on the service’s actual port. If you lose the passkey, **Reset saved connections** deletes the vault. Enter the original connection details to reopen your existing grades. **Import legacy connection** reads recognized database fields on request. After a verified save, remove those fields from the plaintext file shown in the dialog.
 
-Run `make desktop` on macOS to build `dist/AI Grader.app`. **Admin → About** shows the bundled release notes offline. To check the signed GitHub Pages feed, choose **AI Grader → Check for Updates…** in the macOS menu bar, or **Check for Updates…** in the desktop About dialog. Sparkle waits for active grading to finish before relaunching.
+With Xcode installed, run `make run-desktop` from the repository root to build and open `dist/AI Grader.app`. If AI Grader is already open, quit it before running the command to load the new build. The desktop app and `./grader` share the default data directory, so quit the CLI service first if it is running. Use `make desktop` to build the app on its own.
+
+**Admin → About** shows the bundled release notes offline. To check the signed GitHub Pages feed, choose **AI Grader → Check for Updates…** in the macOS menu bar, or **Check for Updates…** in the desktop About dialog. Sparkle waits for active grading to finish before relaunching.
 
 The vault remembers each saved gradebook’s submission folders. Grading model and concurrency settings use the workspace preferences file. Explicit `--db` sessions also use that file for submission folders.
 
@@ -109,7 +111,7 @@ go test ./...
 go vet ./...
 ```
 
-The UI lives in `ui/` (Vite, React, Material UI, Motion) and is embedded from `ui/dist` by `ui/embed.go`. Without a build, the binary serves a placeholder page. The HTTP API is in `internal/web`; it accepts only loopback hosts and same-origin requests.
+The UI lives in `web/` (Vite, React, Material UI, Motion) and is embedded from `web/dist` by `web/embed.go`. Without a build, the binary serves a placeholder page. The HTTP API is in `internal/web`; it accepts only loopback hosts and same-origin requests.
 
 The web server depends on `agent.Provider`, which accepts a context, grading request, and progress callback and returns a validated grading result. Optional interfaces add the model catalog (`agent.ModelCatalog`), export chat (`agent.ExportPlanner`), and the assistant (`agent.Chatter`). Codex protocol messages and subprocess management stay inside `internal/agent`.
 

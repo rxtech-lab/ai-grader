@@ -4,8 +4,8 @@ node_modules
 # output
 out
 /dist
-ui/dist/*
-!ui/dist/.gitkeep
+web/dist/*
+!web/dist/.gitkeep
 *.tgz
 
 # code coverage
@@ -59,3 +59,9 @@ grade-*.yaml
 # Web UI preferences saved in the launch directory
 .grader-web.json
 /.playwright-mcp/
+
+macos/.build/
+macos/.swiftpm/
+windows/**/bin/
+windows/**/obj/
+windows/.vs/

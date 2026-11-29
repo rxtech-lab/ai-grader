@@ -18,7 +18,7 @@ import (
 	"github.com/lib/pq"
 	"github.com/sirily11/ai-grader/internal/vault"
 	"github.com/tursodatabase/libsql-client-go/libsql"
-	"golang.org/x/sys/unix"
+
 	_ "modernc.org/sqlite"
 )
 
@@ -89,7 +89,7 @@ func inspectPath(path string) (missing, writable bool, err error) {
 		if !st.Mode().IsRegular() {
 			return false, false, errors.New("choose a regular SQLite file")
 		}
-		return false, unix.Access(path, unix.W_OK) == nil && unix.Access(filepath.Dir(path), unix.W_OK|unix.X_OK) == nil, nil
+		return false, canWrite(path, false) && canWrite(filepath.Dir(path), true), nil
 	case !errors.Is(err, os.ErrNotExist):
 		return false, false, err
 	}
@@ -101,7 +101,7 @@ func inspectPath(path string) (missing, writable bool, err error) {
 	if err != nil || !st.IsDir() {
 		return false, false, errors.New("choose a file in an existing directory")
 	}
-	return true, unix.Access(parent, unix.W_OK|unix.X_OK) == nil, nil
+	return true, canWrite(parent, true), nil
 }
 
 // Connect opens an existing target without applying migrations or creating it.

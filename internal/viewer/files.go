@@ -87,6 +87,8 @@ func (f *Files) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	switch {
 	case sub == "":
 		f.serveFile(w, r, n)
+	case sub == "pdf":
+		f.servePDF(w, r, n)
 	case sub == "text":
 		f.serveText(w, r, n)
 	case sub == "pages":

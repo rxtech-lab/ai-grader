@@ -210,17 +210,10 @@ func (fs *Files) servePages(w http.ResponseWriter, r *http.Request, n int, rest 
 			return
 		}
 	}
-	src, err := fs.pages.source(n, f)
+	src, err := fs.PDF(r.Context(), n)
 	if err != nil {
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		writeJSON(w, http.StatusUnprocessableEntity, map[string]string{"error": err.Error()})
 		return
-	}
-	if f.Kind == "document" {
-		src, err = fs.pages.documentPDF(r.Context(), n, f, src)
-		if err != nil {
-			writeJSON(w, http.StatusUnprocessableEntity, map[string]string{"error": err.Error()})
-			return
-		}
 	}
 	if rest == "" {
 		count, err := fs.pages.pageCount(r.Context(), n, src)
@@ -245,4 +238,32 @@ func writeJSON(w http.ResponseWriter, status int, v any) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(status)
 	json.NewEncoder(w).Encode(v)
+}
+
+// PDF resolves only a file enumerated in this submission session, including archive members.
+func (fs *Files) PDF(ctx context.Context, n int) (string, error) {
+	if fs == nil || n < 0 || n >= len(fs.files) {
+		return "", errors.New("unknown submission file")
+	}
+	f := fs.files[n]
+	if f.Kind != "pdf" && f.Kind != "document" {
+		return "", errors.New("choose a PDF or Office document")
+	}
+	src, err := fs.pages.source(n, f)
+	if err == nil && f.Kind == "document" {
+		return fs.pages.documentPDF(ctx, n, f, src)
+	}
+	if _, e := os.Stat(fs.pages.recoveredPDF(n)); e == nil && f.Kind == "pdf" {
+		return fs.pages.recoveredPDF(n), nil
+	}
+	return src, err
+}
+func (fs *Files) servePDF(w http.ResponseWriter, r *http.Request, n int) {
+	src, err := fs.PDF(r.Context(), n)
+	if err != nil {
+		writeJSON(w, http.StatusUnprocessableEntity, map[string]string{"error": err.Error()})
+		return
+	}
+	w.Header().Set("Content-Type", "application/pdf")
+	http.ServeFile(w, r, src)
 }

@@ -36,7 +36,7 @@ r = json.loads(Path(sys.argv[2]).read_text())
 expected = {"CFBundleVersion":str(r["build"]), "CFBundleShortVersionString":r["version"][1:],
             "CFBundleIdentifier":"io.rxlab.ai-grader", "GraderVersion":r["version"],
             "SURequireSignedFeed":True, "SUVerifyUpdateBeforeExtraction":True,
-            "SUPublicEDKey":Path("desktop/SparklePublicKey.txt").read_text().strip(),
+            "SUPublicEDKey":Path("macos/SparklePublicKey.txt").read_text().strip(),
             "SUFeedURL":f"https://{sys.argv[3].split('/')[0].lower()}.github.io/{sys.argv[3].split('/')[1]}/appcast.xml"}
 for key, value in expected.items():
     if p.get(key) != value:

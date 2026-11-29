@@ -1,95 +1,78 @@
-// Minimal packaged-app fixture. Only this test binary exposes the handoff
-// delivery probe, and it uses a disposable directory supplied by its harness.
+// This executable is bundled only in the disposable desktop integration test.
+// It runs the real bootstrap, passkey broker, gradebook and browser app. The
+// harness can observe delivery of its own handoff to a virtual authenticator.
 package main
 
 import (
+	"bytes"
+	"context"
 	"encoding/json"
 	"flag"
 	"fmt"
+	"github.com/sirily11/ai-grader/internal/agent"
+	"github.com/sirily11/ai-grader/internal/bootstrap"
+	"github.com/sirily11/ai-grader/internal/web"
+	frontend "github.com/sirily11/ai-grader/web"
 	"io"
 	"net"
 	"net/http"
 	"os"
 	"path/filepath"
-
-	"github.com/sirily11/ai-grader/internal/passkey"
-	"github.com/sirily11/ai-grader/internal/vault"
 )
 
+type capture struct {
+	http.ResponseWriter
+	data bytes.Buffer
+}
+
+func (c *capture) Write(b []byte) (int, error) { c.data.Write(b); return c.ResponseWriter.Write(b) }
+
 func main() {
-	addr := flag.String("addr", "127.0.0.1:0", "test loopback listener")
-	flag.Bool("no-open", true, "compatibility with desktop wrapper")
+	addr := flag.String("addr", "127.0.0.1:0", "loopback address")
+	dir := flag.String("data-dir", "", "isolated installation")
+	flag.Bool("no-open", true, "native host opens browser")
 	flag.Parse()
-	dir := os.Getenv("GRADER_PROBE_DIR")
-	if dir == "" {
-		panic("missing isolated probe directory")
+	probe := os.Getenv("GRADER_PROBE_DIR")
+	if probe == "" || *dir == "" {
+		panic("missing disposable installation")
 	}
 	l, err := net.Listen("tcp", *addr)
 	if err != nil {
 		panic(err)
 	}
+	defer l.Close()
 	origin := fmt.Sprintf("http://localhost:%d", l.Addr().(*net.TCPAddr).Port)
 	token := os.Getenv("GRADER_DESKTOP_LAUNCH_TOKEN")
-	b, err := passkey.New(dir, origin, token)
+	os.Unsetenv("GRADER_DESKTOP_LAUNCH_TOKEN")
+	defer func() { _ = os.Remove(filepath.Join(probe, "origin")) }()
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	app, err := bootstrap.New(ctx, web.Options{Workspace: probe, UI: frontend.FS(), Provider: agent.Codex{Binary: "codex"}}, *dir, origin, token)
 	if err != nil {
 		panic(err)
 	}
-	mux := http.NewServeMux()
-	mux.Handle("/api/passkey/", b)
-	mux.HandleFunc("GET /client.js", func(w http.ResponseWriter, r *http.Request) { http.ServeFile(w, r, filepath.Join(dir, "client.js")) })
-	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
-		if r.Host != origin[7:] {
-			http.Redirect(w, r, origin+"/", http.StatusFound)
-			return
-		}
-		locked, _, _ := b.Status()
-		w.Header().Set("Content-Type", "text/html")
-		fmt.Fprintf(w, `<!doctype html><meta charset=utf-8><title>Grader passkey verification</title><p id=status>Ready</p><script type=module>
-		import * as client from "/client.js"; window.probe=client;
-		if (window.graderDesktop && %t) {
-		  client.browserHandoff(new AbortController().signal).then(()=>client.localPost("/marker",{}, "GET")).then(m=>document.querySelector("p").textContent=m).catch(e=>document.querySelector("p").textContent=e.message);
-		} else if (location.pathname==="/passkey" && location.hash) {
-		  await fetch("/delivered",{method:"POST",body:location.hash.slice(1)});
-		  document.querySelector("p").textContent="The test received the desktop handoff. You may close this tab.";
-		}
-		</script>`, locked)
-	})
-	mux.HandleFunc("POST /delivered", func(w http.ResponseWriter, r *http.Request) {
-		if r.Header.Get("Origin") != origin {
-			http.Error(w, "origin", 403)
-			return
-		}
-		token, err := io.ReadAll(io.LimitReader(r.Body, 129))
-		if err == nil && len(token) >= 20 && len(token) <= 128 {
-			_ = os.WriteFile(filepath.Join(dir, "delivered"), token, 0600)
-		}
-	})
-	mux.HandleFunc("/marker", func(w http.ResponseWriter, r *http.Request) {
-		if !b.Valid(r) {
-			http.Error(w, "session", 403)
-			return
-		}
-		err := b.WithOpen(func(v *vault.Opened) error {
-			if r.Method == "POST" {
-				return v.Save(dir, vault.Contents{Profiles: map[string]vault.Profile{"db/sqlite/default": {Kind: "sqlite", Location: "private-gradebook-marker"}}, Active: "db/sqlite/default"})
+	defer app.Close()
+	wrapped := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api/passkey/handoff" {
+			c := &capture{ResponseWriter: w}
+			app.ServeHTTP(c, r)
+			var result struct{ URL string }
+			if json.Unmarshal(c.data.Bytes(), &result) == nil && result.URL != "" {
+				_ = os.WriteFile(filepath.Join(probe, "handoff"), []byte(result.URL), 0600)
 			}
-			value := v.Contents.Profiles[v.Contents.Active].Location
-			if value == "private-gradebook-marker" {
-				_ = os.WriteFile(filepath.Join(dir, "verified"), []byte("verified"), 0600)
-			}
-			return json.NewEncoder(w).Encode(value)
-		})
-		if err != nil {
-			http.Error(w, "locked", 403)
-		} else if r.Method == "POST" {
-			fmt.Fprint(w, "{}")
+			return
 		}
+		if r.URL.Path == "/passkey" && r.URL.RawQuery == "" {
+			_ = os.WriteFile(filepath.Join(probe, "delivered"), []byte("opened"), 0600)
+			w.Header().Set("Content-Type", "text/html; charset=utf-8")
+			fmt.Fprint(w, "<p>The desktop verification opened this browser. The test completes the passkey in its disposable browser profile.</p>")
+			return
+		}
+		app.ServeHTTP(w, r)
 	})
-	if err = os.WriteFile(filepath.Join(dir, "origin"), []byte(origin), 0600); err != nil {
-		panic(err)
-	}
+	server := http.Server{Handler: wrapped}
+	go func() { _, _ = io.Copy(io.Discard, os.Stdin); cancel(); server.Close() }()
+	os.WriteFile(filepath.Join(probe, "origin"), []byte(origin), 0600)
 	fmt.Printf("GRADER_DESKTOP %s %s\n", token, origin)
-	if err = http.Serve(l, mux); err != nil {
-		panic(err)
-	}
+	_ = server.Serve(l)
 }

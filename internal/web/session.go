@@ -1093,6 +1093,63 @@ func (s *Server) serveFiles(w http.ResponseWriter, r *http.Request) {
 	index, parseErr := strconv.Atoi(fileID)
 	list := files.List()
 	hidden := parseErr == nil && index >= 0 && index < len(list) && sess.hiddenSubmission(list[index].Submission)
+	if want := r.URL.Query().Get("homeworkGeneration"); want != "" && want != strconv.FormatUint(sess.generation, 10) {
+		sess.mu.Unlock()
+		http.Error(w, "the submission changed; reopen the file", http.StatusConflict)
+		return
+	}
+	if rest == fileID+"/annotated" && !hidden && parseErr == nil && index >= 0 && index < len(list) {
+		file := list[index]
+		marks := []input.ExportMark{}
+		found := false
+		for _, row := range sess.rows {
+			if row.ID != r.URL.Query().Get("student") || row.Submission != file.Submission || row.Record < 0 {
+				continue
+			}
+			found = true
+			for _, g := range sess.records[row.Record].Grades {
+				for _, m := range g.Annotations {
+					if m.File != file.Key || m.TextStart != nil {
+						continue
+					}
+					title := fmt.Sprintf("Q%d", g.Index+1)
+					if m.Part != "" {
+						title += " · " + m.Part
+					}
+					if m.Deducted != nil && *m.Deducted > 0 {
+						unit := "pts"
+						if *m.Deducted == 1 {
+							unit = "pt"
+						}
+						title += fmt.Sprintf(" · −%g %s", *m.Deducted, unit)
+					}
+					if g.Index >= 0 && g.Index < len(sess.hw.Questions) {
+						title += " · " + sess.hw.Questions[g.Index].Title
+					}
+					marks = append(marks, input.ExportMark{Mark: m, Title: title, Feedback: g.Feedback})
+				}
+			}
+		}
+		sess.mu.Unlock()
+		if !found {
+			http.NotFound(w, r)
+			return
+		}
+		src, err := files.PDF(r.Context(), index)
+		if err != nil {
+			respond(w, nil, err)
+			return
+		}
+		pdf, err := input.AnnotatedPDF(r.Context(), src, marks)
+		if err != nil {
+			respond(w, nil, err)
+			return
+		}
+		w.Header().Set("Content-Type", "application/pdf")
+		w.Header().Set("Cache-Control", "no-store")
+		w.Write(pdf)
+		return
+	}
 	sess.mu.Unlock()
 	if files == nil || hidden {
 		http.NotFound(w, r)

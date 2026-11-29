@@ -1,0 +1,232 @@
+import SwiftUI
+import AppKit
+import GraderKit
+
+@MainActor
+final class Workspace: ObservableObject {
+    @Published var client: Client?
+    @Published var state: DatabaseState?
+    @Published var courses: [Course] = []
+    @Published var homeworks: [Homework] = []
+    @Published var course: Int?
+    @Published var review = Review()
+    @Published var drafts: [EditKey:Draft] = [:]
+    @Published var error: String?
+    @Published var status = ""
+    @Published var offline: String?
+    @Published var waiting = false
+    @Published var connectionEnded = false
+    @Published var focusCriterion: Int?
+    @Published var focusRevision = 0
+    @Published var showGrades = true
+    @Published var sheet: Editor?
+    private var service: Service?
+    private var startup: Task<Void,Never>?
+    private var subscription: Task<Void,Never>?
+    private var handoff: Task<Void,Never>?
+    private var page = UUID()
+    private var inflight: [EditKey:UUID] = [:]
+    private(set) var activeRoute = ""
+    let relaunch = UpdateLaunch(bundle: Bundle.main.bundleURL)
+    var options = ServiceLaunchOptions(arguments: [])
+    var book: String { state?.gradebookId ?? "" }
+    var generation: String { state?.generation ?? "" }
+    var journal: Journal {
+        let url = options.directory.map { URL(fileURLWithPath:$0) } ?? FileManager.default.urls(for:.applicationSupportDirectory,in:.userDomainMask)[0].appendingPathComponent("AI Grader")
+        return Journal(support:url)
+    }
+    func stop() {
+        startup?.cancel(); cancelUnlock(); leaveHomework()
+        service?.stop(); service = nil
+        let old = client; client = nil
+        Task { await old?.close() }
+    }
+    func start() {
+        stop(); state = nil; course = nil; courses = []; homeworks = []; sheet = nil
+        connectionEnded = false; status = "Starting grading service…"
+        let process = Service()
+        service = process
+        startup = Task {
+            do {
+                options = try relaunch.consume(for: Bundle.main.object(forInfoDictionaryKey:"CFBundleVersion") as? String ?? "", arguments:CommandLine.arguments)
+                guard let exe = Bundle.main.url(forAuxiliaryExecutable:"grader-service") else { throw GraderError("The bundle is missing grader-service.") }
+                let connected = try await process.start(executable:exe, options:options) { [weak self, weak process] code in
+                    guard let self, self.service === process else { return }
+                    self.disconnected("The grading service stopped (exit \(code)).")
+                }
+                guard service === process else { return }
+                client = connected
+                try await refreshDatabase()
+            } catch {
+                guard service === process, !Task.isCancelled else { return }
+                disconnected(error.localizedDescription)
+            }
+            if service === process { status = "" }
+        }
+    }
+    private func disconnected(_ reason: String) {
+        stop(); connectionEnded = true; status = reason
+        state = nil; sheet = nil; waiting = false
+    }
+    func refreshDatabase() async throws {
+        guard let client else { return }
+        let next: DatabaseState = try await client.get("/api/database")
+        if next.generation != generation { leaveHomework(); courses = []; course = nil; homeworks = [] }
+        state = next
+        if next.state == "Ready" {
+            let catalog: Catalog = try await client.get("/api/classes",generation:next.generation)
+            guard generation == next.generation else { return }
+            courses = catalog.classes
+            if !catalog.legacy.isEmpty { courses.append(.unassigned) }
+            for pending in try journal.pending(book:book) {
+                do { try await deliver(pending) }
+                catch { self.error = "Pending annotation for \(pending.edit.studentId): \(error.localizedDescription)"; break }
+            }
+        }
+    }
+    func selectCourse(_ id: Int?) {
+        leaveHomework(); course = id; homeworks = []
+        guard let client, let id else { return }
+        let gen = generation
+        Task {
+            do {
+                let result: [Homework]
+                if id == 0 { let catalog: Catalog = try await client.get("/api/classes",generation:gen); result = catalog.legacy }
+                else { let detail: CourseDetail = try await client.get("/api/classes/\(id)",generation:gen); result = detail.homeworks.map(\.homework) }
+                if id == course && gen == generation { homeworks = result }
+            } catch { if id == course && gen == generation { self.error = error.localizedDescription } }
+        }
+    }
+    func unlock() {
+        guard handoff == nil, let client else { return }
+        waiting = true
+        handoff = Task {
+            defer { waiting = false; handoff = nil }
+            do {
+                try await client.unlock { url in await MainActor.run { NSWorkspace.shared.open(url) } }
+                try await refreshDatabase()
+                if let key = state?.active, state?.state != "Ready" { try await activate(["key":key]) }
+                else if state?.state != "Ready" { sheet = .database }
+            } catch { if !Task.isCancelled { self.error = error.localizedDescription } }
+        }
+    }
+    func cancelUnlock() { handoff?.cancel() }
+    func activate(_ values: [String:Any]) async throws {
+        try await action("/api/database/activate",values:values.merging(["generation":generation]) { _,new in new })
+        try await refreshDatabase()
+    }
+    func leaveHomework() {
+        page = UUID(); subscription?.cancel(); subscription = nil
+        activeRoute = ""; review = Review(); offline = nil; focusCriterion = nil
+    }
+    func open(_ homework: Homework, row: String? = nil) {
+        leaveHomework()
+        let token = page, gen = generation, route = homework.route
+        activeRoute = route
+        guard let client else { return }
+        subscription = Task {
+            var restore = row
+            while !Task.isCancelled && token == page {
+                do {
+                    let initial: Snapshot = try await client.get(route,generation:gen)
+                    guard token == page else { return }
+                    review.apply(initial,reconnect:true)
+                    if let id = restore, initial.rows.contains(where: { $0.id == id }) { review.selected = id }
+                    restore = nil; offline = nil
+                    try await client.events(route,generation:gen) { type,data in
+                        await MainActor.run {
+                            guard self.page == token else { return }
+                            let before = self.review.current.map { self.review.matches($0) }
+                            if type == "session", let snap = try? JSONDecoder().decode(Snapshot.self,from:data) { self.review.apply(snap) }
+                            if type == "job", let job = try? JSONDecoder().decode(Job.self,from:data) { self.review.jobs[job.index] = job }
+                            if let r = self.review.current, let before, before != self.review.matches(r) {
+                                self.announce("\(r.name) \(self.review.matches(r) ? "now matches" : "has left") \(self.review.filter.rawValue)")
+                            }
+                        }
+                    }
+                } catch { if page == token { offline = error.localizedDescription } }
+                if page == token { offline = offline ?? "Reconnecting to homework…" }
+                try? await Task.sleep(for:.seconds(1))
+            }
+        }
+    }
+    func announce(_ text: String) {
+        NSAccessibility.post(element:NSApp as Any, notification:.announcementRequested, userInfo:[.announcement:text,.priority:NSAccessibilityPriorityLevel.high.rawValue])
+    }
+    func key(_ index: Int) -> EditKey? {
+        guard let id = review.selected, !activeRoute.isEmpty else { return nil }
+        return EditKey(book:book, route:activeRoute, row:id, criterion:index)
+    }
+    func scoreText(_ index: Int) -> String {
+        guard let key = key(index), let row = review.current else { return "" }
+        if let draft = drafts[key] { return draft.raw }
+        return review.grades(row).first { $0.index == index }?.score.formatted(.number.grouping(.never)) ?? ""
+    }
+    @discardableResult func submit(_ key: EditKey) -> Bool {
+        guard var draft = drafts[key] else { return true }
+        guard key.book == book, key.route == activeRoute, let client, let q = review.session?.homework.questions, q.indices.contains(key.criterion) else { return false }
+        guard let score = try? Double(draft.raw.trimmingCharacters(in:.whitespaces),format:.number, lenient:false),
+              score.isFinite, score >= 0, score <= q[key.criterion].totalPoints else {
+            draft.error = "Enter a score from 0 to \(q[key.criterion].totalPoints.formatted())."
+            drafts[key] = draft; announce(draft.error!); return false
+        }
+        if inflight[key] != nil { return true }
+        let revision = draft.revision, gen = generation, token = page
+        inflight[key] = revision
+        Task {
+            do {
+                let payload: [String:Any] = ["studentId":key.row,"index":key.criterion,"score":score]
+                _ = try await client.bytes(key.route+"/score",generation:gen,method:"POST",body:JSONSerialization.data(withJSONObject:payload))
+                if page == token {
+                    let snapshot: Snapshot = try await client.get(key.route,generation:gen)
+                    if page == token { review.apply(snapshot,reconnect:true) }
+                }
+                inflight[key] = nil
+                if drafts[key]?.revision == revision { drafts.removeValue(forKey:key) }
+                else if drafts[key] != nil && key.route == activeRoute && key.book == book { submit(key) }
+            } catch {
+                inflight[key] = nil
+                if drafts[key]?.revision == revision { drafts[key]?.error = error.localizedDescription }
+                announce("Score for \(key.row), question \(key.criterion+1): \(error.localizedDescription)")
+            }
+        }
+        return true
+    }
+    func selectRow(_ id: String?) {
+        guard id != review.selected, let id, review.session?.rows.contains(where: { $0.id == id }) == true else { return }
+        for k in drafts.keys where k.book == book && k.route == activeRoute && k.row == review.selected {
+            if !submit(k) { focusCriterion = k.criterion; focusRevision += 1; return }
+        }
+        review.selected = id; focusRevision += 1
+    }
+    func action(_ path: String, values: [String:Any] = [:], method: String = "POST", delete: Bool = false) async throws {
+        guard let client else { throw GraderError("Restart the grading service.") }
+        let gen = generation
+        var token: String?
+        if delete { let result: [String:String] = try await client.send("/api/recycle-bin/confirm-delete",generation:gen,body:["path":path]); token = result["confirmation"] }
+        _ = try await client.bytes(path,generation:gen,method:method,body:method == "DELETE" ? nil : JSONSerialization.data(withJSONObject:values),confirmation:token)
+    }
+    func deliver(_ item: PendingMark) async throws {
+        guard let client, item.edit.gradebookId == book else { throw GraderError("Open the gradebook containing this edit.") }
+        let gen = generation
+        var confirmation: String?
+        if item.edit.annotation == nil {
+            let reply: [String:String] = try await client.send("/api/recycle-bin/confirm-delete",generation:gen,body:["path":item.route+"/annotation"])
+            confirmation = reply["confirmation"]
+        }
+        _ = try await client.bytes(item.route+"/annotation",generation:gen,method:"POST",body:JSONEncoder().encode(item.edit),confirmation:confirmation)
+        try journal.finish(item)
+    }
+    func perform(_ label: String, _ operation: @escaping @MainActor () async throws -> Void) {
+        Task {
+            status = label
+            defer { status = "" }
+            do { try await operation() } catch { self.error = error.localizedDescription }
+        }
+    }
+    func grade() {
+        guard let row = review.current, row.queue >= 0 else { return }
+        let route = activeRoute
+        perform("Queuing submission…") { try await self.action(route+"/grade",values:["indices":[row.queue],"skipCompleted":false]) }
+    }
+}

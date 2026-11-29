@@ -8,19 +8,19 @@ trap 'rm -rf "$work"' EXIT
 app="$work/AI Grader.app"
 mac="$app/Contents/MacOS"
 mkdir -p "$mac" "$app/Contents/Resources" "$app/Contents/Frameworks"
-cp desktop/Info.plist "$app/Contents/Info.plist"
+cp macos/Info.plist "$app/Contents/Info.plist"
 record=${BUILD_RECORD:-}
 if [[ -z "$record" ]]; then
     record="$work/build.json"
     python3 scripts/local-build-record.py > "$record"
 fi
-node ui/scripts/render-native-release-notes.mjs "$record" "$app/Contents/Resources/Credits.html"
+node web/scripts/render-native-release-notes.mjs "$record" "$app/Contents/Resources/Credits.html"
 sparkle=${SPARKLE_DIR:-}
 if [[ -z "$sparkle" ]]; then
     sparkle="$work/sparkle"
     scripts/release/fetch-sparkle.sh "$sparkle"
 fi
-framework="$sparkle/Sparkle.xcframework/macos-arm64_x86_64"
+framework="$(cd "$sparkle/Sparkle.xcframework/macos-arm64_x86_64" && pwd)"
 ditto "$framework/Sparkle.framework" "$app/Contents/Frameworks/Sparkle.framework"
 repository=${GITHUB_REPOSITORY:-rxtech-lab/ai-grader}
 owner=${repository%/*}
@@ -33,7 +33,7 @@ plist=plistlib.loads(p.read_bytes())
 version=record["version"]
 short=version.removeprefix("v") if record["channel"]=="release" else "0.0.0"
 if not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+",short): raise SystemExit("invalid stable release version")
-key=pathlib.Path("desktop/SparklePublicKey.txt").read_text().strip()
+key=pathlib.Path("macos/SparklePublicKey.txt").read_text().strip()
 if len(base64.b64decode(key,validate=True))!=32: raise SystemExit("invalid Grader signing key")
 if record["channel"]=="release" and not sys.argv[3].startswith("https://"): raise SystemExit("release requires a stable HTTPS feed")
 plist.update(GraderVersion=version,CFBundleShortVersionString=short,CFBundleVersion=str(record["build"]),CFBundleIconFile="Grader.icns",
@@ -44,9 +44,9 @@ PY
 icons="$work/Grader.iconset"
 mkdir "$icons"
 for size in 16 32 128 256 512; do
-    sips -z "$size" "$size" ui/src/assets/grader-icon.png --out "$icons/icon_${size}x$size.png" >/dev/null
+    sips -z "$size" "$size" web/src/assets/grader-icon.png --out "$icons/icon_${size}x$size.png" >/dev/null
     pixels=$((2*size))
-    sips -z "$pixels" "$pixels" ui/src/assets/grader-icon.png --out "$icons/icon_${size}x${size}@2x.png" >/dev/null
+    sips -z "$pixels" "$pixels" web/src/assets/grader-icon.png --out "$icons/icon_${size}x${size}@2x.png" >/dev/null
 done
 iconutil -c icns "$icons" -o "$app/Contents/Resources/Grader.icns"
 arches=${ARCHS:-$(uname -m)}
@@ -54,8 +54,12 @@ services=()
 launchers=()
 for arch in $arches; do
     scripts/build-service.sh "$arch" "$work/grader-$arch" "$record"
-    xcrun swiftc -O -target "$arch-apple-macos14.0" -module-cache-path "$work/modules" -F "$framework" -framework Sparkle \
-        -Xlinker -rpath -Xlinker @executable_path/../Frameworks desktop/UpdateLaunch.swift desktop/main.swift -o "$work/desktop-$arch"
+    swift_flags=(--package-path macos --scratch-path "$work/swift-$arch" -c release --arch "$arch" --product AIGrader
+        -Xswiftc -F -Xswiftc "$framework" -Xlinker -F -Xlinker "$framework"
+        -Xlinker -rpath -Xlinker @executable_path/../Frameworks)
+    swift build "${swift_flags[@]}"
+    bin=$(swift build "${swift_flags[@]}" --show-bin-path)
+    cp "$bin/AIGrader" "$work/desktop-$arch"
     services+=("$work/grader-$arch")
     launchers+=("$work/desktop-$arch")
 done

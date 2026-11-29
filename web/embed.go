@@ -1,6 +1,6 @@
-// Package ui embeds the built Vite single-page app. Run `make build` (or
+// Package web embeds the built Vite single-page app. Run `make build` (or
 // `npm run build` in this directory) to populate dist before `go build`.
-package ui
+package web
 
 import (
 	"embed"

@@ -386,6 +386,45 @@ func exerciseGradebook(t *testing.T, p vault.Profile, points float64) {
 	if err = db.Save(ctx, hw, stu, grader.Result{Grades: []grader.Grade{{Index: 0, Score: points, Feedback: "Verified", Annotations: grader.PDFAnnotations{mark}}}, Feedback: "Fixture complete"}); err != nil {
 		t.Fatal("save", err)
 	}
+	// A retry from another connection must return the first commit, including its score.
+	identity, err := db.Identity(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	deduction := 2.0
+	extra := grader.PDFAnnotation{File: "fixture.pdf", Page: 1, Note: "Review receipt", Deducted: &deduction}
+	edit := AnnotationEdit{GradebookID: identity, OperationID: "concurrent-operation-001", StudentID: stu.ID, Index: 0, Position: -1, Annotation: &extra, AdjustScore: true}
+	digest := edit.Fingerprint(hw.GradebookID())
+	second, err := Connect(ctx, p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer second.Close()
+	results := make(chan error, 2)
+	for _, store := range []*Store{db, second} {
+		go func() {
+			r, e := store.ApplyAnnotation(ctx, hw, edit, digest)
+			if e == nil && (r.Score != points-2 || len(r.Annotations) != 2) {
+				e = errors.New("incorrect receipt on replay")
+			}
+			results <- e
+		}()
+	}
+	for range 2 {
+		if e := <-results; e != nil {
+			t.Fatal(e)
+		}
+	}
+	if _, e := db.ApplyAnnotation(ctx, hw, edit, "different payload"); !errors.Is(e, ErrAnnotationConflict) {
+		t.Fatalf("conflicting operation: %v", e)
+	}
+	// Return the reusable browser fixture to its original state after testing concurrent edits.
+	if err = db.UpdateAnnotationsForHomework(ctx, hw, stu.ID, 0, grader.PDFAnnotations{mark}); err != nil {
+		t.Fatal(err)
+	}
+	if err = db.UpdateScoreForHomework(ctx, hw, stu.ID, 0, points); err != nil {
+		t.Fatal(err)
+	}
 	if err = db.DeleteAnnotation(ctx, hw, stu.ID, 0, 0, mark, false); err != nil {
 		t.Fatal("remove annotation", err)
 	}

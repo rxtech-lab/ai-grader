@@ -60,15 +60,16 @@ type App struct {
 	state          State
 }
 type State struct {
-	State      string   `json:"state"`
-	Error      string   `json:"error,omitempty"`
-	Generation string   `json:"generation"`
-	Active     string   `json:"active,omitempty"`
-	Profiles   []string `json:"profiles"`
-	Unlocked   bool     `json:"unlocked"`
-	Detected   string   `json:"detected,omitempty"`
-	Legacy     string   `json:"legacy,omitempty"`
-	Migrations []int    `json:"migrations,omitempty"`
+	GradebookID string   `json:"gradebookId,omitempty"`
+	State       string   `json:"state"`
+	Error       string   `json:"error,omitempty"`
+	Generation  string   `json:"generation"`
+	Active      string   `json:"active,omitempty"`
+	Profiles    []string `json:"profiles"`
+	Unlocked    bool     `json:"unlocked"`
+	Detected    string   `json:"detected,omitempty"`
+	Legacy      string   `json:"legacy,omitempty"`
+	Migrations  []int    `json:"migrations,omitempty"`
 }
 type draft struct {
 	Profile    vault.Profile `json:"profile"`
@@ -329,6 +330,7 @@ func (a *App) database(w http.ResponseWriter, r *http.Request) {
 			a.state.State, a.state.Error, a.state.Active, a.state.Generation = "Setup required", "", "", rand.Text()
 			a.state.Profiles = nil
 			a.state.Migrations = nil
+			a.state.GradebookID = ""
 			a.mu.Unlock()
 		} else {
 			err := a.activate(ctx, in, false)
@@ -419,6 +421,11 @@ func (a *App) activate(ctx context.Context, in draft, cli bool) (retErr error) {
 	if err != nil {
 		return err
 	}
+	bookID, err := db.Identity(ctx)
+	if err != nil {
+		db.Close()
+		return err
+	}
 	service := a.mcp
 	swap := func() {}
 	if service == nil {
@@ -468,6 +475,7 @@ func (a *App) activate(ctx context.Context, in draft, cli bool) (retErr error) {
 	old.close()
 	a.mu.Lock()
 	a.state.State, a.state.Active, a.state.Generation = "Ready", key, rand.Text()
+	a.state.GradebookID = bookID
 	a.state.Profiles, a.state.Migrations = profiles, committed
 	a.mu.Unlock()
 	return nil

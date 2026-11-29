@@ -23,10 +23,11 @@ import (
 	"github.com/sirily11/ai-grader/internal/agent"
 	"github.com/sirily11/ai-grader/internal/bootstrap"
 	"github.com/sirily11/ai-grader/internal/buildinfo"
+	"github.com/sirily11/ai-grader/internal/localfs"
 	"github.com/sirily11/ai-grader/internal/runner"
 	"github.com/sirily11/ai-grader/internal/viewer"
 	"github.com/sirily11/ai-grader/internal/web"
-	"github.com/sirily11/ai-grader/ui"
+	frontend "github.com/sirily11/ai-grader/web"
 )
 
 func run(ctx context.Context, args []string, out io.Writer) error {
@@ -85,12 +86,8 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 		}
 		*dataDir = filepath.Join(root, "AI Grader")
 	}
-	if err := os.MkdirAll(*dataDir, 0700); err != nil {
+	if err := localfs.EnsureDirectory(*dataDir); err != nil {
 		return err
-	}
-	dirInfo, err := os.Lstat(*dataDir)
-	if err != nil || !dirInfo.IsDir() || dirInfo.Mode().Perm()&0077 != 0 {
-		return errors.New("use a private application-support directory (mode 0700)")
 	}
 	manager, err := runner.OpenManager(filepath.Join(*dataDir, "sandbox"))
 	if err != nil {
@@ -110,7 +107,7 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 	defer listener.Close()
 	port := listener.Addr().(*net.TCPAddr).Port
 	origin := fmt.Sprintf("http://localhost:%d", port)
-	files := ui.FS()
+	files := frontend.FS()
 	if *uiDir != "" {
 		files = os.DirFS(*uiDir)
 	}

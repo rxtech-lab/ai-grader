@@ -151,7 +151,7 @@ func (docker) list(ctx context.Context, endpoint, owner string) ([]instance, err
 
 func workspaceUser() (uid, gid int) {
 	uid, gid = os.Getuid(), os.Getgid()
-	if uid == 0 {
+	if uid <= 0 {
 		uid, gid = 65534, 65534
 	}
 	return

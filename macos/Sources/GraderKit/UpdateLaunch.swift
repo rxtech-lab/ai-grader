@@ -1,11 +1,11 @@
 import CryptoKit
 import Foundation
 
-struct ServiceLaunchOptions: Codable, Equatable {
-    let address: String?
-    let directory: String?
+package struct ServiceLaunchOptions: Codable, Equatable {
+    package let address: String?
+    package let directory: String?
 
-    init(arguments: [String]) {
+    package init(arguments: [String]) {
         func value(_ name: String) -> String? {
             guard let index = arguments.firstIndex(of: name), arguments.indices.contains(index + 1) else { return nil }
             return arguments[index + 1]
@@ -19,10 +19,10 @@ struct ServiceLaunchOptions: Codable, Equatable {
 
 // Sparkle relaunches the app without its original command-line arguments.
 // Pass only the two launcher options to the same app copy and target build.
-struct UpdateLaunch {
+package struct UpdateLaunch {
     let file: URL
 
-    init(bundle: URL, temporaryDirectory: URL = FileManager.default.temporaryDirectory) {
+    package init(bundle: URL, temporaryDirectory: URL = FileManager.default.temporaryDirectory) {
         let path = bundle.standardizedFileURL.resolvingSymlinksInPath().path
         let identifier = SHA256.hash(data: Data(path.utf8)).map { String(format: "%02x", $0) }.joined()
         file = temporaryDirectory.appendingPathComponent("io.rxlab.ai-grader-relaunch-\(identifier).json")
@@ -34,7 +34,7 @@ struct UpdateLaunch {
         let options: ServiceLaunchOptions
     }
 
-    func stage(_ options: ServiceLaunchOptions, for build: String, now: Date = Date()) throws {
+    package func stage(_ options: ServiceLaunchOptions, for build: String, now: Date = Date()) throws {
         guard options.isCustom else {
             if FileManager.default.fileExists(atPath: file.path) { try FileManager.default.removeItem(at: file) }
             return
@@ -53,7 +53,7 @@ struct UpdateLaunch {
         guard rename(path, file.path) == 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
     }
 
-    func consume(for build: String, arguments: [String], now: Date = Date()) throws -> ServiceLaunchOptions {
+    package func consume(for build: String, arguments: [String], now: Date = Date()) throws -> ServiceLaunchOptions {
         let explicit = ServiceLaunchOptions(arguments: arguments)
         let fm = FileManager.default
         guard fm.fileExists(atPath: file.path) else { return explicit }

@@ -2,11 +2,9 @@ package storage
 
 import (
 	"context"
-	"crypto/rand"
 	"database/sql"
 	"encoding/json"
 	"errors"
-	"math"
 	"reflect"
 	"slices"
 
@@ -14,48 +12,9 @@ import (
 )
 
 func (s *Store) DeleteAnnotation(ctx context.Context, hw grader.Homework, student string, index, position int, expected grader.PDFAnnotation, adjustScore bool) error {
-	return s.transaction(ctx, func(tx *queries) error {
-		if err := checkCurrentHomework(ctx, tx, hw); err != nil {
-			return err
-		}
-		if err := checkStudentDeletion(ctx, tx, hw.GradebookID(), student); err != nil {
-			return err
-		}
-		var gradeID int64
-		var gradeScore, possible float64
-		var raw string
-		err := tx.QueryRowContext(ctx, `SELECT g.id,g.score,q.possible_score,coalesce(g.pdf_annotation,'null')
-			FROM graded_questions g JOIN questions q ON q.id=g.question_id
-			WHERE q.homework_id=? AND q."index"=? AND g.student_id=?`, hw.GradebookID(), index, student).
-			Scan(&gradeID, &gradeScore, &possible, &raw)
-		if err != nil {
-			return err
-		}
-		var marks grader.PDFAnnotations
-		if err := json.Unmarshal([]byte(raw), &marks); err != nil {
-			return err
-		}
-		if position < 0 || position >= len(marks) || !reflect.DeepEqual(expected, marks[position]) {
-			return errors.New("this annotation changed; reopen it to edit")
-		}
-		mark := marks[position]
-		payload, err := json.Marshal(mark)
-		if err != nil {
-			return err
-		}
-		if _, err := tx.ExecContext(ctx, `INSERT INTO deleted_annotations(id,grade_id,annotation,homework_id,student_id,deleted_at)
-			VALUES(?,?,?,?,?,unixepoch())`, rand.Text(), gradeID, string(payload), hw.GradebookID(), student); err != nil {
-			return err
-		}
-		if err := updateAnnotations(ctx, tx.ExecContext, hw.GradebookID(), student, index, slices.Delete(marks, position, position+1)); err != nil {
-			return err
-		}
-		if adjustScore && mark.Deducted != nil {
-			next := math.Round(min(possible, gradeScore+*mark.Deducted)*1e6) / 1e6
-			return updateScore(ctx, tx.ExecContext, hw.GradebookID(), student, index, next)
-		}
-		return nil
-	})
+	edit := AnnotationEdit{StudentID: student, Index: index, Position: position, Expected: &expected, AdjustScore: adjustScore}
+	_, err := s.ApplyAnnotation(ctx, hw, edit, "")
+	return err
 }
 
 func restoreAnnotation(ctx context.Context, tx *queries, id string) (sql.Result, error) {

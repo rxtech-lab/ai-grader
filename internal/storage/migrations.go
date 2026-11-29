@@ -2,6 +2,7 @@ package storage
 
 import (
 	"context"
+	"crypto/rand"
 	"database/sql/driver"
 	"errors"
 	"fmt"
@@ -12,7 +13,7 @@ import (
 	"github.com/sirily11/ai-grader/internal/vault"
 )
 
-const currentVersion = 2
+const currentVersion = 3
 const probeTimeout = 8 * time.Second
 
 type ProbeResult struct {
@@ -44,6 +45,7 @@ var legacyColumns = map[string]string{
 	"usage":             "id homework_id student_id input_tokens output_tokens cache_read_tokens cache_creation_tokens total_cost_usd model created_at",
 }
 var managedColumns = map[string]string{
+	"gradebook_identity": "singleton id", "annotation_receipts": "operation_id fingerprint result",
 	"workspace_specs": "workspace homework_id", "classes": "id name",
 	"class_offerings":  "class_id course_number term year display_name",
 	"student_profiles": "student_id name first_name last_name email", "deleted_students": "student_id name deleted_at",
@@ -409,6 +411,18 @@ func (s *Store) Migrate(ctx context.Context, create bool) (versions []int, err e
 						return nil, fmt.Errorf("migration 2: %w", err)
 					}
 				}
+			}
+		case 3:
+			for _, ddl := range []string{
+				"CREATE TABLE gradebook_identity(singleton INTEGER PRIMARY KEY CHECK(singleton=1), id TEXT NOT NULL)",
+				"CREATE TABLE annotation_receipts(operation_id TEXT PRIMARY KEY, fingerprint TEXT NOT NULL, result TEXT NOT NULL)",
+			} {
+				if _, err = q.ExecContext(ctx, ddl); err != nil {
+					return nil, fmt.Errorf("migration 3: %w", err)
+				}
+			}
+			if _, err = q.ExecContext(ctx, "INSERT INTO gradebook_identity(singleton,id) VALUES(1,?)", rand.Text()); err != nil {
+				return nil, err
 			}
 		}
 		if _, err = q.ExecContext(ctx, "INSERT INTO grader_migrations(version,applied_at) VALUES(?,?)", version, time.Now().Unix()); err != nil {

@@ -1,4 +1,8 @@
-import Foundation
+import XCTest
+@testable import GraderKit
+
+final class UpdateLaunchTests: XCTestCase {
+func testPreservesOptionsOnlyForIntendedBuild() throws {
 
 let fm = FileManager.default
 let dir = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
@@ -27,4 +31,5 @@ try ticket.stage(source, for: "75", now: now)
 expect(try ticket.consume(for: "75", arguments: [], now: now.addingTimeInterval(601)) == empty, "expired settings were accepted")
 try ticket.stage(empty, for: "76")
 expect(!fm.fileExists(atPath: ticket.file.path), "default launch wrote unnecessary state")
-print("Update preserved custom options once, for the intended copy and build.")
+}
+}

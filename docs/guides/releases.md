@@ -23,7 +23,7 @@ Configure these Actions secrets on the source repository.
 | `RELEASE_TOKEN` | Allow semantic-release to create a tag and a published release in this repository and trigger its publication workflow. Authorize the credential for the organization that owns the repository. |
 | `BUILD_CERTIFICATE_BASE64`, `P12_PASSWORD`, `SIGNING_CERTIFICATE_NAME` | Import the Developer ID Application identity into the temporary CI keychain. |
 | `APPLE_ID`, `APPLE_ID_PWD`, `APPLE_TEAM_ID` | Submit builds to Apple's notary service and verify the expected Developer ID team. |
-| `SPARKLE_KEY` | Grader's private Ed25519 update signing key. Commit the corresponding public key in `desktop/SparklePublicKey.txt`. Verification reads this trusted checkout key independently of the downloaded app. |
+| `SPARKLE_KEY` | Grader's private Ed25519 update signing key. Commit the corresponding public key in `macos/SparklePublicKey.txt`. Verification reads this trusted checkout key independently of the downloaded app. |
 
 The publication workflow uses its built-in token to attach assets to the same release, update the private `updates` branch and push the image to GHCR. The runner image is `ghcr.io/rxtech-lab/ai-grader/runner`. On first publication, an organization administrator selects **Public** in its package settings. The source repository’s Actions jobs need write access to the package. Anonymous pulls for both architectures must pass before promotion. [GitHub package visibility](https://docs.github.com/en/packages/learn-github-packages/configuring-a-packages-access-control-and-visibility)
 

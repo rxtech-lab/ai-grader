@@ -7,16 +7,14 @@ import (
 	"database/sql"
 	"encoding/hex"
 	"errors"
-	"fmt"
 	"net/url"
-	"os"
 	"path/filepath"
 	"regexp"
 	"strings"
 	"time"
 
 	"github.com/sirily11/ai-grader/internal/buildinfo"
-	"golang.org/x/sys/unix"
+	"github.com/sirily11/ai-grader/internal/localfs"
 	_ "modernc.org/sqlite"
 )
 
@@ -268,52 +266,7 @@ func (m *Manager) Logs(ctx context.Context, id string, after int64) (Log, error)
 	return result, rows.Err()
 }
 
-func syncDir(path string) error {
-	dir, err := os.Open(path)
-	if err != nil {
-		return err
-	}
-	defer dir.Close()
-	return dir.Sync()
-}
-
-// Open only actual private directories owned by this user.
-func privateDir(path string) error {
-	if err := os.MkdirAll(path, 0700); err != nil {
-		return err
-	}
-	fd, err := unix.Open(path, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
-	if err != nil {
-		return err
-	}
-	defer unix.Close(fd)
-	var stat unix.Stat_t
-	if err := unix.Fstat(fd, &stat); err != nil {
-		return err
-	}
-	if int(stat.Uid) != os.Getuid() {
-		return errors.New("sandbox directory belongs to another OS user")
-	}
-	if err := unix.Fchmod(fd, 0700); err != nil {
-		return err
-	}
-	return syncDir(filepath.Dir(path))
-}
-
-func installationLock(dir string) (*os.File, error) {
-	if err := privateDir(dir); err != nil {
-		return nil, err
-	}
-	lock, err := os.OpenFile(filepath.Join(dir, "owner.lock"), os.O_CREATE|os.O_RDWR|unix.O_NOFOLLOW, 0600)
-	if err != nil {
-		return nil, err
-	}
-	if err := unix.Flock(int(lock.Fd()), unix.LOCK_EX|unix.LOCK_NB); err != nil {
-		lock.Close()
-		return nil, fmt.Errorf("another Grader service owns this installation or its lock is unavailable: %w", err)
-	}
-	return lock, nil
-}
+func syncDir(path string) error { return localfs.SyncDirectory(path) }
 
 func openCatalog(dir string) (*sql.DB, error) {
 	success := false
@@ -321,14 +274,14 @@ func openCatalog(dir string) (*sql.DB, error) {
 		return nil, err
 	}
 	p := filepath.Join(dir, "catalog.sqlite")
-	f, err := os.OpenFile(p, os.O_CREATE|os.O_RDWR|unix.O_NOFOLLOW, 0600)
+	f, err := openCatalogFile(p)
 	if err != nil {
 		return nil, err
 	}
 	if err := f.Close(); err != nil {
 		return nil, err
 	}
-	db, err := sql.Open("sqlite", (&url.URL{Scheme: "file", Path: p, RawQuery: "_pragma=synchronous(FULL)&_pragma=fullfsync(ON)&_pragma=foreign_keys(ON)"}).String())
+	db, err := sql.Open("sqlite", (&url.URL{Scheme: "file", Path: filepath.ToSlash(p), RawQuery: "_pragma=synchronous(FULL)&_pragma=fullfsync(ON)&_pragma=foreign_keys(ON)"}).String())
 	if err != nil {
 		return nil, err
 	}
