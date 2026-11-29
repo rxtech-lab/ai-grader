@@ -18,6 +18,8 @@ final class Desktop: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKSc
     private var stopping = false
     private var updateAvailable = false
     private var lastUpdateCheck = Date.distantPast
+    private let updateLaunch = UpdateLaunch(bundle: Bundle.main.bundleURL)
+    private var launchOptions = ServiceLaunchOptions(arguments: [])
     #if canImport(Sparkle)
     private var updater: SPUStandardUpdaterController?
     #endif
@@ -41,12 +43,11 @@ final class Desktop: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKSc
         guard let path = Bundle.main.url(forAuxiliaryExecutable: "grader-service") else {
             throw CocoaError(.fileNoSuchFile)
         }
-        let args = ProcessInfo.processInfo.arguments
-        var address = "127.0.0.1:0"
-        if let i = args.firstIndex(of: "--addr"), args.indices.contains(i+1) { address = args[i+1] }
+        let build = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? ""
+        launchOptions = try updateLaunch.consume(for: build, arguments: ProcessInfo.processInfo.arguments)
         p.executableURL = path
-        var flags = ["--addr", address, "--no-open"]
-        if let i = args.firstIndex(of: "--data-dir"), args.indices.contains(i+1) { flags += ["--data-dir", args[i+1]] }
+        var flags = ["--addr", launchOptions.address ?? "127.0.0.1:0", "--no-open"]
+        if let directory = launchOptions.directory { flags += ["--data-dir", directory] }
         p.arguments = flags
         if FileManager.default.currentDirectoryPath == "/" {
             let support = try FileManager.default.url(for: .applicationSupportDirectory, in: .userDomainMask, appropriateFor: nil, create: true)
@@ -132,6 +133,12 @@ final class Desktop: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKSc
 
     func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction,
                  decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
+        if navigationAction.navigationType == .linkActivated, navigationAction.targetFrame == nil,
+           navigationAction.sourceFrame.isMainFrame, sameOrigin(navigationAction.sourceFrame.request.url),
+           let url = navigationAction.request.url, let scheme = url.scheme, ["https", "http"].contains(scheme),
+           url.host != nil, url.user == nil, url.password == nil, !sameOrigin(url) {
+            NSWorkspace.shared.open(url)
+        }
         decisionHandler(sameOrigin(navigationAction.request.url) ? .allow : .cancel)
     }
 
@@ -203,7 +210,14 @@ extension Desktop: SPUUpdaterDelegate {
     func updater(_ updater: SPUUpdater, didAbortWithError error: Error) { updateAvailable = false }
     func updater(_ updater: SPUUpdater, shouldPostponeRelaunchForUpdate item: SUAppcastItem,
                  untilInvokingBlock installHandler: @escaping () -> Void) -> Bool {
-        waitForGrading(installHandler)
+        waitForGrading {
+            do {
+                try self.updateLaunch.stage(self.launchOptions, for: item.versionString)
+                installHandler()
+            } catch {
+                self.fail("Could not preserve the launch settings for this update. \(error.localizedDescription)")
+            }
+        }
         return true
     }
     private func waitForGrading(_ install: @escaping () -> Void) {

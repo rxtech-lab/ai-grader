@@ -56,6 +56,8 @@ jobs:
           SPARKLE_DIR: ${{ runner.temp }}/sparkle
           APP_OUT: ${{ runner.temp }}/AI Grader.app
         run: |
+          xcrun swiftc desktop/UpdateLaunch.swift desktop/tests/main.swift -o "$RUNNER_TEMP/test-update-launch"
+          "$RUNNER_TEMP/test-update-launch"
           scripts/release/fetch-sparkle.sh "$SPARKLE_DIR"
           python3 -B scripts/release/test-gate.py
           make desktop ARCHS='arm64 x86_64'
