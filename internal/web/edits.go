@@ -84,7 +84,7 @@ func (s *Server) saveScore(r *http.Request, in struct {
 }
 
 // saveAnnotation adds (position -1), replaces or deletes (nil annotation) one
-// PDF mark. A mark's deduction is independent of the question score unless
+// mark. A mark's deduction is independent of the question score unless
 // adjustScore asks to apply the change in deduction to the score as well.
 func (s *Server) saveAnnotation(r *http.Request, in struct {
 	StudentID   string                `json:"studentId"`
@@ -116,6 +116,18 @@ func (s *Server) saveAnnotation(r *http.Request, in struct {
 		(pos >= 0 && in.Expected != nil && !reflect.DeepEqual(marks[pos], *in.Expected)) {
 		return nil, httpError(http.StatusConflict, "this annotation changed; reopen it to edit")
 	}
+	if in.Annotation == nil {
+		if err := s.confirmDelete(r); err != nil {
+			return nil, err
+		}
+		if in.Expected == nil {
+			return nil, httpError(http.StatusConflict, "reopen this annotation before deleting it")
+		}
+		if err := s.db.DeleteAnnotation(r.Context(), hw, in.StudentID, in.Index, pos, *in.Expected, in.AdjustScore); err != nil {
+			return nil, err
+		}
+		return nil, sess.reload(r.Context())
+	}
 	if a := in.Annotation; a != nil {
 		a.Note, a.Part = strings.TrimSpace(a.Note), strings.TrimSpace(a.Part)
 		if a.Bounds != nil && !a.Bounds.Valid() {
@@ -130,9 +142,9 @@ func (s *Server) saveAnnotation(r *http.Request, in struct {
 			}
 		}
 		if rw.Submission < 0 {
-			return nil, errors.New("choose the submissions folder to annotate this student's PDF")
+			return nil, errors.New("choose the submissions folder to annotate this student's files")
 		}
-		if err := files.CheckPage(r.Context(), rw.Submission, a); err != nil {
+		if err := files.CheckAnnotation(r.Context(), rw.Submission, a); err != nil {
 			return nil, err
 		}
 	}
@@ -146,9 +158,6 @@ func (s *Server) saveAnnotation(r *http.Request, in struct {
 	switch {
 	case pos == -1:
 		marks = append(marks, *in.Annotation)
-	case in.Annotation == nil:
-		before = deducted(&marks[pos])
-		marks = slices.Delete(marks, pos, pos+1)
 	default:
 		before = deducted(&marks[pos])
 		marks[pos] = *in.Annotation

@@ -1,9 +1,11 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Alert, Box, CircularProgress, Paper } from "@mui/material";
 import Markdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { errorText } from "../api/client";
 import type { SubmissionFile } from "../api/types";
+import { markTitle, type Mark } from "./annotations";
+import type { Focus } from "./SubmissionViewer";
 
 const monospace = "ui-monospace, SFMono-Regular, Menlo, monospace";
 const markdownOrigin = "https://submission.invalid";
@@ -12,25 +14,52 @@ export function previewWidth(zoom: number) {
   return `min(${900 * zoom}px, ${100 * zoom}%)`;
 }
 
-export function TextPreview({ base, file, files, zoom }: {
-  base: string; file: SubmissionFile; files: SubmissionFile[]; zoom: number;
+export function isMarkdown(file: string) {
+  return /\.(?:md|markdown)$/i.test(file);
+}
+
+export function TextPreview({ base, file, files, zoom, markdown, marks, selecting, focus, onMark, onSelect }: {
+  base: string; file: SubmissionFile; files: SubmissionFile[]; zoom: number; markdown: boolean;
+  marks: Mark[]; selecting: boolean; focus: Focus | null;
+  onMark?: (mark: Mark) => void; onSelect: (start: number, quote: string) => void;
 }) {
-  const url = `${base}/${file.id}`;
+  const url = `${base}/${file.id}/text`;
   const [text, setText] = useState<string | null>(null);
   const [error, setError] = useState("");
+  const source = useRef<HTMLPreElement>(null);
   useEffect(() => {
     const controller = new AbortController();
     fetch(url, { signal: controller.signal }).then(async (res) => {
-      if (!res.ok) throw new Error(`Preview unavailable (HTTP ${res.status})`);
+      if (!res.ok) throw new Error((await res.text()).trim() || `Preview unavailable (HTTP ${res.status})`);
       setText(await res.text());
     }).catch((e) => { if (!controller.signal.aborted) setError(errorText(e)); });
     return () => controller.abort();
   }, [url]);
+  useEffect(() => {
+    if (focus?.textStart != null) {
+      source.current?.querySelector(`[data-mark-start~="${focus.textStart}"]`)?.scrollIntoView({ behavior: "smooth", block: "center" });
+    }
+  }, [focus, text, markdown]);
 
   if (error) return <Alert severity="error" sx={{ m: 3 }}>{error}</Alert>;
   if (text === null) return <Box sx={{ display: "grid", placeItems: "center", py: 10 }}><CircularProgress /></Box>;
 
-  const markdown = /\.(?:md|markdown)$/i.test(file.key);
+  const selectText = () => {
+    const pre = source.current;
+    const selection = window.getSelection();
+    if (!selecting || !pre || !selection?.rangeCount || selection.isCollapsed) return;
+    const range = selection.getRangeAt(0);
+    if (!pre.contains(range.startContainer) || !pre.contains(range.endContainer)) return;
+    const prefix = range.cloneRange();
+    prefix.selectNodeContents(pre);
+    prefix.setEnd(range.startContainer, range.startOffset);
+    const start = prefix.toString().length;
+    const raw = range.toString();
+    const quote = raw.trim();
+    if (!quote) return;
+    selection.removeAllRanges();
+    onSelect(start + raw.length - raw.trimStart().length, quote);
+  };
   const resolveAttachment = (target: string) => {
     try {
       const source = file.key.split("/").map(encodeURIComponent).join("/");
@@ -77,9 +106,43 @@ export function TextPreview({ base, file, files, zoom }: {
             }}>{text}</Markdown>
           </Box>
         ) : (
-          <Box component="pre" sx={{ m: 0, fontFamily: monospace, fontSize: "inherit", whiteSpace: "pre-wrap", tabSize: 4 }}>{text}</Box>
+          <Box component="pre" ref={source} onPointerUp={() => selectText()} tabIndex={selecting ? 0 : undefined}
+            onKeyUp={(e) => { if (e.key === "Enter") selectText(); }}
+            sx={{ m: 0, fontFamily: file.kind === "document" ? "inherit" : monospace, fontSize: "inherit", whiteSpace: "pre-wrap", tabSize: 4,
+              cursor: selecting ? "text" : undefined }}>
+            {highlightedText(text, marks, focus, selecting ? undefined : onMark)}
+          </Box>
         )}
       </Paper>
     </Box>
   );
+}
+
+function highlightedText(text: string, marks: Mark[], focus: Focus | null, onMark?: (mark: Mark) => void) {
+  const ranges = marks.flatMap((mark) => {
+    const { textStart: start, quote } = mark.mark;
+    if (start == null || !quote || text.slice(start, start + quote.length) !== quote) return [];
+    return [{ start, end: start + quote.length, mark }];
+  });
+  if (ranges.length === 0) return text;
+  // Split at every boundary so intersecting marks preserve the selectable source text.
+  const edges = [...new Set([0, text.length, ...ranges.flatMap(({ start, end }) => [start, end])])].sort((a, b) => a - b);
+  return edges.slice(0, -1).map((start, i) => {
+    const content = text.slice(start, edges[i + 1]);
+    const covering = ranges.filter((r) => r.start <= start && r.end > start);
+    if (covering.length === 0) return <span key={start}>{content}</span>;
+    const editable = onMark && covering.find(({ mark }) => !mark.pending);
+    const focused = covering.some((r) => r.start === focus?.textStart);
+    return (
+      <Box component="mark" key={start} data-mark-start={covering.map((r) => r.start).join(" ")}
+        title={covering.map(({ mark }) => [markTitle(mark), mark.mark.note].filter(Boolean).join(" — ")).join("\n")}
+        role={editable ? "button" : undefined} tabIndex={editable ? 0 : undefined}
+        onClick={editable ? () => onMark(editable.mark) : undefined}
+        onKeyDown={editable ? (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); onMark(editable.mark); } } : undefined}
+        sx={{ color: "inherit", bgcolor: covering.some(({ mark }) => (mark.mark.deducted ?? 0) > 0) ? "#ffe0a3" : "#c8edd9",
+          outline: focused ? "2px solid #2757c6" : undefined, borderRadius: 0.5, cursor: editable ? "pointer" : "inherit" }}>
+        {content}
+      </Box>
+    );
+  });
 }

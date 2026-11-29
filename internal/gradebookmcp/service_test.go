@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"net"
 	"net/http"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -38,7 +39,7 @@ func TestMCPGradebookOverHTTP(t *testing.T) {
 	}
 	defer session.Close()
 	tools, err := session.ListTools(ctx, nil)
-	if err != nil || len(tools.Tools) != 13 {
+	if err != nil || len(tools.Tools) != 15 {
 		t.Fatalf("tools = %#v, err = %v", tools, err)
 	}
 	call := func(name string, args map[string]any, wantError bool) *mcp.CallToolResult {
@@ -122,11 +123,31 @@ func TestMCPGradebookOverHTTP(t *testing.T) {
 	spec.Questions[0].Title = "Changed question"
 	call("update_homework", map[string]any{"classId": fall, "homeworkId": "hw1", "spec": spec}, true)
 	call("get_homework_grades", map[string]any{"homeworkId": "hw1"}, true)
-	call("delete_class", map[string]any{"classId": fall}, true)
-	call("delete_homework", key, false)
+	confirmDelete := func(tool string, target map[string]any, stillAvailable func()) {
+		t.Helper()
+		var preview deleteResult
+		decodeOutput(t, call(tool, target, false).StructuredContent, &preview)
+		if preview.Deleted || preview.Confirmation == "" {
+			t.Fatalf("first call should request confirmation: %+v", preview)
+		}
+		stillAvailable()
+		target["confirmation"] = preview.Confirmation
+		var deleted deleteResult
+		decodeOutput(t, call(tool, target, false).StructuredContent, &deleted)
+		if !deleted.Deleted {
+			t.Fatalf("item was not recycled: %+v", deleted)
+		}
+		delete(target, "confirmation")
+	}
+	classTarget := map[string]any{"classId": fall}
+	confirmDelete("delete_class", classTarget, func() { call("get_homework_grades", key, false) })
 	call("get_homework_grades", key, true)
-	call("delete_class", map[string]any{"classId": fall}, true)
-	call("delete_class", map[string]any{"classId": createClass("Summer")}, false)
+	call("list_recycle_bin", map[string]any{}, false)
+	call("restore_recycled_item", map[string]any{"kind": "class", "id": strconv.FormatInt(fall, 10)}, false)
+	confirmDelete("delete_homework", key, func() { call("get_homework_grades", key, false) })
+	call("get_homework_grades", key, true)
+	call("restore_recycled_item", map[string]any{"kind": "homework", "id": stored.GradebookID()}, false)
+	call("get_homework_grades", key, false)
 	call("list_homeworks", map[string]any{}, false)
 
 	occupied := loopbackListener(t)

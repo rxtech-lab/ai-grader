@@ -10,6 +10,7 @@ import { useNavigate } from "react-router-dom";
 import { api, errorText } from "../api/client";
 import type { ClassInfo, Homework } from "../api/types";
 import { EmptyState, Page, PageHeader, Reveal } from "../components/AppShell";
+import { HomeworkCard } from "../components/HomeworkCard";
 import { ClassDialog } from "../components/ClassDialog";
 import { useFeedback } from "../components/Feedback";
 
@@ -71,12 +72,12 @@ export function ClassesPage() {
           <Box sx={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(260px, 1fr))", gap: 1.5 }}>
             {data.legacy.map((hw, i) => (
               <Reveal key={hw.id} index={i}>
-                <Card>
-                  <CardActionArea onClick={() => navigate(`/classes/0/homeworks/${encodeURIComponent(hw.id)}`)} sx={{ p: 2 }}>
+                <HomeworkCard classId={0} homework={hw} onChanged={load}>
+                  <CardActionArea onClick={() => navigate(`/classes/0/homeworks/${encodeURIComponent(hw.id)}`)} sx={{ p: 2, pr: 6 }}>
                     <Typography sx={{ fontWeight: 600 }}>{hw.name}</Typography>
                     <Typography variant="body2" color="text.secondary">{hw.id} · {hw.totalPoints} points</Typography>
                   </CardActionArea>
-                </Card>
+                </HomeworkCard>
               </Reveal>
             ))}
           </Box>

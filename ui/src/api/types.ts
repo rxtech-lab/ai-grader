@@ -58,6 +58,7 @@ export interface Annotation {
   note?: string;
   part?: string;
   quote?: string;
+  textStart?: number;
   bounds?: Bounds;
   deducted?: number;
 }
@@ -228,4 +229,12 @@ export type ChatAgent = "codex" | "claude";
 export interface ChatSelection {
   agent: ChatAgent;
   model: string;
+}
+
+export interface RecycledItem {
+  kind: "class" | "homework" | "student" | "annotation";
+  id: string;
+  name: string;
+  parent?: string;
+  deletedAt?: number;
 }

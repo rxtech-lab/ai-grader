@@ -39,6 +39,7 @@ CREATE TABLE IF NOT EXISTS `homeworks` (
 	`spec` text NOT NULL,
 	`display_title` text,
 	`is_deleted` integer NOT NULL DEFAULT 0,
+	deleted_at INTEGER,
 	`created_at` integer DEFAULT (unixepoch()) NOT NULL
 );
 
@@ -82,7 +83,8 @@ CREATE UNIQUE INDEX IF NOT EXISTS `usage_student_homework` ON `usage` (`student_
 
 CREATE TABLE IF NOT EXISTS classes (
 	id INTEGER PRIMARY KEY,
-	name TEXT NOT NULL COLLATE NOCASE UNIQUE
+	name TEXT NOT NULL COLLATE NOCASE UNIQUE,
+	deleted_at INTEGER
 );
 
 CREATE TABLE IF NOT EXISTS class_offerings (
@@ -100,6 +102,12 @@ CREATE TABLE IF NOT EXISTS student_profiles (
 	first_name TEXT NOT NULL,
 	last_name TEXT NOT NULL,
 	email TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS deleted_students (
+	student_id TEXT PRIMARY KEY,
+	name TEXT NOT NULL,
+	deleted_at INTEGER NOT NULL
 );
 
 CREATE TABLE IF NOT EXISTS student_id_redirects (
@@ -149,4 +157,13 @@ CREATE TABLE IF NOT EXISTS saved_exports (
 	id INTEGER PRIMARY KEY,
 	name TEXT NOT NULL COLLATE NOCASE UNIQUE,
 	plan TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS deleted_annotations (
+	id TEXT PRIMARY KEY,
+	grade_id INTEGER NOT NULL,
+	annotation TEXT NOT NULL,
+	homework_id TEXT NOT NULL,
+	student_id TEXT NOT NULL,
+	deleted_at INTEGER NOT NULL
 );

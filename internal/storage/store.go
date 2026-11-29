@@ -87,7 +87,7 @@ func Open(ctx context.Context, path, token string) (*Store, error) {
 				return err
 			}
 		}
-		if err := migrateHomeworkRecords(ctx, tx); err != nil {
+		if err := migrateRecycleBin(ctx, tx); err != nil {
 			return err
 		}
 		var hasAnnotation bool
@@ -432,8 +432,7 @@ func checkCurrentHomework(ctx context.Context, tx *sql.Tx, hw grader.Homework) e
 	var raw string
 	var deleted bool
 	var classID int64
-	if err := tx.QueryRowContext(ctx, `SELECT h.spec,h.is_deleted,coalesce(c.class_id,0) FROM homeworks h
-		LEFT JOIN homework_classes c ON c.homework_id=h.id WHERE h.id=?`, hw.GradebookID()).Scan(&raw, &deleted, &classID); err != nil {
+	if err := tx.QueryRowContext(ctx, `SELECT h.spec,NOT (`+activeHomework+`),coalesce(c.class_id,0) FROM homeworks h `+homeworkClassJoins+` WHERE h.id=?`, hw.GradebookID()).Scan(&raw, &deleted, &classID); err != nil {
 		return err
 	}
 	if deleted {
@@ -472,6 +471,9 @@ func (s *Store) Save(ctx context.Context, hw grader.Homework, student grader.Stu
 		if err := checkCurrentHomework(ctx, tx, hw); err != nil {
 			return err
 		}
+		if err := checkStudentDeletion(ctx, tx, hw.GradebookID(), student.ID); err != nil {
+			return err
+		}
 		var group string
 		err = tx.QueryRowContext(ctx, "SELECT filename FROM group_submission_members WHERE homework_id=? AND student_id=?", hw.GradebookID(), student.ID).Scan(&group)
 		if err == nil {
@@ -503,6 +505,9 @@ func (s *Store) SaveQuestionGrade(ctx context.Context, hw grader.Homework, stude
 			return err
 		}
 		if err := checkCurrentHomework(ctx, tx, hw); err != nil {
+			return err
+		}
+		if err := checkStudentDeletion(ctx, tx, hw.GradebookID(), student.ID); err != nil {
 			return err
 		}
 		var group string
@@ -568,14 +573,14 @@ func saveUsage(ctx context.Context, tx *sql.Tx, hwID, studentID string, u grader
 func (s *Store) Homeworks(ctx context.Context) (result []grader.Homework, err error) {
 	defer s.redact(&err)
 	return readHomeworks(ctx, s.db, `SELECT `+homeworkColumns+` FROM homeworks h `+homeworkClassJoins+`
-		WHERE h.is_deleted=0 ORDER BY coalesce(h.display_title,h.title) COLLATE NOCASE,h.id`)
+		WHERE `+activeHomework+` ORDER BY coalesce(h.display_title,h.title) COLLATE NOCASE,h.id`)
 }
 
 func (s *Store) WorkspaceSpecs(ctx context.Context, workspace string) (result []grader.Homework, err error) {
 	defer s.redact(&err)
 	return readHomeworks(ctx, s.db, `SELECT `+homeworkColumns+` FROM workspace_specs w
 		JOIN homeworks h ON h.id=w.homework_id `+homeworkClassJoins+`
-		WHERE w.workspace=? AND h.is_deleted=0 ORDER BY h.title COLLATE NOCASE,h.id`, workspace)
+		WHERE w.workspace=? AND `+activeHomework+` ORDER BY h.title COLLATE NOCASE,h.id`, workspace)
 }
 
 func readHomeworks(ctx context.Context, db reader, query string, args ...any) (result []grader.Homework, err error) {
@@ -641,16 +646,29 @@ func readRecords(ctx context.Context, db reader, hwID, studentID string) (result
 			coalesce(u.cache_read_tokens,0),coalesce(u.cache_creation_tokens,0),coalesce(u.total_cost_usd,0), coalesce(marked.completed,0)>0 AND marked.completed=(SELECT count(*) FROM q),u.id IS NOT NULL,
 			coalesce(gm.submission_key,''),coalesce(gm.filename,''),coalesce(gm.evidence,'')
 		FROM roster JOIN students s USING(student_id)
-			JOIN homeworks h ON h.id=? AND h.is_deleted=0
+			JOIN homeworks h ON h.id=? `+homeworkClassJoins+`
 			LEFT JOIN homework_roster_matches match ON match.homework_id=? AND match.student_id=s.student_id
 			LEFT JOIN class_members member ON member.class_id=match.class_id AND member.position=match.position
 			LEFT JOIN student_id_redirects redirect ON redirect.previous_id=s.student_id
 			LEFT JOIN student_profiles profile ON profile.student_id=coalesce(nullif(member.student_id,''),redirect.student_id,s.student_id)
 			LEFT JOIN marked ON marked.student_id=s.student_id
 			LEFT JOIN homework_feedback f ON f.student_id=s.student_id AND f.homework_id=?
-			LEFT JOIN usage u ON u.student_id=s.student_id AND u.homework_id=?
 			LEFT JOIN group_submission_members gm ON gm.student_id=s.student_id AND gm.homework_id=?
-		WHERE (?='' OR coalesce(nullif(member.student_id,''),redirect.student_id,s.student_id)=?)
+			LEFT JOIN usage u ON u.homework_id=? AND u.id=coalesce(
+				(SELECT own.id FROM usage own WHERE own.homework_id=h.id AND own.student_id=s.student_id),
+				(SELECT max(donor.id) FROM usage donor JOIN group_submission_members shared
+					ON shared.homework_id=donor.homework_id AND shared.student_id=donor.student_id
+					WHERE donor.homework_id=h.id AND shared.submission_key=gm.submission_key
+					AND `+studentInBin("h.id", "donor.student_id")+`
+					AND s.student_id=(SELECT min(peer.student_id) FROM group_submission_members peer
+						WHERE peer.homework_id=h.id AND peer.submission_key=gm.submission_key
+						AND NOT (`+studentInBin("h.id", "peer.student_id")+`))
+					AND NOT EXISTS (SELECT 1 FROM usage used JOIN group_submission_members peer
+						ON peer.homework_id=used.homework_id AND peer.student_id=used.student_id
+						WHERE used.homework_id=h.id AND peer.submission_key=gm.submission_key
+						AND NOT (`+studentInBin("h.id", "used.student_id")+`))))
+		WHERE `+activeHomework+` AND NOT (`+studentInBin("h.id", "s.student_id")+`)
+			AND (?='' OR coalesce(nullif(member.student_id,''),redirect.student_id,s.student_id)=?)
 		ORDER BY display_name COLLATE NOCASE,s.student_id,marked.idx`, hwID, hwID, hwID, hwID, hwID, hwID, hwID, hwID, studentID, studentID)
 	if err != nil {
 		return nil, err
@@ -707,7 +725,8 @@ func updateScore(ctx context.Context, exec gradeExec, hwID, studentID string, in
 	}
 	result, err := exec(ctx, `UPDATE graded_questions SET score=?,graded_at=unixepoch()
 		WHERE student_id=? AND question_id IN (SELECT q.id FROM questions q JOIN homeworks h ON h.id=q.homework_id
-			WHERE h.id=? AND h.is_deleted=0 AND q."index"=? AND q.possible_score>=?)`,
+			`+homeworkClassJoins+` WHERE h.id=? AND `+activeHomework+` AND q."index"=? AND q.possible_score>=?
+			AND NOT (`+studentInBin("h.id", "graded_questions.student_id")+`))`,
 		score, studentID, hwID, index, score)
 	if err != nil {
 		return err
@@ -745,7 +764,8 @@ func updateAnnotations(ctx context.Context, exec gradeExec, hwID, studentID stri
 	row, err := exec(ctx, `UPDATE graded_questions AS g SET pdf_annotation=nullif(?,'null')
 		WHERE g.student_id=? AND (g.graded_at IS NOT NULL OR g.score<>0 OR coalesce(g.feedback,'')<>'')
 		AND g.question_id IN (SELECT q.id FROM questions q JOIN homeworks h ON h.id=q.homework_id
-		WHERE h.id=? AND h.is_deleted=0 AND q."index"=?)`, string(data), studentID, hwID, index)
+		`+homeworkClassJoins+` WHERE h.id=? AND `+activeHomework+` AND q."index"=?
+		AND NOT (`+studentInBin("h.id", "g.student_id")+`))`, string(data), studentID, hwID, index)
 	if err != nil {
 		return err
 	}

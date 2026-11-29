@@ -4,7 +4,7 @@ import {
   DialogTitle, Paper, Snackbar, Typography,
 } from "@mui/material";
 import { AnimatePresence, motion } from "motion/react";
-import { errorText } from "../api/client";
+import { api as client, errorText } from "../api/client";
 
 interface ConfirmOptions {
   title: string;
@@ -24,6 +24,7 @@ interface FeedbackApi {
   /** Shows a status overlay while work runs, then a toast with the outcome. */
   run: <T>(label: string, work: () => Promise<T>, success?: string | ((value: T) => string)) => Promise<T | undefined>;
   toast: (text: string, severity?: Toast["severity"]) => void;
+  confirmDelete: (path: string, name: string, message?: string) => Promise<string | undefined>;
   confirm: (options: ConfirmOptions) => Promise<boolean>;
 }
 
@@ -64,7 +65,19 @@ export function FeedbackProvider({ children }: { children: ReactNode }) {
   }, [showToast]);
 
   const confirm = useCallback((options: ConfirmOptions) => new Promise<boolean>((resolve) => setDialog({ ...options, resolve })), []);
-  const api = useMemo(() => ({ run, toast: showToast, confirm }), [run, showToast, confirm]);
+  const confirmDelete = useCallback(async (path: string, name: string, message?: string) => {
+    if (!(await confirm({ title: `Delete ${name}?`, message, confirm: "Continue", destructive: true }))) return;
+    const challenge = await run("Preparing deletion…", () => client.beginDelete(path));
+    if (!challenge) return;
+    const confirmed = await confirm({
+      title: "Move to Recycle Bin?",
+      message: `${name} can be restored from the Recycle Bin.`,
+      confirm: "Move to Recycle Bin",
+      destructive: true,
+    });
+    if (confirmed) return challenge.confirmation;
+  }, [confirm, run]);
+  const api = useMemo(() => ({ run, toast: showToast, confirm, confirmDelete }), [run, showToast, confirm, confirmDelete]);
   const close = (ok: boolean) => {
     dialog?.resolve(ok);
     setDialog(null);
@@ -91,7 +104,7 @@ export function FeedbackProvider({ children }: { children: ReactNode }) {
           {toast?.text}
         </Alert>
       </Snackbar>
-      <Dialog open={!!dialog} onClose={() => close(false)} maxWidth="xs" fullWidth>
+      <Dialog key={dialog?.title} open={!!dialog} onClose={() => close(false)} maxWidth="xs" fullWidth>
         <DialogTitle>{dialog?.title}</DialogTitle>
         {dialog?.message && (
           <DialogContent>
@@ -99,8 +112,8 @@ export function FeedbackProvider({ children }: { children: ReactNode }) {
           </DialogContent>
         )}
         <DialogActions sx={{ px: 3, pb: 2.5 }}>
-          <Button onClick={() => close(false)}>{dialog?.cancel ?? "Cancel"}</Button>
-          <Button variant="contained" color={dialog?.destructive ? "error" : "primary"} onClick={() => close(true)} autoFocus>
+          <Button onClick={() => close(false)} autoFocus={dialog?.destructive}>{dialog?.cancel ?? "Cancel"}</Button>
+          <Button variant="contained" color={dialog?.destructive ? "error" : "primary"} onClick={() => close(true)} autoFocus={!dialog?.destructive}>
             {dialog?.confirm ?? "Confirm"}
           </Button>
         </DialogActions>

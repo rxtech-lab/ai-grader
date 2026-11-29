@@ -198,13 +198,14 @@ func (a *PDFAnnotations) UnmarshalJSON(data []byte) error {
 }
 
 type PDFAnnotation struct {
-	File     string     `json:"file"`
-	Page     int        `json:"page"`
-	Note     string     `json:"note,omitempty"`
-	Part     string     `json:"part,omitempty"` // Printed rubric or answer label, e.g. "(b)(ii)".
-	Quote    string     `json:"quote,omitempty"`
-	Bounds   *PDFBounds `json:"bounds,omitempty"`
-	Deducted *float64   `json:"deducted,omitempty"` // Omitted when the rubric has no separate point allocation.
+	File      string     `json:"file"`
+	Page      int        `json:"page"`
+	Note      string     `json:"note,omitempty"`
+	Part      string     `json:"part,omitempty"` // Printed rubric or answer label, e.g. "(b)(ii)".
+	Quote     string     `json:"quote,omitempty"`
+	TextStart *int       `json:"textStart,omitempty"` // UTF-16 offset in the extracted or plain text.
+	Bounds    *PDFBounds `json:"bounds,omitempty"`
+	Deducted  *float64   `json:"deducted,omitempty"` // Omitted when the rubric has no separate point allocation.
 }
 
 // PDFBounds uses fractions of the displayed crop box, measured from the top left.

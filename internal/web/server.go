@@ -17,6 +17,7 @@ import (
 	"sync"
 
 	"github.com/sirily11/ai-grader/internal/agent"
+	"github.com/sirily11/ai-grader/internal/confirmation"
 	"github.com/sirily11/ai-grader/internal/gradebookmcp"
 	"github.com/sirily11/ai-grader/internal/storage"
 )
@@ -48,6 +49,7 @@ type Server struct {
 	mu        sync.Mutex // Guards sessions. Acquire before a session's mutex.
 	sessions  map[string]*session
 	downloads sync.Map // One-time export tickets, keyed by a random token.
+	deletions confirmation.Deletions
 
 	settingsMu  sync.Mutex // Leaf lock for grading settings.
 	model       string

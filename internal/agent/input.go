@@ -2,7 +2,6 @@ package agent
 
 import (
 	"archive/zip"
-	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -13,7 +12,6 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
-	"unicode/utf8"
 
 	"github.com/sirily11/ai-grader/internal/grader"
 	handin "github.com/sirily11/ai-grader/internal/input"
@@ -30,11 +28,11 @@ const (
 )
 
 type input struct {
-	Type    string `json:"type"`
-	Text    string `json:"text,omitempty"`
-	Path    string `json:"path,omitempty"`
-	pdfFile string // Submission evidence only; never serialized into protocol inputs.
-	pdf     *pdfEvidence
+	Type   string `json:"type"`
+	Text   string `json:"text,omitempty"`
+	Path   string `json:"path,omitempty"`
+	file   string // Submission evidence only; never serialized into protocol inputs.
+	source annotationSource
 }
 
 type attachments struct {
@@ -155,7 +153,8 @@ func (a *attachments) add(name string, r io.Reader) error {
 		if handin.IsDocument(name) {
 			return a.addDocument(name, data)
 		}
-		if !utf8.Valid(data) || bytes.IndexByte(data, 0) >= 0 {
+		content, ok := handin.PlainText(data)
+		if !ok {
 			a.unreadable = append(a.unreadable, name)
 			return nil
 		}
@@ -163,7 +162,7 @@ func (a *attachments) add(name string, r io.Reader) error {
 		if a.textLeft < 0 {
 			return errors.New("submission exceeds the 1 MiB text limit")
 		}
-		a.parts = append(a.parts, input{Type: "text", Text: fmt.Sprintf("%s %q:\n%s", a.label, name, data)})
+		a.addText(name, "", content, handin.IsText(name))
 		return nil
 	}
 }
@@ -180,13 +179,21 @@ func (a *attachments) addDocument(name string, data []byte) error {
 	if a.textLeft < 0 {
 		return errors.New("submission exceeds the 1 MiB text limit")
 	}
-	a.parts = append(a.parts, input{Type: "text", Text: fmt.Sprintf("%s %q (text extracted from the document):\n%s", a.label, name, text)})
+	a.addText(name, " (text extracted from the document)", text, true)
 	for _, img := range handin.DocumentImages(name, data, a.pagesLeft) {
 		if err := a.addImages(name+"/"+img.Name, img.Ext, img.Data); err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+func (a *attachments) addText(name, caption, text string, annotatable bool) {
+	part := input{Type: "text", Text: fmt.Sprintf("%s %q%s:\n%s", a.label, name, caption, text)}
+	if annotatable && text != "" && a.label == "Submission file" {
+		part.file, part.source.text = name, text
+	}
+	a.parts = append(a.parts, part)
 }
 
 func (a *attachments) addImages(label, ext string, data []byte) error {
@@ -237,7 +244,7 @@ func (a *attachments) addImages(label, ext string, data []byte) error {
 	}
 	part := input{Type: "text", Text: caption}
 	if ext == ".pdf" && a.label == "Submission file" {
-		part.pdfFile, part.pdf = label, &pdfEvidence{source: name, images: images, pages: map[int][]pdfWord{}}
+		part.file, part.source.pdf = label, &pdfEvidence{source: name, images: images, pages: map[int][]pdfWord{}}
 	}
 	a.parts = append(a.parts, part)
 	for _, img := range images {

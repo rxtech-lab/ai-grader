@@ -1,26 +1,33 @@
-import { useMemo, useState } from "react";
+import { useMemo, useState, type MouseEvent, type KeyboardEvent } from "react";
 import {
-  Box, Checkbox, Chip, CircularProgress, IconButton, ListItemButton, Stack, ToggleButton, ToggleButtonGroup, Tooltip, Typography,
+  Box, Checkbox, Chip, CircularProgress, IconButton, ListItemButton, ListItemIcon, Menu, MenuItem, Stack, ToggleButton, ToggleButtonGroup, Tooltip, Typography,
 } from "@mui/material";
 import ErrorRounded from "@mui/icons-material/ErrorRounded";
 import ScheduleRounded from "@mui/icons-material/ScheduleRounded";
 import PlayArrowRounded from "@mui/icons-material/PlayArrowRounded";
 import ReplayRounded from "@mui/icons-material/ReplayRounded";
 import StopRounded from "@mui/icons-material/StopRounded";
+import MoreVertRounded from "@mui/icons-material/MoreVertRounded";
+import FactCheckOutlined from "@mui/icons-material/FactCheckOutlined";
+import VisibilityOutlined from "@mui/icons-material/VisibilityOutlined";
 import PersonOffRounded from "@mui/icons-material/PersonOffRounded";
 import { AnimatePresence, motion } from "motion/react";
 import type { HomeworkSession, Job } from "../api/types";
 import { SearchField, fmt, scoreColor } from "../components/common";
 import { scoreOf, viewRow, type RowView } from "./useHomeworkSession";
 
+type RowMenu = { rowId: string } & ({ anchor: HTMLElement } | { position: { left: number; top: number } });
+
 type Filter = "all" | "todo" | "graded" | "issues";
 
-export function StudentQueue({ session, jobs, selected, onSelect, checked, onCheck, onGrade, onCancel }: {
-  session: HomeworkSession; jobs: Record<number, Job>; selected: string | null; onSelect: (id: string) => void;
+export function StudentQueue({ session, jobs, selected, onSelect, onViewGrades, onViewSubmission, checked, onCheck, onGrade, onCancel }: {
+  session: HomeworkSession; jobs: Record<number, Job>; selected: string | null; onSelect: (id: string) => void; onViewGrades: (id: string) => void;
+  onViewSubmission: (id: string) => void;
   checked: Set<number>; onCheck: (queue: number, on: boolean) => void; onGrade: (view: RowView) => void; onCancel: (queue: number) => void;
 }) {
   const [query, setQuery] = useState("");
   const [filter, setFilter] = useState<Filter>("all");
+  const [menu, setMenu] = useState<RowMenu | null>(null);
   const views = useMemo(() => session.rows.map((r) => viewRow(session, jobs, r)), [session, jobs]);
   const shown = views.filter((v) => {
     const q = query.trim().toLowerCase();
@@ -32,6 +39,10 @@ export function StudentQueue({ session, jobs, selected, onSelect, checked, onChe
       default: return true;
     }
   });
+  const target = menu && shown.find(({ row }) => row.id === menu.rowId);
+  const anchor = menu && "anchor" in menu ? menu.anchor : null;
+  const position = menu && "position" in menu ? menu.position : undefined;
+  const close = () => setMenu(null);
   return (
     <Box sx={{ display: "flex", flexDirection: "column", height: "100%", minHeight: 0 }}>
       <Box sx={{ p: 1.5, pb: 1, display: "flex", flexDirection: "column", gap: 1 }}>
@@ -49,28 +60,62 @@ export function StudentQueue({ session, jobs, selected, onSelect, checked, onChe
             <motion.div key={v.row.id} layout initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} transition={{ duration: 0.15 }}>
               <QueueRow session={session} view={v} selected={selected === v.row.id} onSelect={() => onSelect(v.row.id)}
                 checked={v.row.queue >= 0 && checked.has(v.row.queue)} onCheck={(on) => onCheck(v.row.queue, on)}
-                onGrade={() => onGrade(v)} onCancel={() => onCancel(v.row.queue)} />
+                menuOpen={target?.row.id === v.row.id}
+                onMenu={(anchor) => setMenu({ rowId: v.row.id, anchor })}
+                onContext={(position) => setMenu({ rowId: v.row.id, position })} />
             </motion.div>
           ))}
         </AnimatePresence>
         {shown.length === 0 && <Typography color="text.secondary" sx={{ p: 3, textAlign: "center" }}>No students.</Typography>}
       </Box>
+      {target && (
+        <Menu anchorEl={anchor} anchorReference={position ? "anchorPosition" : "anchorEl"} anchorPosition={position}
+          open onClose={close} slotProps={{ list: { "aria-label": `Actions for ${target.row.name}` } }}>
+          {target.row.queue >= 0 && (target.grading || target.job?.status === "queued" ? (
+            <MenuItem disabled={target.job?.status === "canceling"} onClick={() => { close(); onCancel(target.row.queue); }}>
+              <ListItemIcon><StopRounded fontSize="small" /></ListItemIcon>
+              {target.job?.status === "canceling" ? "Canceling grading…" : "Cancel grading"}
+            </MenuItem>
+          ) : (
+            <MenuItem aria-haspopup={target.record?.complete ? "dialog" : undefined}
+              onClick={() => { close(); onGrade(target); }}>
+              <ListItemIcon>{target.record?.complete ? <ReplayRounded fontSize="small" /> : <PlayArrowRounded fontSize="small" />}</ListItemIcon>
+              {target.record?.complete ? "Regrade" : "Grade"}
+            </MenuItem>
+          ))}
+          <MenuItem aria-haspopup="dialog" disabled={target.row.kind === "roster" || target.row.kind === "group"} onClick={() => { close(); onViewSubmission(target.row.id); }}>
+            <ListItemIcon><VisibilityOutlined fontSize="small" /></ListItemIcon>View submissions
+          </MenuItem>
+          <MenuItem onClick={() => { close(); onViewGrades(target.row.id); }}>
+            <ListItemIcon><FactCheckOutlined fontSize="small" /></ListItemIcon>View grades
+          </MenuItem>
+        </Menu>
+      )}
     </Box>
   );
 }
 
-function QueueRow({ session, view, selected, onSelect, checked, onCheck, onGrade, onCancel }: {
+function QueueRow({ session, view, selected, onSelect, checked, onCheck, menuOpen, onMenu, onContext }: {
   session: HomeworkSession; view: RowView; selected: boolean; onSelect: () => void;
-  checked: boolean; onCheck: (on: boolean) => void; onGrade: () => void; onCancel: () => void;
+  checked: boolean; onCheck: (on: boolean) => void; menuOpen: boolean;
+  onMenu: (anchor: HTMLElement) => void; onContext: (position: { left: number; top: number }) => void;
 }) {
   const hw = session.homework;
   const { final } = scoreOf(session, view.grades);
   const status = view.job?.status;
-  const gradeAction = view.record?.complete ? "Regrade" : "Grade";
+  const openContext = (e: MouseEvent<HTMLElement>) => {
+    e.preventDefault();
+    onContext({ left: e.clientX, top: e.clientY });
+  };
+  const openFromKeyboard = (e: KeyboardEvent<HTMLElement>) => {
+    if (e.key !== "ContextMenu" && !(e.shiftKey && e.key === "F10")) return;
+    e.preventDefault();
+    onMenu(e.currentTarget);
+  };
   const progress = view.grading ? Math.round((view.grades.length / Math.max(1, hw.questions.length)) * 100) : 0;
   return (
-    <ListItemButton selected={selected} onClick={onSelect} sx={{ py: 0.75, pl: 0.5, pr: 1, mb: 0.25, gap: 0.5,
-      "&:hover .row-action, &:focus-within .row-action": { opacity: 1 } }}>
+    <ListItemButton selected={selected} onClick={onSelect} onContextMenu={openContext} onKeyDown={openFromKeyboard}
+      sx={{ py: 0.75, pl: 0.5, pr: 0.5, mb: 0.25, gap: 0.5 }}>
       {view.row.queue >= 0 ? (
         <Checkbox size="small" checked={checked} onClick={(e) => e.stopPropagation()} onChange={(e) => onCheck(e.target.checked)} />
       ) : <Box sx={{ width: 38, display: "grid", placeItems: "center", color: "text.disabled" }}>{view.row.kind === "roster" && <PersonOffRounded fontSize="small" />}</Box>}
@@ -80,20 +125,6 @@ function QueueRow({ session, view, selected, onSelect, checked, onCheck, onGrade
           {view.row.kind === "roster" ? "No submission" : view.row.kind === "group" ? "Group hand-in · ungraded" : view.row.displayId || "—"}
         </Typography>
       </Box>
-      {view.row.queue >= 0 && (
-        <Box className="row-action" sx={{ opacity: view.grading ? 1 : 0, transition: "opacity .15s" }}>
-          {view.grading || status === "queued" ? (
-            <Tooltip title="Cancel"><IconButton size="small" onClick={(e) => { e.stopPropagation(); onCancel(); }}><StopRounded fontSize="small" /></IconButton></Tooltip>
-          ) : session.prepared ? (
-            <Tooltip title={gradeAction}>
-              <IconButton size="small" aria-label={`${gradeAction} ${view.row.name}`} aria-haspopup={view.record?.complete ? "dialog" : undefined}
-                onClick={(e) => { e.stopPropagation(); onGrade(); }}>
-                {view.record?.complete ? <ReplayRounded fontSize="small" /> : <PlayArrowRounded fontSize="small" />}
-              </IconButton>
-            </Tooltip>
-          ) : null}
-        </Box>
-      )}
       <Stack direction="row" sx={{ alignItems: "center", minWidth: 56, justifyContent: "flex-end" }}>
         {view.grading ? (
           <Box sx={{ position: "relative", display: "grid", placeItems: "center" }}>
@@ -108,6 +139,10 @@ function QueueRow({ session, view, selected, onSelect, checked, onCheck, onGrade
           <Chip size="small" variant={view.record?.complete ? "filled" : "outlined"} color={scoreColor(final, hw.totalPoints)} label={fmt(final)} sx={{ minWidth: 44 }} />
         ) : null}
       </Stack>
+      <IconButton size="small" aria-label={`Actions for ${view.row.name}`} aria-haspopup="menu" aria-expanded={menuOpen}
+        onClick={(e) => { e.stopPropagation(); onMenu(e.currentTarget); }}>
+        <MoreVertRounded fontSize="small" />
+      </IconButton>
     </ListItemButton>
   );
 }

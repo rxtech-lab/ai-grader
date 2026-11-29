@@ -31,7 +31,7 @@ const (
 	EventMessage
 	// EventGrade reports a question grade the agent recorded with its tool.
 	EventGrade
-	// EventAnnotation replaces the live PDF marks for Grade.Index before a score is decided.
+	// EventAnnotation replaces the live submission marks for Grade.Index before a score is decided.
 	EventAnnotation
 	// EventQuestion identifies the question being assessed before it has a score.
 	EventQuestion

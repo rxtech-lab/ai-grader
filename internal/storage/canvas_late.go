@@ -78,12 +78,14 @@ func hasLegacyCanvasLate(ctx context.Context, db reader, hw grader.Homework, cla
 // the question grades keeps their row IDs, timestamps, annotations and linked
 // contracts. The caller prepares fresh rows for the actual uploaders in the
 // same transaction, without assigning any of them the shared score.
+const canvasLateArchivePrefix = "\x1fcanvas-late/"
+
 func archiveCanvasLate(ctx context.Context, tx *sql.Tx, hwID string) error {
 	var archiveID string
 	err := tx.QueryRowContext(ctx, `INSERT INTO homeworks(id,title,description,total_points,spec,display_title,is_deleted,created_at)
 		SELECT ? || id || '/' || lower(hex(randomblob(16))),title,description,total_points,spec,
 		coalesce(display_title,title) || ' (archived Canvas LATE record)',1,created_at
-		FROM homeworks WHERE id=? AND is_deleted=0 RETURNING id`, "\x1fcanvas-late/", hwID).Scan(&archiveID)
+		FROM homeworks WHERE id=? AND is_deleted=0 RETURNING id`, canvasLateArchivePrefix, hwID).Scan(&archiveID)
 	if err != nil {
 		return err
 	}

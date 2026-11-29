@@ -21,7 +21,7 @@ import (
 const boundsSchema = `{"anyOf":[{"type":"null"},{"type":"object","additionalProperties":false,"required":["left","top","right","bottom"],"properties":{"left":{"type":"number","minimum":0,"maximum":1},"top":{"type":"number","minimum":0,"maximum":1},"right":{"type":"number","minimum":0,"maximum":1},"bottom":{"type":"number","minimum":0,"maximum":1}}}]}`
 const annotationsSchema = `{"type":"array","items":{"type":"object","additionalProperties":false,"required":["file","page","part","note","deducted","quote","bounds"],"properties":{"file":{"type":"string"},"page":{"type":"integer","minimum":1},"part":{"type":"string"},"note":{"type":"string"},"deducted":{"type":["number","null"]},"quote":{"type":"string"},"bounds":` + boundsSchema + `}}}`
 
-const annotationInstructions = `Draw feedback directly on the student's actual answers in submitted PDFs. Inspect every question, including each nested subquestion and lettered or numbered subpart in the rubric or hand-in. Include a separate annotation for every answered part with locatable evidence, including correct parts. Use the printed part label or nested rubric title and the exact upload label and one-based page. For a deduction, write a short note that makes sense on its own. Name the error or missing evidence at that location and explain why it costs points before suggesting a correction. For a correct part, use "Full credit." Marks may span different pages or files within the same question. For selectable text copy a short distinctive verbatim quote from the answer. For handwriting, calculations, diagrams or repeated text, give tight bounds around the actual answer: left, top, right, bottom as fractions from 0 to 1 of the displayed page, origin top left, x rightwards and y downwards. A unique quote may use null bounds; visual marks need bounds. Use an empty quote for a diagram. Mark the student's work, not the question heading. Never invent a location for a missing answer or use an instructor reference; explain missing evidence in question feedback. Set deducted to the points lost for that part if the rubric supports it, zero for full credit and null for an unallocated amount. Account for each deduction once. Return an empty annotations array when there is no locatable PDF evidence. Keep one numerical grade per top-level question.`
+const annotationInstructions = `Annotate the student's actual answers in submitted PDFs, extracted Office document text, and plain-text files. Inspect every question, including each nested subquestion and lettered or numbered subpart in the rubric or hand-in. Include a separate annotation for every answered part with locatable evidence, including correct parts. Use the printed part label or nested rubric title and the exact upload label. For a deduction, write a short note that makes sense on its own. Name the error or missing evidence at that location and explain why it costs points before suggesting a correction. For a correct part, use "Full credit." Marks may span different pages or files within the same question. For Office and plain text, use page 1, null bounds, and a verbatim quote that occurs only once in the supplied file text. Include nearby words if the answer repeats. For PDF use its one-based page and copy a short distinctive verbatim quote when text is selectable. For handwriting, calculations, diagrams or repeated PDF text, give tight bounds around the actual answer: left, top, right, bottom as fractions from 0 to 1 of the displayed page, origin top left, x rightwards and y downwards. A unique PDF quote may use null bounds; visual marks need bounds. Use an empty quote for a diagram in a PDF. Mark the student's work, not the question heading. Never invent a location for a missing answer or use an instructor reference; explain missing evidence in question feedback. Set deducted to the points lost for that part if the rubric supports it, zero for full credit and null for an unallocated amount. Account for each deduction once. Return an empty annotations array when there is no locatable evidence. Keep one numerical grade per top-level question.`
 
 type pdfEvidence struct {
 	source string
@@ -34,7 +34,12 @@ type pdfWord struct {
 	box  grader.PDFBounds
 }
 
-type pdfSources map[string]*pdfEvidence
+type annotationSource struct {
+	pdf  *pdfEvidence
+	text string
+}
+
+type annotationSources map[string]annotationSource
 
 const drawPDFTool = "draw_pdf_annotations"
 
@@ -42,12 +47,12 @@ type drawings map[int]grader.PDFAnnotations
 
 func drawPDFSpec(questions int) map[string]any {
 	return map[string]any{"type": "function", "name": drawPDFTool,
-		"description": "Draw the current set of feedback highlights on the student's PDF answers for one top-level question. Call as you assess each subpart. Each call replaces that question's previous set, so include earlier marks to keep them. This does not record a numerical grade.",
+		"description": "Draw the current set of feedback highlights on submitted PDF, Office, or plain-text answers for one top-level question. Call as you assess each subpart. Each call replaces that question's previous set, so include earlier marks to keep them. This does not record a numerical grade.",
 		"inputSchema": map[string]any{"type": "object", "additionalProperties": false, "required": []string{"index", "annotations"},
 			"properties": map[string]any{"index": map[string]any{"type": "integer", "minimum": 0, "maximum": questions - 1}, "annotations": json.RawMessage(annotationsSchema)}}}
 }
 
-func (drawn drawings) tool(hw grader.Homework, sources pdfSources, events func(Event) error) func(context.Context, json.RawMessage) (string, error) {
+func (drawn drawings) tool(hw grader.Homework, sources annotationSources, events func(Event) error) func(context.Context, json.RawMessage) (string, error) {
 	return func(ctx context.Context, raw json.RawMessage) (string, error) {
 		var req struct {
 			Index       *int
@@ -70,18 +75,26 @@ func (drawn drawings) tool(hw grader.Homework, sources pdfSources, events func(E
 	}
 }
 
-func (sources pdfSources) locate(ctx context.Context, mark *grader.PDFAnnotation) error {
-	doc := sources[mark.File]
-	if doc == nil || mark.Page < 1 || mark.Page > len(doc.images) {
-		return errors.New("choose an examined submission PDF and page")
+func (sources annotationSources) locate(ctx context.Context, mark *grader.PDFAnnotation) error {
+	source, ok := sources[mark.File]
+	if !ok {
+		return errors.New("choose an examined submission file that supports annotations")
+	}
+	mark.Part, mark.Note = strings.TrimSpace(mark.Part), strings.TrimSpace(mark.Note)
+	if mark.Note == "" {
+		return errors.New("include feedback specific to the marked answer")
+	}
+	if source.pdf == nil {
+		return mark.AnchorText(source.text)
+	}
+	doc := source.pdf
+	if mark.TextStart != nil || mark.Page < 1 || mark.Page > len(doc.images) {
+		return errors.New("choose an examined submission PDF page")
 	}
 	if mark.Bounds != nil && !mark.Bounds.Valid() {
 		return errors.New("bounds must be a nonempty rectangle inside the displayed page")
 	}
-	mark.Part, mark.Note, mark.Quote = strings.TrimSpace(mark.Part), strings.TrimSpace(mark.Note), strings.TrimSpace(mark.Quote)
-	if mark.Note == "" {
-		return errors.New("include feedback specific to the marked answer")
-	}
+	mark.Quote = strings.TrimSpace(mark.Quote)
 	if mark.Quote != "" {
 		words, ok := doc.pages[mark.Page]
 		if !ok {
@@ -193,7 +206,7 @@ func locateQuote(words []pdfWord, quote string, hint *grader.PDFBounds) *grader.
 
 // Invalid live calls can be corrected by the agent. In the final report keep
 // every located mark while retaining the numerical assessment if a mark fails.
-func (sources pdfSources) resolve(ctx context.Context, g *grader.Grade, possible float64, strict bool) error {
+func (sources annotationSources) resolve(ctx context.Context, g *grader.Grade, possible float64, strict bool) error {
 	marks := make(grader.PDFAnnotations, 0, len(g.Annotations))
 	var allocated float64
 	for _, mark := range g.Annotations {

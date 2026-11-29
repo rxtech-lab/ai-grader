@@ -61,34 +61,24 @@ export interface AnnotationTarget {
   file: string;
   page: number;
   bounds?: Bounds;
+  textStart?: number;
+  quote?: string;
 }
 
-export function AnnotationDialog({ target, session, pdfs, scores, onClose, onSave, onDelete }: {
-  target: AnnotationTarget | null; session: HomeworkSession; pdfs: SubmissionFile[]; scores: Map<number, number>;
+export function AnnotationDialog({ target, session, pagedFiles, scores, onClose, onSave, onDelete }: {
+  target: AnnotationTarget; session: HomeworkSession; pagedFiles: SubmissionFile[]; scores: Map<number, number>;
   onClose: () => void; onSave: (question: number, annotation: Annotation, adjustScore: boolean) => void;
   onDelete: (adjustScore: boolean) => void;
 }) {
-  const [question, setQuestion] = useState(0);
-  const [file, setFile] = useState("");
-  const [page, setPage] = useState(1);
-  const [part, setPart] = useState("");
-  const [note, setNote] = useState("");
-  const [deducted, setDeducted] = useState("");
+  const [question, setQuestion] = useState(target.question ?? [...scores.keys()][0] ?? 0);
+  const [file, setFile] = useState(target.file);
+  const [page, setPage] = useState(target.page);
+  const [part, setPart] = useState(target.original?.part ?? "");
+  const [note, setNote] = useState(target.original?.note ?? "");
+  const [deducted, setDeducted] = useState(target.original?.deducted?.toString() ?? "");
   const [adjust, setAdjust] = useState(false);
-
-  useEffect(() => {
-    if (!target) return;
-    const first = target.question ?? [...scores.keys()][0] ?? 0;
-    setQuestion(first);
-    setFile(target.file || pdfs[0]?.key || "");
-    setPage(target.page || 1);
-    setPart(target.original?.part ?? "");
-    setNote(target.original?.note ?? "");
-    setDeducted(target.original?.deducted != null ? String(target.original.deducted) : "");
-    setAdjust(false);
-  }, [target, pdfs, scores]);
-
-  if (!target) return null;
+  const textStart = target.textStart ?? target.original?.textStart;
+  const quote = target.quote ?? target.original?.quote;
   const q = session.homework.questions[question];
   const score = scores.get(question);
   const d = deducted.trim() === "" ? 0 : Number(deducted);
@@ -98,12 +88,12 @@ export function AnnotationDialog({ target, session, pdfs, scores, onClose, onSav
   const nextScore = score != null ? Math.max(0, Math.min(q.totalPoints, score + delta)) : null;
   const save = () => onSave(question, {
     ...(target.original ?? {}), file, page, part: part.trim(), note: note.trim(),
-    bounds: target.bounds ?? target.original?.bounds, deducted: d > 0 ? d : undefined,
+    bounds: target.bounds ?? target.original?.bounds, textStart, quote, deducted: d > 0 ? d : undefined,
   }, adjust);
 
   return (
     <Dialog open onClose={onClose} maxWidth="sm" fullWidth>
-      <DialogTitle>{target.position < 0 ? "Add PDF mark" : "Edit PDF mark"}</DialogTitle>
+      <DialogTitle>{target.position < 0 ? "Add mark" : "Edit mark"}</DialogTitle>
       <DialogContent>
         <Stack spacing={2} sx={{ pt: 1 }}>
           <TextField select label="Question" value={question} disabled={target.question !== null} onChange={(e) => setQuestion(Number(e.target.value))}
@@ -112,12 +102,16 @@ export function AnnotationDialog({ target, session, pdfs, scores, onClose, onSav
               <MenuItem key={i} value={i} disabled={!scores.has(i)}>Q{i + 1} · {qq.title}{scores.has(i) ? ` (${fmt(scores.get(i)!)}/${fmt(qq.totalPoints)})` : " — awaiting grade"}</MenuItem>
             ))}
           </TextField>
-          <Stack direction="row" spacing={2}>
-            <TextField select label="PDF" value={file} onChange={(e) => setFile(e.target.value)} disabled={!!target.bounds}>
-              {pdfs.map((f) => <MenuItem key={f.key} value={f.key}>{f.name}</MenuItem>)}
-            </TextField>
-            <TextField label="Page" type="number" value={page} onChange={(e) => setPage(Number(e.target.value))} sx={{ width: 110 }} disabled={!!target.bounds} />
-          </Stack>
+          {textStart != null ? (
+            <TextField label="Selected text" value={quote ?? ""} multiline maxRows={4} slotProps={{ input: { readOnly: true } }} />
+          ) : (
+            <Stack direction="row" spacing={2}>
+              <TextField select label="File" value={file} onChange={(e) => setFile(e.target.value)} disabled={!!target.bounds}>
+                {pagedFiles.map((f) => <MenuItem key={f.key} value={f.key}>{f.name}</MenuItem>)}
+              </TextField>
+              <TextField label="Page" type="number" value={page} onChange={(e) => setPage(Number(e.target.value))} sx={{ width: 110 }} disabled={!!target.bounds} />
+            </Stack>
+          )}
           <TextField label="Part" placeholder="(b)(ii)" value={part} onChange={(e) => setPart(e.target.value)} />
           <TextField label="Comment" multiline minRows={3} value={note} onChange={(e) => setNote(e.target.value)} autoFocus />
           <TextField label="Points deducted for this mark" type="number" value={deducted} onChange={(e) => setDeducted(e.target.value)}

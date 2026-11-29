@@ -39,7 +39,7 @@ export function EditStudentDialog({ student, onClose, onSaved }: { student: Stud
   );
 }
 
-/** Confirms with the affected classes and grades, then deletes everywhere. */
+/** Confirms with the affected classes and grades, then moves the student to the Recycle Bin. */
 export function useDeleteStudent() {
   const feedback = useFeedback();
   return async (student: Student) => {
@@ -49,13 +49,10 @@ export function useDeleteStudent() {
     }
     const impact = await feedback.run("Checking affected classes and grades…", () => api.studentImpact(student.studentId));
     if (!impact) return false;
-    const ok = await feedback.confirm({
-      title: `Delete ${student.name}?`,
-      message: `This permanently removes the student from all classes and deletes their grades.\n\nAffected classes: ${impact.classes}\nGraded homework records: ${impact.grades}`,
-      confirm: "Delete student", destructive: true,
-    });
-    if (!ok) return false;
-    const done = await feedback.run("Deleting student…", () => api.deleteStudent(student.studentId, impact).then(() => true), `Deleted ${student.name}`);
+    const confirmation = await feedback.confirmDelete(`/api/students/${encodeURIComponent(student.studentId)}/delete`, student.name,
+      `The student will be hidden from the directory, rosters, and grades.\n\nAffected classes: ${impact.classes}\nGraded homework records: ${impact.grades}`);
+    if (!confirmation) return false;
+    const done = await feedback.run("Deleting student…", () => api.deleteStudent(student.studentId, impact, confirmation).then(() => true), "Student moved to Recycle Bin");
     return !!done;
   };
 }

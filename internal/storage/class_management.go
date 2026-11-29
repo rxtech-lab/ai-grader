@@ -83,24 +83,14 @@ func (s *Store) UpdateCourseClass(ctx context.Context, offering roster.Summary) 
 	return offering, err
 }
 
-// DeleteCourseClass removes an offering and its memberships only if it has no
-// homework history, including homework records that have been soft-deleted.
-func (s *Store) DeleteCourseClass(ctx context.Context, id int64) error {
-	return s.transaction(ctx, func(tx *sql.Tx) error {
-		if _, err := classSummary(ctx, tx, id); err != nil {
-			return err
-		}
-		result, err := tx.ExecContext(ctx, `DELETE FROM classes WHERE id=? AND NOT EXISTS
-			(SELECT 1 FROM homework_classes WHERE class_id=?)`, id, id)
-		if err != nil {
-			return err
-		}
-		count, err := result.RowsAffected()
-		if err == nil && count == 0 {
-			return errors.New("a class with homework history cannot be deleted")
-		}
-		return err
-	})
+// DeleteCourseClass hides the class and its homework while preserving their links.
+func (s *Store) DeleteCourseClass(ctx context.Context, id int64) (err error) {
+	defer s.redact(&err)
+	err = s.db.QueryRowContext(ctx, "UPDATE classes SET deleted_at=unixepoch() WHERE id=? AND deleted_at IS NULL RETURNING id", id).Scan(&id)
+	if errors.Is(err, sql.ErrNoRows) {
+		return errors.New("this class is unavailable or already in the recycle bin")
+	}
+	return err
 }
 
 // ImportClassRoster adds or refreshes members in an explicitly chosen class.
@@ -124,8 +114,8 @@ func (s *Store) ImportClassRoster(ctx context.Context, classID int64, members []
 func classSummary(ctx context.Context, db reader, id int64) (roster.Summary, error) {
 	summary := roster.Summary{ID: id}
 	err := db.QueryRowContext(ctx, `SELECT coalesce(o.display_name,c.name),coalesce(o.course_number,''),coalesce(o.term,''),coalesce(o.year,0),
-		(SELECT count(*) FROM class_members WHERE class_id=c.id)
-		FROM classes c LEFT JOIN class_offerings o ON o.class_id=c.id WHERE c.id=?`, id).
+		(SELECT count(*) FROM class_members m WHERE class_id=c.id AND NOT EXISTS (SELECT 1 FROM deleted_students WHERE student_id=m.student_id))
+		FROM classes c LEFT JOIN class_offerings o ON o.class_id=c.id WHERE c.id=? AND c.deleted_at IS NULL`, id).
 		Scan(&summary.Name, &summary.CourseNumber, &summary.Term, &summary.Year, &summary.Size)
 	if errors.Is(err, sql.ErrNoRows) {
 		return roster.Summary{}, errors.New("class not found")

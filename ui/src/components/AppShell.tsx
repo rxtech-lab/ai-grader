@@ -4,6 +4,7 @@ import { alpha } from "@mui/material/styles";
 import SchoolRounded from "@mui/icons-material/SchoolRounded";
 import PeopleAltRounded from "@mui/icons-material/PeopleAltRounded";
 import IosShareRounded from "@mui/icons-material/IosShareRounded";
+import DeleteOutlineRounded from "@mui/icons-material/DeleteOutlineRounded";
 import SettingsRounded from "@mui/icons-material/SettingsRounded";
 import { motion } from "motion/react";
 import { useLocation, useNavigate } from "react-router-dom";
@@ -15,6 +16,7 @@ const destinations = [
   { path: "/", label: "Classes", icon: <SchoolRounded />, match: (p: string) => p === "/" || p.startsWith("/classes") || p.startsWith("/legacy") },
   { path: "/students", label: "Students", icon: <PeopleAltRounded />, match: (p: string) => p.startsWith("/students") },
   { path: "/export", label: "Export", icon: <IosShareRounded />, match: (p: string) => p.startsWith("/export") },
+  { path: "/recycle-bin", label: "Recycle Bin", icon: <DeleteOutlineRounded />, match: (p: string) => p === "/recycle-bin" },
 ];
 
 /** Material 3 navigation rail with the page content beside it. */

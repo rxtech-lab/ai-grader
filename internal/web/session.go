@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -84,6 +85,7 @@ type pendingMatch struct {
 	reference   string
 	matches     map[string]int
 	unresolved  []grader.Student
+	roster      []grader.Student
 }
 
 type queuedGrade struct {
@@ -98,25 +100,27 @@ type session struct {
 	key string
 	op  sync.Mutex // Serializes source changes and reloads.
 
-	mu         sync.Mutex
-	hw         grader.Homework
-	class      roster.Class
-	records    []grader.Record
-	source     string
-	reference  string
-	prepared   bool
-	queue      []grader.Submission
-	extras     [][]string // Saved group uploads outside the queue, viewable only.
-	files      *viewer.Files
-	rows       []row
-	jobs       []*job
-	pending    []queuedGrade
-	running    int
-	generation uint64
-	revision   uint64
-	changed    chan struct{}
-	match      *pendingMatch
-	notice     string
+	mu             sync.Mutex
+	hw             grader.Homework
+	class          roster.Class
+	records        []grader.Record
+	hiddenStudents map[string]bool
+	source         string
+	reference      string
+	prepared       bool
+	closed         bool
+	queue          []grader.Submission
+	extras         [][]string // Saved group uploads outside the queue, viewable only.
+	files          *viewer.Files
+	rows           []row
+	jobs           []*job
+	pending        []queuedGrade
+	running        int
+	generation     uint64
+	revision       uint64
+	changed        chan struct{}
+	match          *pendingMatch
+	notice         string
 }
 
 func (s *Server) existingSession(key string) *session {
@@ -147,7 +151,8 @@ func (s *Server) session(r *http.Request) (*session, error) {
 	sess.op.Lock()
 	defer sess.op.Unlock()
 	sess.mu.Lock()
-	sess.hw, sess.class, sess.records = hw, book.Class, book.Records
+	sess.hw = hw
+	sess.useGradebook(book)
 	sess.mu.Unlock()
 	if created {
 		source, reference := s.prefs.Source(key)
@@ -176,6 +181,9 @@ func (sess *session) close() {
 	}
 	sess.files.Close()
 	sess.files = nil
+	sess.closed = true
+	sess.pending = nil
+	sess.notify()
 }
 
 func (sess *session) busy() bool {
@@ -195,6 +203,14 @@ func (sess *session) touch() {
 	sess.notify()
 }
 
+// useGradebook refreshes the roster and invalidates choices made against older member indices.
+func (sess *session) useGradebook(book storage.Gradebook) {
+	if !slices.Equal(sess.class.Members, book.Class.Members) {
+		sess.match = nil
+	}
+	sess.class, sess.records, sess.hiddenStudents = book.Class, book.Records, book.HiddenStudents
+}
+
 // reload refreshes the rubric and gradebook after an edit.
 func (sess *session) reload(ctx context.Context) error {
 	sess.mu.Lock()
@@ -206,7 +222,8 @@ func (sess *session) reload(ctx context.Context) error {
 	}
 	sess.mu.Lock()
 	defer sess.mu.Unlock()
-	sess.hw, sess.class, sess.records = hw, book.Class, book.Records
+	sess.hw = hw
+	sess.useGradebook(book)
 	sess.rebuild()
 	sess.touch()
 	return nil
@@ -222,7 +239,7 @@ func (sess *session) refreshRecords(ctx context.Context) {
 	}
 	sess.mu.Lock()
 	defer sess.mu.Unlock()
-	sess.class, sess.records = book.Class, book.Records
+	sess.useGradebook(book)
 	sess.rebuild()
 	sess.touch()
 }
@@ -274,7 +291,7 @@ func (sess *session) rebuild() {
 			sess.queue[i].Student.Name = sess.class.Members[pos].Name
 		}
 	}
-	var rows []row
+	rows := make([]row, 0)
 	seen := map[string]bool{}
 	matched := map[int]bool{}
 	byID := map[string]int{}
@@ -305,6 +322,9 @@ func (sess *session) rebuild() {
 			for _, r := range members {
 				add(recordRow(r, i, i, "student"))
 			}
+			continue
+		}
+		if sess.hiddenSubmission(i) {
 			continue
 		}
 		if r, ok := byID[sub.Student.ID]; ok {
@@ -352,6 +372,10 @@ func (sess *session) rebuild() {
 	sess.rows = rows
 }
 
+func (sess *session) hiddenSubmission(i int) bool {
+	return !sess.hw.GroupWork && i >= 0 && i < len(sess.queue) && sess.hiddenStudents[sess.queue[i].Student.ID]
+}
+
 func (sess *session) snapshot() map[string]any {
 	type submission struct {
 		Index   int        `json:"index"`
@@ -360,6 +384,9 @@ func (sess *session) snapshot() map[string]any {
 	}
 	subs := make([]submission, 0, len(sess.queue))
 	for i, sub := range sess.queue {
+		if sess.hiddenSubmission(i) {
+			continue
+		}
 		subs = append(subs, submission{i, studentOf(sub.Student), sub.Files()})
 	}
 	var class any
@@ -370,11 +397,14 @@ func (sess *session) snapshot() map[string]any {
 	if m := sess.match; m != nil {
 		match = map[string]any{"unresolved": studentsOf(m.unresolved), "members": studentsOf(sess.class.Members), "matches": m.matches}
 	}
+	files := slices.DeleteFunc(sess.files.List(), func(file viewer.File) bool {
+		return sess.hiddenSubmission(file.Submission)
+	})
 	model, concurrency := sess.srv.gradingSettings()
 	return map[string]any{
 		"homework": homeworkOf(sess.hw), "class": class, "records": recordsOf(sess.hw, sess.records),
 		"source": sess.source, "reference": sess.reference, "prepared": sess.prepared, "generation": sess.generation,
-		"submissions": subs, "files": sess.files.List(), "rows": sess.rows, "running": sess.running, "queued": len(sess.pending),
+		"submissions": subs, "files": files, "rows": sess.rows, "running": sess.running, "queued": len(sess.pending),
 		"concurrency": concurrency, "model": model, "match": match, "notice": sess.notice,
 	}
 }
@@ -404,9 +434,11 @@ func (s *Server) getHomework(r *http.Request, _ none) (any, error) {
 	sess.mu.Lock()
 	defer sess.mu.Unlock()
 	out := sess.snapshot()
-	jobs := make([]jobDTO, len(sess.jobs))
+	jobs := make([]jobDTO, 0, len(sess.jobs))
 	for i := range sess.jobs {
-		jobs[i] = sess.jobView(i)
+		if !sess.hiddenSubmission(i) {
+			jobs = append(jobs, sess.jobView(i))
+		}
 	}
 	out["jobs"] = jobs
 	return out, nil
@@ -453,8 +485,9 @@ func (s *Server) setSource(r *http.Request, in sourceInput) (any, error) {
 	}
 	sess.mu.Lock()
 	hw, class := sess.hw, sess.class
+	hidden := sess.hiddenStudents
 	sess.mu.Unlock()
-	m := &pendingMatch{submissions: subs, source: path, reference: reference}
+	m := &pendingMatch{submissions: subs, source: path, reference: reference, roster: append([]grader.Student{}, class.Members...)}
 	if class.ID != 0 {
 		previous, err := s.db.BatchSubmissionStudents(r.Context(), storage.Batch{Homework: hw, ClassID: class.ID, Submissions: subs})
 		if err != nil {
@@ -464,6 +497,9 @@ func (s *Server) setSource(r *http.Request, in sourceInput) (any, error) {
 		var students []grader.Student
 		if !hw.GroupWork {
 			for _, sub := range subs {
+				if hidden[sub.Student.ID] {
+					continue
+				}
 				students = append(students, sub.Student)
 				seen[sub.Student.ID] = true
 			}
@@ -532,7 +568,7 @@ func (sess *session) apply(ctx context.Context, m *pendingMatch) error {
 	hw, class := sess.hw, sess.class
 	sess.mu.Unlock()
 	db := sess.srv.db
-	err := db.PrepareBatch(ctx, storage.Batch{Homework: hw, UseSavedSpec: true, Submissions: m.submissions, ClassID: class.ID, Matches: m.matches})
+	err := db.PrepareBatch(ctx, storage.Batch{Homework: hw, UseSavedSpec: true, Submissions: m.submissions, ClassID: class.ID, Matches: m.matches, ExpectedRoster: m.roster})
 	if err != nil {
 		return err
 	}
@@ -541,7 +577,7 @@ func (sess *session) apply(ctx context.Context, m *pendingMatch) error {
 		return err
 	}
 	sess.mu.Lock()
-	sess.class, sess.records = book.Class, book.Records
+	sess.useGradebook(book)
 	sess.mu.Unlock()
 	sess.install(m.source, m.reference, m.submissions, true)
 	sess.srv.prefs.SetSource(sess.key, m.source, m.reference)
@@ -622,6 +658,9 @@ func (s *Server) grade(r *http.Request, in struct {
 	added := 0
 	for _, i := range indices {
 		if i < 0 || i >= len(sess.jobs) {
+			continue
+		}
+		if sess.hiddenSubmission(i) {
 			continue
 		}
 		j := sess.jobs[i]
@@ -781,9 +820,9 @@ func applyEvent(j *job, hw grader.Homework, status string, e agent.Event) {
 		appendLine(logLine{Kind: "question", Text: fmt.Sprintf("Assessing Q%d · %s", e.Grade.Index+1, hw.Questions[e.Grade.Index].Title)})
 	case agent.EventAnnotation:
 		j.drawings[e.Grade.Index] = e.Grade.Annotations
-		unit := "PDF marks"
+		unit := "marks"
 		if len(e.Grade.Annotations) == 1 {
-			unit = "PDF mark"
+			unit = "mark"
 		}
 		text := fmt.Sprintf("Q%d · %d %s", e.Grade.Index+1, len(e.Grade.Annotations), unit)
 		for _, mark := range e.Grade.Annotations {
@@ -862,6 +901,10 @@ func (s *Server) events(w http.ResponseWriter, r *http.Request) {
 	for {
 		var payloads [][2]any
 		sess.mu.Lock()
+		if sess.closed {
+			sess.mu.Unlock()
+			return
+		}
 		changed := sess.changed
 		if generation != sess.generation {
 			generation, revision = sess.generation, 0
@@ -872,7 +915,7 @@ func (s *Server) events(w http.ResponseWriter, r *http.Request) {
 			payloads = append(payloads, [2]any{"session", sess.snapshot()})
 		}
 		for i, j := range sess.jobs {
-			if seen[i] != j.rev {
+			if !sess.hiddenSubmission(i) && seen[i] != j.rev {
 				seen[i] = j.rev
 				payloads = append(payloads, [2]any{"job", sess.jobView(i)})
 			}
@@ -933,13 +976,18 @@ func (s *Server) serveFiles(w http.ResponseWriter, r *http.Request) {
 	}
 	sess.mu.Lock()
 	files := sess.files
+	rest := r.PathValue("rest")
+	fileID, _, _ := strings.Cut(rest, "/")
+	index, parseErr := strconv.Atoi(fileID)
+	list := files.List()
+	hidden := parseErr == nil && index >= 0 && index < len(list) && sess.hiddenSubmission(list[index].Submission)
 	sess.mu.Unlock()
-	if files == nil {
+	if files == nil || hidden {
 		http.NotFound(w, r)
 		return
 	}
 	r2 := r.Clone(r.Context())
-	r2.URL.Path = "/" + r.PathValue("rest")
+	r2.URL.Path = "/" + rest
 	w.Header().Set("Cache-Control", "private, max-age=600")
 	files.ServeHTTP(w, r2)
 }
