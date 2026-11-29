@@ -216,6 +216,10 @@ internal sealed partial class MainWindow : Window
 
     void LeaveHomework()
     {
+        FinishResize();
+        lastSelection = null;
+        savedPosition = null;
+        returnElement = null;
         homeworkTask?.Cancel();
         homeworkTask?.Dispose();
         homeworkTask = null;

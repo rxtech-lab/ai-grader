@@ -395,6 +395,7 @@ async function test(){
     catch(error) {
       layoutFailure=error;
       console.error("Windows layout check:",error.message);
+      console.error("WinUI state:",await windowState());
       await readyWindowsEditor();
     }
     if(process.env.GRADER_TEST_WINDOWS_DISPLAY)try { await windowsAppearanceChecks(hw); }
