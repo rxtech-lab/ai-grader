@@ -140,6 +140,17 @@ jobs:
             Get-WinEvent -FilterHashtable @{LogName='Application';StartTime=(Get-Date).AddMinutes(-3)} -ErrorAction SilentlyContinue | Where-Object {$_.Message -match 'AiGrader.App'} | Select-Object -First 4 -ExpandProperty Message
             exit 1
           }
+      - name: Install graphical grading prerequisites in the disposable Windows account
+        shell: pwsh
+        run: |
+          choco install libreoffice-fresh poppler -y --no-progress
+          if ($LASTEXITCODE -notin 0,1641,3010) { throw 'Could not install LibreOffice and Poppler.' }
+          npm install --global --prefix "$env:APPDATA/npm" @openai/codex@0.172.0
+          if ($LASTEXITCODE) { throw 'Could not install the grading CLI.' }
       - name: Exercise installed upgrade, passkey, grading and annotation recovery
+        env:
+          GRADER_TEST_DISCOVERY: "1"
+          GRADER_TEST_HANDOFF_EXPIRY: "1"
+          GRADER_TEST_WINDOWS_DISPLAY: "1"
         shell: pwsh
         run: ./scripts/test-packaged-passkey.ps1

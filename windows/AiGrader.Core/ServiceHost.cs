@@ -59,6 +59,38 @@ public sealed class ServiceHost : IDisposable
             var argument in new[] { "--no-open", "--addr", address, "--data-dir", dataDirectory }
         )
             start.ArgumentList.Add(argument);
+        var directories = new List<string>();
+        foreach (
+            var value in new[]
+            {
+                Environment.GetEnvironmentVariable("Path"),
+                Environment.GetEnvironmentVariable("Path", EnvironmentVariableTarget.Machine),
+                Environment.GetEnvironmentVariable("Path", EnvironmentVariableTarget.User),
+            }
+        )
+            if (value != null)
+                directories.AddRange(
+                    Environment
+                        .ExpandEnvironmentVariables(value)
+                        .Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries)
+                );
+        directories.Add(
+            Path.Combine(
+                Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
+                "npm"
+            )
+        );
+        directories.Add(
+            Path.Combine(
+                Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),
+                ".local",
+                "bin"
+            )
+        );
+        start.Environment["Path"] = string.Join(
+            Path.PathSeparator,
+            directories.Distinct(StringComparer.OrdinalIgnoreCase)
+        );
         start.Environment["GRADER_DESKTOP_LAUNCH_TOKEN"] = secret;
         process.StartInfo = start;
         process.EnableRaisingEvents = true;

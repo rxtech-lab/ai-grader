@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -298,7 +297,7 @@ func (p Codex) withSession(ctx context.Context, dir string, work func(*session) 
 	}
 	childCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	cmd := exec.CommandContext(childCtx, binary, "app-server", "--listen", "stdio://",
+	cmd := CLICommand(childCtx, binary, "codex", "app-server", "--listen", "stdio://",
 		"-c", "web_search=\"disabled\"", "-c", "mcp_servers={}",
 		"-c", "features={shell_tool=false,unified_exec=false,apps=false,plugins=false,hooks=false,multi_agent=false,browser_use=false,computer_use=false,view_image=false,image_generation=false,code_mode=false}")
 	cmd.Dir = dir

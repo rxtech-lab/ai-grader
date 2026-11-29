@@ -42,7 +42,7 @@ func IsDocument(name string) bool {
 // owned by the caller. A fresh profile isolates the headless process from any
 // running LibreOffice instance.
 func DocumentPDF(ctx context.Context, src, name, dir string) (string, error) {
-	office := officeBinary()
+	office := OfficeExecutable()
 	if office == "" {
 		return "", errors.New("Install LibreOffice to preview the original document layout")
 	}
@@ -500,7 +500,7 @@ func convertWithTool(ctx context.Context, ext string, data []byte) (string, erro
 		}
 		tried = append(tried, "textutil")
 	}
-	if office := officeBinary(); office != "" {
+	if office := OfficeExecutable(); office != "" {
 		cmd := exec.CommandContext(ctx, office, "--headless", "--convert-to", "txt:Text", "--outdir", dir, src)
 		if cmd.Run() == nil {
 			if out, err := os.ReadFile(filepath.Join(dir, "document.txt")); err == nil {
@@ -522,7 +522,8 @@ func convertWithTool(ctx context.Context, ext string, data []byte) (string, erro
 	return "", fmt.Errorf("convert %s: install LibreOffice or antiword (tried %s)", ext, strings.Join(tried, ", "))
 }
 
-func officeBinary() string {
+// OfficeExecutable locates the converter used for formatted native previews.
+func OfficeExecutable() string {
 	for _, name := range []string{"soffice", "libreoffice"} {
 		if p, err := exec.LookPath(name); err == nil {
 			return p

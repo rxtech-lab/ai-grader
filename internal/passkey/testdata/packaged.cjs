@@ -41,7 +41,38 @@ function ax(name, press=false) {
 async function control(action, name, ...values) {
   return until(() => accessibility(action, name, ...values) === "true", action+" "+name);
 }
+function display(action,value="") {
+  return execFileSync("powershell.exe",["-NoProfile","-NonInteractive","-ExecutionPolicy","Bypass","-File",path.join(__dirname,"display.ps1"),action,String(appPID),value],{encoding:"utf8",timeout:16000}).trim();
+}
+async function windowsAppearanceChecks(hw) {
+  const dpi=display("dpi"), contrast=display("getContrast"), theme=display("getTheme");
+  try {
+    for (const scale of ["125","150","200"]) {
+      if(display("scale",scale)!=="true"){
+        console.log("The runner display did not expose "+scale+"% scaling. Its measured scale is "+display("dpi")+"%.");
+        continue;
+      }
+      await windowsResizeChecks(hw);
+      assert.equal(display("dpi"),scale);
+    }
+    for (const mode of ["0","1"]) {
+      display("theme",mode);
+      await control("select","student-002");
+      await control("focus","score-002-0");
+      assert.equal(accessibility("value","score-002-0"),"10");
+      assert.equal(display("getTheme"),mode);
+    }
+    display("contrast","1");
+    assert.equal(display("getContrast"),"1");
+    await control("focus","score-002-0");await control("key","next");await control("focused","score-003-0");
+    console.log("Windows light, dark and high-contrast settings retained accessible score fields and keyboard navigation.");
+  } finally {
+    display("contrast",contrast);display("theme",theme);display("scale",dpi);
+  }
+}
 async function windowsResizeChecks(hw) {
+  accessibility("resize","1350");
+  await control("select","student-002");
   await control("focus","submission-passage");await control("range","submission-passage","3","6");
   await control("focus","score-002-0");await control("set","score-002-0","09.5");await control("range","score-002-0","1","2");
   const selection=accessibility("selectedText","score-002-0");
@@ -86,13 +117,15 @@ async function test(){
   await page.route("**/proof-client.js",r=>r.fulfill({path:path.join(dir,"client.js"),contentType:"text/javascript"}));
   const cdp=await page.context().newCDPSession(page);await cdp.send("WebAuthn.enable");
   await cdp.send("WebAuthn.addVirtualAuthenticator",{options:{protocol:"ctap2",ctap2Version:"ctap2_1",transport:"internal",hasResidentKey:true,hasUserVerification:true,hasPrf:true,isUserVerified:true,automaticPresenceSimulation:true}});
-  if(!windows && process.env.GRADER_PREVIOUS_APP){
+  if((!windows && process.env.GRADER_PREVIOUS_APP) || (windows && process.env.GRADER_WINDOWS_UPGRADE)){
     const socket=require("node:net").createServer();
     socket.listen(0,"127.0.0.1");await once(socket,"listening");
     const {port}=socket.address();await new Promise(resolve=>socket.close(resolve));
-    cli=spawn(path.join(process.env.GRADER_PREVIOUS_APP,"Contents/MacOS/AI Grader"),["--addr","127.0.0.1:"+port,"--data-dir",support],{cwd:dir,stdio:"ignore"});
+    const launchArgs=["--addr","127.0.0.1:"+port,"--data-dir",support];
+    cli=windows ? spawn("python",[path.join(__dirname,"../../../scripts/windows_activation.py"),binary,...launchArgs],{cwd:dir,stdio:["pipe","pipe","inherit"]})
+        : spawn(path.join(process.env.GRADER_PREVIOUS_APP,"Contents/MacOS/AI Grader"),launchArgs,{cwd:dir,stdio:"ignore"});
     origin="http://localhost:"+port;
-    await until(async()=>{const r=await fetch(origin);return r.ok;},"previous Mac installation");
+    await until(async()=>{const r=await fetch(origin);return r.ok;},"previous installed app");
   } else {
     cli=spawn(service,["--no-open","--addr","127.0.0.1:0","--data-dir",support],{cwd:dir,stdio:["ignore","pipe","inherit"]});
     const line=(await once(cli.stdout,"data"))[0].toString();origin=line.match(/http:\/\/localhost:\d+/)[0];
@@ -107,7 +140,12 @@ async function test(){
   const handins=path.join(dir,"學生 submissions");await fs.mkdir(handins);
   for(const id of ["Ada_001","Bo_002","Cam_003"])await fs.writeFile(path.join(handins,id+".txt"),"🙂\r\nanswer answer");
   await request("POST",hw+"/source",{path:handins});await request("POST",hw+"/score",{studentId:"002",index:0,score:10});
-  const closed=once(cli,"exit");cli.kill();await closed;cli=null;
+  const closed=once(cli,"exit");
+  if(windows && process.env.GRADER_WINDOWS_UPGRADE)cli.stdin.end();else cli.kill();
+  await closed;cli=null;
+  if(windows && process.env.GRADER_WINDOWS_UPGRADE){
+    execFileSync("pwsh",["-NoProfile","-NonInteractive","-File",path.join(__dirname,"../../../scripts/test-packaged-passkey.ps1"),"-ApplyUpgrade","-Package",process.env.GRADER_WINDOWS_UPGRADE],{stdio:"inherit"});
+  }
   const args=["--data-dir",support];
   if(!windows){
     const plist=path.join(path.dirname(binary),"../Info.plist");
@@ -115,6 +153,7 @@ async function test(){
     args.push("-AcknowledgedNotes."+value("GraderVersion")+"."+value("CFBundleVersion"),"YES");
   }
   if(windows){
+    if(process.env.GRADER_TEST_DISCOVERY)await fs.writeFile(path.join(dir,"check-graphical-tools"),"");
     await fs.writeFile(path.join(dir,"verification-run"),"");
     app=spawn("python",[path.join(__dirname,"../../../scripts/windows_activation.py"),binary,...args],{cwd:dir,stdio:["pipe","pipe","inherit"]});
     appPID=Number((await Promise.race([once(app.stdout,"data"),once(app,"exit").then(()=>{throw Error("Package activation failed");})]))[0].toString().trim());
@@ -174,7 +213,10 @@ async function test(){
   let layoutFailure;
   if(windows){
     await control("key","previous");
-    try { await windowsResizeChecks(hw); }
+    try {
+      await windowsResizeChecks(hw);
+      if(process.env.GRADER_TEST_WINDOWS_DISPLAY)await windowsAppearanceChecks(hw);
+    }
     catch(error) {
       layoutFailure=error;
       console.error("Windows layout check:",error.message);

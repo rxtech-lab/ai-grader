@@ -12,6 +12,7 @@ import (
 	"github.com/sirily11/ai-grader/internal/agent"
 	"github.com/sirily11/ai-grader/internal/bootstrap"
 	"github.com/sirily11/ai-grader/internal/grader"
+	"github.com/sirily11/ai-grader/internal/input"
 	"github.com/sirily11/ai-grader/internal/web"
 	frontend "github.com/sirily11/ai-grader/web"
 	"io"
@@ -74,13 +75,15 @@ func main() {
 	if probe == "" || *dir == "" {
 		panic("missing disposable installation")
 	}
-	if os.Getenv("GRADER_TEST_DISCOVERY") == "1" {
+	_, discoveryFile := os.Stat(filepath.Join(probe, "check-graphical-tools"))
+	if os.Getenv("GRADER_TEST_DISCOVERY") == "1" || discoveryFile == nil {
 		checks := make(map[string]bool)
-		for _, tool := range []string{"codex", "pdftoppm", "soffice"} {
+		for _, tool := range []string{"codex", "pdftoppm"} {
 			_, err := exec.LookPath(tool)
 			checks[tool] = err == nil
 		}
-		if output, err := exec.Command("codex", "--version").Output(); err == nil {
+		checks["soffice"] = input.OfficeExecutable() != ""
+		if output, err := agent.CLICommand(context.Background(), "codex", "codex", "--version").Output(); err == nil {
 			checks["codex version"] = len(output) > 0
 		}
 		data, _ := json.Marshal(checks)
