@@ -59,7 +59,17 @@ if ($Action -eq 'theme') {
     return
 }
 if ((Dpi) -eq [int]$Value) { 'true'; return }
-try { Start-Process 'ms-settings:display' -ErrorAction Stop } catch { 'unavailable'; return }
+function Apply-DisplayScale {
+    Add-Type -Path (Join-Path $PSScriptRoot 'DisplayScale.cs')
+    if ([GraderDisplayScale]::TrySet([int]$Value)) {
+        for ($i=0; $i -lt 15; $i++) {
+            if ((Dpi) -eq [int]$Value) { 'true'; return }
+            Start-Sleep -Milliseconds 200
+        }
+    }
+    'unavailable'
+}
+try { Start-Process 'ms-settings:display' -ErrorAction Stop } catch { Apply-DisplayScale; return }
 $settings = $null
 try {
     $root = [System.Windows.Automation.AutomationElement]::RootElement
@@ -76,7 +86,7 @@ try {
         }
         Start-Sleep -Milliseconds 400
     }
-    if (!$selector) { 'unavailable'; return }
+    if (!$selector) { Apply-DisplayScale; return }
     $selector.GetCurrentPattern([System.Windows.Automation.ExpandCollapsePattern]::Pattern).Expand()
     Start-Sleep -Milliseconds 300
     $sameProcess = [System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::ProcessIdProperty,$selector.Current.ProcessId)
@@ -87,13 +97,13 @@ try {
         } | Select-Object -First 1
         if ($option) { break }
     }
-    if (!$option) { 'unavailable'; return }
+    if (!$option) { Apply-DisplayScale; return }
     $option.GetCurrentPattern([System.Windows.Automation.SelectionItemPattern]::Pattern).Select()
     for($i=0; $i -lt 12; $i++) {
         if ((Dpi) -eq [int]$Value) { 'true'; return }
         Start-Sleep -Milliseconds 300
     }
-    'unavailable'
+    Apply-DisplayScale
 } finally {
     if ($settings) {
         $pattern = $null

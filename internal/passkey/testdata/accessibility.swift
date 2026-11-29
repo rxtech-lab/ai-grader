@@ -30,13 +30,13 @@ func attribute(_ element: AXUIElement, _ key: String) -> CFTypeRef? {
   return value
 }
 let windows = attribute(app, kAXWindowsAttribute) as? [AXUIElement] ?? []
-var queue = windows
+var queue = windows + (attribute(app, kAXChildrenAttribute) as? [AXUIElement] ?? [])
 var seen = Set<AXUIElement>()
 while let element = queue.popLast() {
   guard seen.insert(element).inserted else { continue }
   if attribute(element, kAXRoleAttribute) as? String == kAXMenuBarRole { continue }
   let values = [
-    kAXIdentifierAttribute, kAXTitleAttribute, kAXDescriptionAttribute, kAXValueAttribute,
+    kAXIdentifierAttribute, kAXTitleAttribute, kAXDescriptionAttribute, kAXValueAttribute, kAXPlaceholderValueAttribute,
   ]
   .compactMap { attribute(element, $0) as? String }
   if args[2] == "dump" {

@@ -48,7 +48,7 @@ async function control(action, name, ...values) {
   return until(() => accessibility(action, name, ...values) === "true", action+" "+name);
 }
 function display(action,value="") {
-  return execFileSync("powershell.exe",["-NoProfile","-NonInteractive","-ExecutionPolicy","Bypass","-File",path.join(__dirname,"display.ps1"),action,String(appPID),value],{encoding:"utf8",timeout:16000}).trim();
+  return execFileSync("powershell.exe",["-NoProfile","-NonInteractive","-ExecutionPolicy","Bypass","-File",path.join(__dirname,"display.ps1"),action,String(appPID),value],{encoding:"utf8",timeout:25000}).trim();
 }
 async function windowState(){
   const id=require("node:crypto").randomUUID();
@@ -179,6 +179,38 @@ async function request(method,url,payload){
     if(!res.ok)throw Error(await res.text());return res.json();
   },{method,url,payload});
 }
+async function homeworkCommand(name){
+  if (windows) await control("press","MoreButton");
+  else await control("press","Homework");
+  await control("press",name+(windows?"":"…"));
+}
+async function nativeExport(output){
+  if(!["001","002","003"].some(id=>ax("score-"+id+"-0")))await control("press","homework-proof");
+  await homeworkCommand("Export Grades");
+  await control("press",windows?"Graded only":"Graded students only");
+  await control("press",windows?"Choose Destination…":"Export…");
+  if(windows)await control("saveFile",output);
+  else {
+    await control("exists","Save");
+    const script=`on run argv
+      tell application "System Events" to tell (first application process whose unix id is (item 1 of argv as integer))
+        set frontmost to true
+        keystroke "a" using command down
+        keystroke (item 3 of argv)
+        keystroke "g" using {command down, shift down}
+        delay 0.5
+        keystroke (item 2 of argv)
+        key code 36
+        delay 0.6
+        key code 36
+      end tell
+    end run`;
+    execFileSync("osascript",["-e",script,String(appPID),path.dirname(output),path.basename(output)],{timeout:9000});
+  }
+  const csv=await until(()=>fs.readFile(output,"utf8"),"the native Save dialog exported the gradebook");
+  assert.match(csv,/^002,Bo Beta,8,10,8,10,8$/m);
+  console.log("The native export dialog wrote Bo’s saved 8/10 and criterion score to the selected CSV.");
+}
 async function documentChecks(hw,student){
   const {PDFDocument,PDFName,PDFDict,PDFRawStream,degrees}=require("../../input/third_party/pdf-lib/pdf-lib.min.js");
   const fixture=require("../../input/testdata/review-rotations.json");
@@ -193,7 +225,12 @@ async function documentChecks(hw,student){
   const person={ "001":"Ada","002":"Bo","003":"Cam" }[student];
   await fs.writeFile(path.join(folder,person+"_"+student+"_a.pdf"),await pdf.save());
   await fs.copyFile(path.join(__dirname,"../../viewer/testdata/illustrated-table.docx"),path.join(folder,person+"_"+student+"_b.docx"));
-  await request("POST",hw+"/source",{path:folder});
+  if(process.env.GRADER_TEST_NATIVE_FILES){
+    await homeworkCommand("Submission Files");
+    const field=windows?"Submission path":"Submission folder";
+    await control("focus",field);await control("set",field,folder);await control("press","Import");
+    await until(async()=>(await request("GET",hw)).files.some(f=>f.name.endsWith("_b.docx")),"native submission import");
+  } else await request("POST",hw+"/source",{path:folder});
   const session=await request("GET",hw),db=await request("GET","/api/database");
   const owner=session.rows.find(row=>row.id===student);
   const files=session.files.filter(file=>file.submission===owner.submission);
@@ -392,6 +429,7 @@ async function test(){
     assert.equal(saved.score,8);assert.equal(saved.annotations.filter(m=>m.note===stage).length,1);assert.equal(saved.annotations.at(-1).textStart,3);
     const out=path.join(dir,stage+".csv");await request("POST",hw+"/export",{path:out,gradedOnly:true});
     assert.match(await fs.readFile(out,"utf8"),/^002,Bo Beta,8,10,8,10,8$/m);
+    if(stage==="after" && process.env.GRADER_TEST_NATIVE_FILES)await nativeExport(path.join(dir,"native-recovered.csv"));
     const old=saved.annotations.at(-1);
     const {confirmation}=await request("POST","/api/recycle-bin/confirm-delete",{path:hw+"/annotation"});
     await page.evaluate(async({hw,old,confirmation})=>{

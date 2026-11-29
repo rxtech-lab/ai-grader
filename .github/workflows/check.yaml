@@ -70,6 +70,7 @@ jobs:
           python3 scripts/release/release.py compare --record "$BUILD_RECORD" --actual "$RUNNER_TEMP/actual.json"
       - name: Probe hosted accessibility and exercise native appearance and VoiceOver
         env:
+          GRADER_TEST_NATIVE_FILES: "1"
           APP_OUT: ${{ runner.temp }}/AI Grader.app
           BROWSER_TOOLS: ${{ runner.temp }}/browser
         run: scripts/test-macos-appearance.sh "$APP_OUT"
@@ -167,5 +168,6 @@ jobs:
           GRADER_TEST_DISCOVERY: "1"
           GRADER_TEST_HANDOFF_EXPIRY: "1"
           GRADER_TEST_WINDOWS_DISPLAY: "1"
+          GRADER_TEST_NATIVE_FILES: "1"
         shell: pwsh
         run: ./scripts/test-packaged-passkey.ps1

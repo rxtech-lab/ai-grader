@@ -5,6 +5,23 @@ $handle = (Get-Process -Id $AppPid).MainWindowHandle
 if ($handle -eq [IntPtr]::Zero) { 'false'; return }
 $window = [System.Windows.Automation.AutomationElement]::FromHandle($handle)
 if (!$window) { 'false'; return }
+if ($Action -eq 'saveFile') {
+    $scope = [System.Windows.Automation.TreeScope]
+    $any = [System.Windows.Automation.Condition]::TrueCondition
+    $dialogs = @($window) + @([System.Windows.Automation.AutomationElement]::RootElement.FindAll($scope::Children,$any) |
+        Where-Object { $_.Current.Name -match '^Save( As)?$' })
+    foreach ($dialog in $dialogs) {
+        $items = $dialog.FindAll($scope::Descendants,$any)
+        $name = $items | Where-Object { $_.Current.ControlType -eq [System.Windows.Automation.ControlType]::Edit -and ($_.Current.Name -match '^File name' -or $_.Current.AutomationId -eq '1001') } | Select-Object -First 1
+        $save = $items | Where-Object { $_.Current.ControlType -eq [System.Windows.Automation.ControlType]::Button -and $_.Current.Name -eq 'Save' } | Select-Object -First 1
+        if ($name -and $save) {
+            $name.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).SetValue($Control)
+            $save.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
+            'true';return
+        }
+    }
+    'false';return
+}
 if ($Action -eq 'resize') {
     Add-Type -TypeDefinition 'using System; using System.Runtime.InteropServices; public static class GraderWindow { [DllImport("user32")] public static extern IntPtr SetThreadDpiAwarenessContext(IntPtr value); [StructLayout(LayoutKind.Sequential)] public struct Rect { public int Left,Top,Right,Bottom; } [DllImport("user32")] public static extern bool GetClientRect(IntPtr hwnd,out Rect rect); [DllImport("user32")] public static extern uint GetDpiForWindow(IntPtr hwnd); [DllImport("user32")] public static extern bool SetWindowPos(IntPtr hwnd, IntPtr top, int x, int y, int w, int h, uint flags); }'
     $null = [GraderWindow]::SetThreadDpiAwarenessContext([IntPtr](-4))
