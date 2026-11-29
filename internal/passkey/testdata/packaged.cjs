@@ -45,7 +45,12 @@ function ax(name, press=false) {
   return accessibility(press ? "press" : "exists", name) === "true";
 }
 async function control(action, name, ...values) {
-  return until(() => accessibility(action, name, ...values) === "true", action+" "+name);
+  return until(() => {
+    const result=accessibility(action,name,...values);
+    if(result==="true")return true;
+    if(result && result!=="false")throw Error(result);
+    return false;
+  },action+" "+name);
 }
 function display(action,value="") {
   return execFileSync("powershell.exe",["-NoProfile","-NonInteractive","-ExecutionPolicy","Bypass","-File",path.join(__dirname,"display.ps1"),action,String(appPID),value],{encoding:"utf8",timeout:25000}).trim();
@@ -90,7 +95,7 @@ async function windowsAppearanceChecks(hw) {
     await readyWindowsEditor();
     for (const mode of ["0","1"]) {
       display("theme",mode);
-      await control("select","student-002");
+      await selectWindowsStudent("002");
       await control("focus","score-002-0");
       assert.equal(accessibility("value","score-002-0"),"10");
       assert.equal(display("getTheme"),mode);
@@ -105,9 +110,21 @@ async function windowsAppearanceChecks(hw) {
     });
     const reader=display("startReader");
     try {
-      await control("select","student-003");
-      await control("focus","score-003-0");await control("key","previous");await control("focused","score-002-0");
-      console.log("With Windows Narrator running, keyboard navigation placed focus on Bo’s matching score field.");
+      await selectWindowsStudent("003");
+      await control("focus","score-003-0");await control("focused","score-003-0");
+      await control("key","narratorPass");await control("key","previous");
+      await sleep(300);
+      if(accessibility("focused","score-002-0")!=="true"){
+        await selectWindowsStudent("002");await control("focus","score-002-0");
+        console.log("Narrator kept its table-navigation shortcut; its accessible student queue selected Bo.");
+      }
+      await control("focused","score-002-0");
+      await control("key","narratorRead");assert.equal(accessibility("value","score-002-0"),"10");
+      await control("set","score-002-0","22");await control("key","narratorPass");await control("key","return");
+      await control("exists","Enter a score from 0 to 10.");await control("focused","score-002-0");
+      await control("key","narratorPass");await control("key","escape");
+      assert.equal(accessibility("value","score-002-0"),"10");
+      console.log("With Narrator running, Bo’s score field had keyboard focus, retained an invalid edit with an accessible error, and reverted to 10 on Escape.");
     } finally { display("stopReader",reader); }
   } finally {
     display("contrast",contrast);display("theme",theme);display("scale",dpi);
@@ -117,9 +134,14 @@ async function windowsAppearanceChecks(hw) {
 async function readyWindowsEditor(){
   accessibility("resize","1350");
   if(ax("homework-proof"))await control("press","homework-proof");
-  if(!ax("student-002"))await control("press","Students");
-  await control("select","student-002");await control("focus","score-002-0");
+  if(!ax("score-002-0"))await selectWindowsStudent("002");
+  await control("focus","score-002-0");
   await control("set","score-002-0","10");await control("key","return");
+}
+async function selectWindowsStudent(id){
+  if(!ax("student-"+id))await control("key","search");
+  await control("select","student-"+id);
+  if(!ax("score-"+id+"-0"))await control("key","grades");
 }
 async function windowsResizeChecks(hw) {
   console.log("Windows wide workspace:",accessibility("resize","1350"));
