@@ -21,7 +21,7 @@ const maxPack = 32 << 20
 var commitID = regexp.MustCompile("^[0-9a-f]{40}$")
 
 // CheckoutPack resolves ref once and fetches the objects for that exact commit.
-// The host brokers two requests to fixed GitHub endpoints. The Git indexer,
+// The host brokers requests to fixed GitHub endpoints. The Git indexer,
 // checkout filters and all student files stay in the offline attempt container.
 func (repos Reader) CheckoutPack(ctx context.Context, name, ref string) (string, []byte, error) {
 	return repos.checkoutPack(ctx, name, ref, client)
@@ -35,38 +35,21 @@ func (repos Reader) checkoutPack(ctx context.Context, name, ref string, c *http.
 	if ref == "" || len(ref) > 255 || strings.ContainsAny(ref, "\x00\r\n") {
 		return "", nil, errors.New("select a submitted branch, tag or commit, or HEAD for the default branch")
 	}
-	query := url.Values{"per_page": {"1"}, "sha": {ref}}
-	if ref == "HEAD" {
-		query.Del("sha")
-	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "https://api.github.com/repos/"+name+"/commits?"+query.Encode(), nil)
+	sha, err := resolveCommit(ctx, c, name, ref)
 	if err != nil {
 		return "", nil, err
 	}
-	resp, err := c.Do(req)
-	if err != nil {
-		return "", nil, err
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		return "", nil, fmt.Errorf("resolve submitted ref: GitHub returned %d", resp.StatusCode)
-	}
-	var commits []struct{ SHA string }
-	if err := json.NewDecoder(io.LimitReader(resp.Body, 2<<20)).Decode(&commits); err != nil || len(commits) != 1 || !commitID.MatchString(commits[0].SHA) {
-		return "", nil, errors.New("GitHub did not return a commit for this ref")
-	}
-	sha := commits[0].SHA
 	// Git protocol v2 stateless shallow fetch, no repository URL supplied by a tool caller.
 	packet := func(line string) string { return fmt.Sprintf("%04x%s", 4+len(line), line) }
 	body := packet("command=fetch\n") + "0001" + packet("no-progress\n") + packet("ofs-delta\n") + packet("deepen 1\n") + packet("want "+sha+"\n") + packet("done\n") + "0000"
-	req, err = http.NewRequestWithContext(ctx, http.MethodPost, "https://github.com/"+name+".git/git-upload-pack", strings.NewReader(body))
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, "https://github.com/"+name+".git/git-upload-pack", strings.NewReader(body))
 	if err != nil {
 		return "", nil, err
 	}
 	req.Header.Set("Git-Protocol", "version=2")
 	req.Header.Set("Content-Type", "application/x-git-upload-pack-request")
 	req.Header.Set("Accept", "application/x-git-upload-pack-result")
-	resp, err = c.Do(req)
+	resp, err := c.Do(req)
 	if err != nil {
 		return "", nil, err
 	}
@@ -76,6 +59,33 @@ func (repos Reader) checkoutPack(ctx context.Context, name, ref string, c *http.
 	}
 	pack, err := readPack(io.LimitReader(resp.Body, maxPack+1<<20))
 	return sha, pack, err
+}
+
+func resolveCommit(ctx context.Context, c *http.Client, name, ref string) (string, error) {
+	if sha := strings.ToLower(ref); commitID.MatchString(sha) {
+		return sha, nil
+	}
+	query := url.Values{"per_page": {"1"}}
+	if ref != "HEAD" {
+		query.Set("sha", ref)
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "https://api.github.com/repos/"+name+"/commits?"+query.Encode(), nil)
+	if err != nil {
+		return "", err
+	}
+	resp, err := c.Do(req)
+	if err != nil {
+		return "", err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return "", fmt.Errorf("resolve submitted ref: GitHub returned %d", resp.StatusCode)
+	}
+	var commits []struct{ SHA string }
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 2<<20)).Decode(&commits); err != nil || len(commits) != 1 || !commitID.MatchString(commits[0].SHA) {
+		return "", errors.New("GitHub did not return a commit for this ref")
+	}
+	return commits[0].SHA, nil
 }
 
 func readPack(r io.Reader) ([]byte, error) {

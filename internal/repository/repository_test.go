@@ -13,6 +13,30 @@ type transportFunc func(*http.Request) (*http.Response, error)
 
 func (f transportFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
 
+func TestResolveSubmittedCommit(t *testing.T) {
+	const sha = "7fd1a60b01f91b314f59955a4e4d4e80d8edf11d"
+	for _, ref := range []string{sha, strings.ToUpper(sha), "HEAD", "homework/one", "v1"} {
+		t.Run(ref, func(t *testing.T) {
+			lookups := 0
+			c := &http.Client{Transport: transportFunc(func(r *http.Request) (*http.Response, error) {
+				lookups++
+				branch := ref
+				if ref == "HEAD" {
+					branch = ""
+				}
+				if r.URL.Host != "api.github.com" || r.URL.Path != "/repos/school/hand-in/commits" || r.URL.Query().Get("sha") != branch {
+					t.Fatalf("unexpected ref lookup %s", r.URL)
+				}
+				return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(`[{"sha":"` + sha + `"}]`))}, nil
+			})}
+			got, err := resolveCommit(t.Context(), c, "school/hand-in", ref)
+			if err != nil || got != sha || (lookups == 0) != strings.EqualFold(ref, sha) {
+				t.Fatalf("resolved %q with %d GitHub API requests: %v", got, lookups, err)
+			}
+		})
+	}
+}
+
 func TestReadAttachedRepository(t *testing.T) {
 	repos := Reader(Names("https://github.com/School/Hand-in.git and https://github.com/school/hand-in/blob/lesson/answer.go"))
 	if !slices.Equal(repos, []string{"school/hand-in"}) {
