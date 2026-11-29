@@ -10,6 +10,10 @@ export function versionedURL(path: string) {
   return path + (path.includes("?") ? "&" : "?") + "generation=" + encodeURIComponent(generation);
 }
 
+export function submissionFileURL(path: string, homeworkGeneration: number) {
+  return versionedURL(`${path}?homeworkGeneration=${homeworkGeneration}`);
+}
+
 export class ApiError extends Error {
   constructor(message: string, readonly status: number) {
     super(message);

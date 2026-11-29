@@ -1,6 +1,7 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, type Dispatch, type SetStateAction } from "react";
 import {
-  Alert, Box, Button, Chip, CircularProgress, IconButton, Paper, Skeleton, Tab, Tabs, ToggleButton, Tooltip, Typography,
+  Alert, Box, Button, Chip, CircularProgress, Dialog, DialogActions, DialogContent, DialogTitle, IconButton, List, ListItemButton,
+  ListItemText, Paper, Skeleton, Tab, Tabs, ToggleButton, Tooltip, Typography,
 } from "@mui/material";
 import { alpha } from "@mui/material/styles";
 import DrawRounded from "@mui/icons-material/DrawRounded";
@@ -10,8 +11,9 @@ import ZoomInRounded from "@mui/icons-material/ZoomInRounded";
 import ZoomOutRounded from "@mui/icons-material/ZoomOutRounded";
 import CommentRounded from "@mui/icons-material/CommentRounded";
 import FolderOffRounded from "@mui/icons-material/FolderOffRounded";
+import HistoryRounded from "@mui/icons-material/HistoryRounded";
 import { AnimatePresence, motion } from "motion/react";
-import { errorText, hwPath, versionedURL } from "../api/client";
+import { errorText, hwPath, submissionFileURL } from "../api/client";
 import type { Bounds, HomeworkSession, SubmissionFile } from "../api/types";
 import { useFeedback } from "../components/Feedback";
 import { downloadAnnotated, markTitle, marksOnFile, type Mark } from "./annotations";
@@ -26,34 +28,94 @@ export interface Focus {
   nonce: number;
 }
 
-export function SubmissionViewer({ session, view, focus, canEdit, onEditMark, onNewMark, onChooseSource }: {
+export function SubmissionViewer({ session, view, focus, zoom, setZoom, canEdit: editable, onEditMark, onNewMark, onChooseSource }: {
   session: HomeworkSession; view: RowView; focus: Focus | null; canEdit: boolean;
+  zoom: number; setZoom: Dispatch<SetStateAction<number>>;
   onEditMark: (m: Mark) => void; onNewMark: (t: AnnotationTarget) => void; onChooseSource: () => void;
 }) {
   const feedback = useFeedback();
-  const files = useMemo(() => session.files.filter((f) => f.submission === view.row.submission), [session.files, view.row.submission]);
-  const drawings = view.grading ? view.job?.drawings : null;
-  const fileMarks = useMemo(() => files.map((file) => marksOnFile(view.grades, drawings, file)), [files, view.grades, drawings]);
+  const latest = view.row.submission;
+  const attempts = session.submissions.find((sub) => sub.index === latest)?.attempts;
+  const [attemptIndex, setAttemptIndex] = useState(latest);
+  const [pickerOpen, setPickerOpen] = useState(false);
+  const historical = attemptIndex !== latest;
+  const canEdit = editable && !historical;
+  const attempt = attempts?.find((item) => item.index === attemptIndex);
+  const late = attempt?.late ?? view.row.late;
+  const canChooseAttempt = attempts && attempts.length > 1;
+  const relatedFiles = useMemo(() => {
+    const indices = new Set(attempts?.map((item) => item.index) ?? [latest]);
+    return session.files.filter((file) => indices.has(file.submission));
+  }, [session.files, attempts, latest]);
+  const keyCounts = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const file of relatedFiles) counts.set(file.key, (counts.get(file.key) ?? 0) + 1);
+    return counts;
+  }, [relatedFiles]);
+  const files = useMemo(() => relatedFiles.filter((file) => file.submission === attemptIndex), [relatedFiles, attemptIndex]);
+  const drawings = !historical && view.grading ? view.job?.drawings : null;
+  const fileMarks = useMemo(() => files.map((file) => historical && keyCounts.get(file.key) !== 1
+    ? [] : marksOnFile(view.grades, drawings, file)), [files, view.grades, drawings, historical, keyCounts]);
   const [active, setActive] = useState<number | null>(null);
   const [draw, setDraw] = useState(false);
-  const [zoom, setZoom] = useState(1);
   const [preview, setPreview] = useState<{ file: string; layout: boolean } | null>(null);
   const base = `${hwPath(session.homework.classId, session.homework.id)}/files`;
-
-  const focusIndex = focus ? files.findIndex((f) => f.key === focus.file) : -1;
-  useEffect(() => { setActive(null); setDraw(false); setPreview(null); }, [view.row.id]);
+  const focusedFile = focus && (relatedFiles.find((file) => file.submission === latest && file.key === focus.file) ??
+    relatedFiles.find((file) => file.key === focus.file && keyCounts.get(file.key) === 1));
+  const focusAttempt = focusedFile?.submission;
+  const focusIndex = focusedFile ? relatedFiles.filter((file) => file.submission === focusAttempt).indexOf(focusedFile) : -1;
   useEffect(() => {
-    if (focus && focusIndex >= 0) {
+    if (focus && focusAttempt != null) {
+      setAttemptIndex(focusAttempt);
       setActive(focusIndex);
       setDraw(false);
       setPreview({ file: focus.file, layout: focus.textStart == null });
     }
-  }, [focus, focusIndex]);
+  }, [focus, focusAttempt, focusIndex]);
+
+  const attemptLabel = attempt?.number ? `Attempt ${attempt.number}` : "Earlier submission";
+  const attemptControls = (canChooseAttempt || late) ? (
+    <Box sx={{ display: "flex", alignItems: "center", gap: 1, px: 1.5, py: 0.5, borderBottom: 1, borderColor: "divider" }}>
+      {canChooseAttempt && (
+        <>
+          <Button size="small" aria-label="Choose submission attempt" aria-haspopup="dialog" startIcon={<HistoryRounded />} onClick={() => setPickerOpen(true)}>
+            {historical ? attemptLabel : "Latest submission"}
+          </Button>
+          <Dialog open={pickerOpen} onClose={() => setPickerOpen(false)} maxWidth="xs" fullWidth aria-labelledby="attempt-picker-title">
+            <DialogTitle id="attempt-picker-title">Choose submission attempt</DialogTitle>
+            <DialogContent sx={{ px: 1.5 }}>
+              <List disablePadding>
+                {attempts.map((item) => (
+                  <ListItemButton key={item.index} selected={item.index === attemptIndex} aria-current={item.index === attemptIndex} onClick={() => {
+                    if (item.index !== attemptIndex) {
+                      setAttemptIndex(item.index);
+                      setActive(null);
+                      setDraw(false);
+                      setPreview(null);
+                    }
+                    setPickerOpen(false);
+                  }} sx={{ gap: 1.5 }}>
+                    <ListItemText primary={item.number ? `Attempt ${item.number}` : "Unnumbered submission"}
+                      secondary={item.modifiedAt > 0 ? `Files modified ${new Date(item.modifiedAt).toLocaleString()}` : undefined} />
+                    {item.index === latest && <Chip size="small" label="Latest" />}
+                    {item.late && <Chip size="small" color="warning" label="Late" variant="outlined" />}
+                  </ListItemButton>
+                ))}
+              </List>
+            </DialogContent>
+            <DialogActions><Button onClick={() => setPickerOpen(false)}>Close</Button></DialogActions>
+          </Dialog>
+        </>
+      )}
+      {late && <Chip size="small" color="warning" label="Late" variant="outlined" />}
+    </Box>
+  ) : null;
 
   if (files.length === 0) {
     return (
-      <Box sx={{ height: "100%", display: "grid", placeItems: "center", p: 4, textAlign: "center", color: "text.secondary" }}>
-        <Box>
+      <Box sx={{ height: "100%", display: "flex", flexDirection: "column" }}>
+        {attemptControls}
+        <Box sx={{ flex: 1, display: "grid", placeContent: "center", justifyItems: "center", p: 4, textAlign: "center", color: "text.secondary" }}>
           <FolderOffRounded sx={{ fontSize: 56, opacity: 0.5 }} />
           <Typography variant="h6" color="text.primary" sx={{ mt: 1 }}>{view.row.kind === "roster" ? "No submission from this student" : "Submission files unavailable"}</Typography>
           <Typography sx={{ mt: 1, maxWidth: 380 }}>
@@ -68,7 +130,7 @@ export function SubmissionViewer({ session, view, focus, canEdit, onEditMark, on
   const fileIndex = active === null ? initialIndex : Math.min(active, files.length - 1);
   const file = files[fileIndex];
   const path = `${base}/${file.id}`;
-  const url = versionedURL(path);
+  const url = submissionFileURL(path, session.generation);
   const isPDF = file.kind === "pdf";
   const isDocument = file.kind === "document";
   const isText = file.kind === "text";
@@ -83,13 +145,14 @@ export function SubmissionViewer({ session, view, focus, canEdit, onEditMark, on
   const initialMark = active === null && preview === null
     ? marks.find(({ mark, pending }) => !pending && (hasPages ? mark.textStart == null : textMode && mark.textStart != null))?.mark
     : undefined;
-  const fileFocus = focus?.file === file.key ? focus : initialMark ? {
+  const fileFocus = focusedFile === file ? focus : initialMark ? {
     file: file.key, page: initialMark.page, textStart: initialMark.textStart, nonce: 0,
   } : null;
   const download = () => feedback.run("Preparing annotated PDF…", () => downloadAnnotated(url, file, marks, session.homework, view.row.name), "Annotated PDF ready");
 
   return (
     <Box sx={{ height: "100%", display: "flex", flexDirection: "column", minHeight: 0 }}>
+      {attemptControls}
       <Box sx={{ display: "flex", alignItems: "center", borderBottom: 1, borderColor: "divider", px: 1, gap: 0.5, minHeight: 52 }}>
         <Tabs value={fileIndex} onChange={(_, v) => { setActive(v); setDraw(false); }} variant="scrollable" aria-label="Submission files" sx={{ flex: 1, minWidth: 0, minHeight: 44 }}>
           {files.map((f) => (
@@ -109,7 +172,7 @@ export function SubmissionViewer({ session, view, focus, canEdit, onEditMark, on
             {layout ? (markdown ? "Source" : "Text") : (markdown ? "Preview" : "Layout")}
           </Button>
         )}
-        {canAnnotate && (
+        {canAnnotate && !historical && (
           <Tooltip title={canEdit ? (hasPages ? "Drag on a page to add a mark" : "Select text to add a mark") : "Marks can be added after the question is graded"}>
             <span>
               <ToggleButton value="draw" size="small" selected={draw} disabled={!canEdit} onChange={() => {
@@ -133,13 +196,13 @@ export function SubmissionViewer({ session, view, focus, canEdit, onEditMark, on
       )}
       <Box sx={{ flex: 1, minHeight: 0, overflow: "auto", bgcolor: (t) => (t.palette.mode === "dark" ? "#0D0F13" : "#E9EBF2") }}>
         {hasPages && (
-          <PdfPages key={url} url={path} file={file} marks={marks.filter((m) => m.mark.textStart == null)} zoom={zoom} draw={draw && canEdit}
+          <PdfPages key={url} url={path} generation={session.generation} file={file} marks={marks.filter((m) => m.mark.textStart == null)} zoom={zoom} draw={draw && canEdit}
             focusPage={fileFocus?.textStart == null ? fileFocus : null} onMark={(m) => !m.pending && canEdit && onEditMark(m)}
             onDraw={(page, bounds) => { setDraw(false); onNewMark({ question: null, position: -1, original: null, file: file.key, page, bounds }); }} />
         )}
         {file.kind === "image" && <Box sx={{ p: 3, textAlign: "center" }}><img src={url} alt={file.name} style={{ maxWidth: "100%", borderRadius: 8, boxShadow: "0 4px 24px rgba(0,0,0,.15)" }} /></Box>}
         {(isDocument || isText) && !hasPages && (
-          <TextPreview key={url} base={base} file={file} files={files} zoom={zoom} markdown={!textMode} marks={marks}
+          <TextPreview key={url} base={base} generation={session.generation} file={file} files={files} zoom={zoom} markdown={!textMode} marks={marks}
             selecting={draw && canEdit} focus={fileFocus} onMark={canEdit ? onEditMark : undefined}
             onSelect={(textStart, quote) => {
               setDraw(false);
@@ -157,8 +220,8 @@ export function SubmissionViewer({ session, view, focus, canEdit, onEditMark, on
   );
 }
 
-function PdfPages({ url, file, marks, zoom, draw, focusPage, onMark, onDraw }: {
-  url: string; file: SubmissionFile; marks: Mark[]; zoom: number; draw: boolean; focusPage: Focus | null;
+function PdfPages({ url, generation, file, marks, zoom, draw, focusPage, onMark, onDraw }: {
+  url: string; generation: number; file: SubmissionFile; marks: Mark[]; zoom: number; draw: boolean; focusPage: Focus | null;
   onMark: (m: Mark) => void; onDraw: (page: number, b: Bounds) => void;
 }) {
   const [pages, setPages] = useState<number | null>(null);
@@ -168,13 +231,13 @@ function PdfPages({ url, file, marks, zoom, draw, focusPage, onMark, onDraw }: {
   const focusNonce = focusPage?.nonce;
   useEffect(() => {
     const controller = new AbortController();
-    fetch(versionedURL(`${url}/pages`), { signal: controller.signal }).then(async (r) => {
+    fetch(submissionFileURL(`${url}/pages`, generation), { signal: controller.signal }).then(async (r) => {
       const data = await r.json();
       if (!r.ok) throw new Error(data.error || `Preview unavailable (HTTP ${r.status})`);
       setPages(data.pages);
     }).catch((e) => { if (!controller.signal.aborted) setError(errorText(e)); });
     return () => controller.abort();
-  }, [url]);
+  }, [url, generation]);
   useEffect(() => {
     if (focusedPage != null && pages) refs.current[focusedPage]?.scrollIntoView({ behavior: focusNonce ? "smooth" : "instant", block: "start" });
   }, [focusedPage, focusNonce, pages]);
@@ -184,7 +247,7 @@ function PdfPages({ url, file, marks, zoom, draw, focusPage, onMark, onDraw }: {
     <Box sx={{ py: 3, px: 2 }}>
       {Array.from({ length: pages }, (_, i) => i + 1).map((p) => (
         <Box key={p} ref={(el: HTMLDivElement | null) => { refs.current[p] = el; }} sx={{ width: previewWidth(zoom), mx: "auto", mb: 2, scrollMarginTop: 16 }}>
-          <PdfPage src={versionedURL(`${url}/pages/${p}`)} page={p} marks={marks.filter((m) => m.mark.page === p)} draw={draw}
+          <PdfPage src={submissionFileURL(`${url}/pages/${p}`, generation)} page={p} marks={marks.filter((m) => m.mark.page === p)} draw={draw}
             highlighted={focusPage?.page === p ? focusPage.nonce : 0} onMark={onMark} onDraw={(b) => onDraw(p, b)} />
           <Typography variant="caption" color="text.secondary" sx={{ display: "block", textAlign: "center", mt: 0.5 }}>Page {p} of {pages}</Typography>
         </Box>

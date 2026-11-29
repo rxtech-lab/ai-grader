@@ -24,7 +24,7 @@ async function file(name){return until(()=>fs.readFile(path.join(dir,name),"utf8
 function accessibility(action, name="", ...values) {
   if(windows) return execFileSync("powershell.exe",["-NoProfile","-NonInteractive","-ExecutionPolicy","Bypass","-File",path.join(__dirname,"accessibility.ps1"),String(appPID),action,name,...values],{encoding:"utf8",timeout:9000}).trim();
   if(action==="key"){
-    const key = name==="next" ? "125 using {command down, option down}" : name==="previous" ? "126 using {command down, option down}" : "36";
+    const key = name==="next" ? "125 using {command down, option down}" : name==="previous" ? "126 using {command down, option down}" : name==="quit" ? "12 using {command down}" : "36";
     const script = `tell application "System Events" to tell (first application process whose unix id is ${app.pid})
       set frontmost to true
       if frontmost is false then return false
@@ -117,9 +117,18 @@ async function test(){
     await fs.writeFile(path.join(dir,"verification-run"),"");
     app=spawn("python",[path.join(__dirname,"../../../scripts/windows_activation.py"),binary,...args],{cwd:dir,stdio:["pipe","pipe","inherit"]});
     appPID=Number((await Promise.race([once(app.stdout,"data"),once(app,"exit").then(()=>{throw Error("Package activation failed");})]))[0].toString().trim());
-  } else {app=spawn(binary,args,{cwd:dir,env:{...process.env,GRADER_PROBE_DIR:dir},stdio:["ignore","ignore","inherit"]});appPID=app.pid;}
+  } else {
+    const environment={...process.env,GRADER_PROBE_DIR:dir};
+    if(process.env.GRADER_TEST_DISCOVERY)environment.PATH="/usr/bin:/bin:/usr/sbin:/sbin";
+    app=spawn(binary,args,{cwd:dir,env:environment,stdio:["ignore","ignore","inherit"]});appPID=app.pid;
+  }
   app.on("exit",(code,signal)=>console.log("Test desktop exited",code??signal));
   origin=await file("origin");
+  if(process.env.GRADER_TEST_DISCOVERY){
+    const tools=JSON.parse(await file("graphical-tools"));
+    for(const tool of ["codex","pdftoppm","soffice","codex version"])assert.equal(tools[tool],true,tool);
+    console.log("The native launcher found Poppler, LibreOffice and a runnable Codex CLI from the graphical system PATH.");
+  }
   await control("press","unlock-gradebook");await file("delivered");
   await control("press",windows?"Cancel":"Cancel Unlock");
   await until(()=>fs.stat(path.join(dir,"canceled-handoff")),"service canceled native handoff");
@@ -199,6 +208,7 @@ async function test(){
     },{hw,old,confirmation});
   }
   console.log("Before-commit and lost-response restarts recovered one two-point mark and 8/10 in the gradebook and CSV.");
+  await request("POST",hw+"/source",{path:handins});
   if(!["001","002","003"].some(id=>ax("score-"+id+"-0")))await control("press","homework-proof");
   const selected=await until(()=>["001","002","003"].find(id=>ax("score-"+id+"-0")),"selected score");
   const snapshot=await request("GET",hw), queue=snapshot.rows.find(r=>r.id===selected).queue, field="score-"+selected+"-0";
@@ -214,7 +224,18 @@ async function test(){
   await fs.rm(path.join(dir,"events-offline"));
   await until(()=>accessibility("value",field)==="9","reconnected native score");
   assert(!ax("Prior run"),"obsolete job remained in the selected submission");
+  async function relaunchGate(){
+    await fs.rm(path.join(dir,"relaunch-result"),{force:true});
+    await fs.writeFile(path.join(dir,"prepare-relaunch"),"");
+    return (await until(async()=>JSON.parse(await fs.readFile(path.join(dir,"relaunch-result"),"utf8")),"relaunch gate")).ready;
+  }
+  assert.equal(await relaunchGate(),false);
+  await control("key","quit");await control("press",windows?"Cancel":"Continue Grading");
+  assert.equal((await request("GET",hw)).running,1);
   await fs.writeFile(path.join(dir,"finish-grade"),"");
+  await until(async()=>(await request("GET",hw)).running===0,"finished grade");
+  assert.equal(await relaunchGate(),true);
   console.log("Reconnecting during a new homework generation replaced the previous running job and restored its current score.");
+  console.log("Closing during grading offered to keep working. The relaunch gate opened only after the active job finished.");
 }
 test().catch(e=>{console.error(e);process.exitCode=1;}).finally(async()=>{if(windows)app?.stdin.end();else app?.kill();cli?.kill();await browser?.close();});

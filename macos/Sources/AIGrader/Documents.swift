@@ -17,6 +17,14 @@ struct SubmissionView: View {
   @State private var selection: MarkSelection?
   @State private var data: Data?
   @State private var failure = ""
+  @FocusState private var viewerFocused: Bool
+  var anchor: MarkSelection? {
+    guard let anchor = model.documentMark, anchor.key.book == model.book,
+      anchor.key.route == model.activeRoute,
+      anchor.key.row == model.review.selected, anchor.mark.file == file?.key
+    else { return nil }
+    return anchor
+  }
   var files: [SubmissionFile] {
     model.review.session?.files.filter { $0.submission == model.review.current?.submission } ?? []
   }
@@ -27,7 +35,28 @@ struct SubmissionView: View {
       + (f.kind == "document" && !passage || f.kind == "pdf"
         ? "/pdf" : f.kind == "document" || f.kind == "text" ? "/text" : "")
   }
+  private var previewRequest: String {
+    [model.book, path, file?.key ?? "", String(model.review.session?.generation ?? 0)].joined(
+      separator: "|")
+  }
   var body: some View {
+    preview
+      .frame(maxWidth: .infinity, maxHeight: .infinity)
+      .focusable().focused($viewerFocused)
+      .onChange(of: model.focusRevision) { _, _ in
+        if model.focusCriterion == nil { viewerFocused = true }
+      }
+      .onChange(of: model.documentMark?.id) { _, _ in
+        guard let location = model.documentMark,
+          let target = files.first(where: { $0.key == location.mark.file })
+        else { return }
+        fileID = target.id
+        passage = location.mark.textStart != nil
+      }
+      .task(id: previewRequest) { await loadFile() }
+      .sheet(item: $selection) { MarkEditor(model: model, selection: $0) }
+  }
+  private var preview: some View {
     VStack(spacing: 0) {
       if let f = file {
         HStack {
@@ -55,14 +84,15 @@ struct SubmissionView: View {
         } else if let data {
           if f.kind == "pdf" || (f.kind == "document" && !passage) {
             NativePDF(
-              data: data, marks: marks(f), marking: marking,
+              data: data, marks: marks(f), marking: marking, anchor: anchor,
               select: { page, bounds in
                 var mark = Mark(file: f.key, page: page)
                 mark.bounds = bounds
                 begin(mark)
               })
           } else if f.kind == "text" || f.kind == "document" {
-            NativeText(data: data, marks: marks(f), marking: marking) { quote, offset in
+            NativeText(data: data, marks: marks(f), marking: marking, anchor: anchor) {
+              quote, offset in
               var mark = Mark(file: f.key, page: 1)
               mark.quote = quote
               mark.textStart = offset
@@ -82,24 +112,20 @@ struct SubmissionView: View {
           description: Text(
             "Choose Submission Files in the Homework menu to import this homework’s hand-ins."))
       }
-    }.frame(maxWidth: .infinity, maxHeight: .infinity)
-      .task(
-        id: model.book + "|" + path + "|" + (file?.key ?? "") + "|"
-          + String(model.review.session?.generation ?? 0)
-      ) {
-        data = nil
-        failure = ""
-        marking = false
-        guard let client = model.client, !path.isEmpty else { return }
-        do {
-          let bytes = try await client.bytes(
-            path + "?homeworkGeneration=" + String(model.review.session?.generation ?? 0),
-            generation: model.generation)
-          try Task.checkCancellation()
-          data = bytes
-        } catch { if !Task.isCancelled { failure = error.localizedDescription } }
-      }
-      .sheet(item: $selection) { MarkEditor(model: model, selection: $0) }
+    }
+  }
+  private func loadFile() async {
+    data = nil
+    failure = ""
+    marking = false
+    guard let client = model.client, !path.isEmpty else { return }
+    do {
+      let bytes = try await client.bytes(
+        path + "?homeworkGeneration=" + String(model.review.session?.generation ?? 0),
+        generation: model.generation)
+      try Task.checkCancellation()
+      data = bytes
+    } catch { if !Task.isCancelled { failure = error.localizedDescription } }
   }
   func marks(_ f: SubmissionFile) -> [Mark] {
     guard let r = model.review.current else { return [] }
@@ -131,7 +157,15 @@ struct SubmissionView: View {
 
 private final class MarkPDFView: PDFView {
   var marking = false
-  var callback: ((Int, Bounds) -> Void)?
+  var callback: ((Int, Bounds?) -> Void)?
+  var lastAnchor: UUID?
+  override func keyDown(with event: NSEvent) {
+    if marking && event.keyCode == 36, let page = currentPage, let document {
+      callback?(document.index(for: page) + 1, nil)
+    } else {
+      super.keyDown(with: event)
+    }
+  }
   var start: CGPoint?
   var selectionLayer = CAShapeLayer()
   var renderedData: Data?
@@ -179,7 +213,8 @@ private final class MarkPDFView: PDFView {
 }
 private struct NativePDF: NSViewRepresentable {
   let data: Data, marks: [Mark], marking: Bool
-  let select: (Int, Bounds) -> Void
+  let anchor: MarkSelection?
+  let select: (Int, Bounds?) -> Void
   func makeNSView(context: Context) -> MarkPDFView {
     let v = MarkPDFView()
     v.displayBox = .cropBox
@@ -197,6 +232,16 @@ private struct NativePDF: NSViewRepresentable {
     if changed {
       v.document = PDFDocument(data: data)
       v.renderedData = data
+    }
+    if let anchor, anchor.id != v.lastAnchor, let page = v.document?.page(at: anchor.mark.page - 1)
+    {
+      v.lastAnchor = anchor.id
+      if let bounds = anchor.mark.bounds {
+        v.go(
+          to: bounds.pdfRect(crop: page.bounds(for: .cropBox), rotation: page.rotation), on: page)
+      } else {
+        v.go(to: page)
+      }
     }
     guard changed || marks != v.renderedMarks else { return }
     v.overlays.forEach { $0.page?.removeAnnotation($0) }
@@ -217,6 +262,7 @@ private struct NativePDF: NSViewRepresentable {
   }
 }
 private final class PassageView: NSTextView {
+  var lastAnchor: UUID?
   var marking = false
   var sourceData: Data?
   var passage = Passage("")
@@ -234,6 +280,7 @@ private final class PassageView: NSTextView {
 }
 private struct NativeText: NSViewRepresentable {
   let data: Data, marks: [Mark], marking: Bool
+  let anchor: MarkSelection?
   let select: (String, Int) -> Void
   func makeNSView(context: Context) -> NSScrollView {
     let scroll = NSScrollView()
@@ -259,6 +306,14 @@ private struct NativeText: NSViewRepresentable {
       t.string = t.passage.display
     }
     t.marking = marking
+    if let anchor, anchor.id != t.lastAnchor, let start = anchor.mark.textStart,
+      let quote = anchor.mark.quote,
+      let range = t.passage.highlight(quote: quote, at: start)
+    {
+      t.lastAnchor = anchor.id
+      t.setSelectedRange(range)
+      t.scrollRangeToVisible(range)
+    }
     t.callback = select
     t.layoutManager?.removeTemporaryAttribute(
       .backgroundColor,

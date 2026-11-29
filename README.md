@@ -55,9 +55,11 @@ Browsers cannot reveal real file paths, so every **Choose…** button opens the 
 
 1. On **Classes**, choose **New class**, enter the name, course number, term, and year, and optionally import a roster CSV.
 2. Open the class and choose **New homework** to write a rubric, or **Import rubric** to load YAML or JSON. [Rubric schema](homework_schema.json)
-3. Open the homework and select **Choose submissions**. Pick a folder (searched recursively), an archive, or a single file. Name each upload `Name_StudentID.ext` or `Name_StudentID_suffix.ext`; files with the same student ID are graded together. Canvas late uploads such as `Lee_LATE_0017_42_homework.pdf` belong to student `0017`.
+3. Open the homework and select **Choose submissions**. Pick a folder (searched recursively), an archive, or a single file. Name each upload `Name_StudentID.ext` or `Name_StudentID_suffix.ext`. Files for a student are grouped together by attempt. Canvas uploads such as `Lee_LATE_0017_42_homework.pdf` belong to student `0017` and display a **Late** badge.
 4. If a hand-in could belong to more than one roster student, a dialog asks you to choose the official student or keep the recorded name.
 5. Choose **Grade ungraded**. Submissions run in parallel, up to the number shown on the **parallel** button. Select students with the checkboxes to regrade just those, use the play button on a row to grade one, or **Stop all** to cancel. Individual question grades are saved as they arrive.
+
+To review multiple attempts for an individual assignment, put each attempt’s files in a numbered folder such as `attempt-1` or `attempt-2` inside the submissions folder. Grader opens and grades the highest-numbered attempt for each student. Use **Latest submission** above the preview to open the attempt picker. Earlier attempts are available for review. The picker shows local file modification times when available. Canvas bulk downloads include only the latest attempt, so earlier files must be downloaded separately. [Canvas instructor guide](https://community.instructure.com/en/instructure/kb/articles/660850-how-do-i-download-all-student-submissions-for-an-assignment-in-the-gradebook)
 
 ```yaml
 id: arithmetic

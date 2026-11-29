@@ -4,6 +4,21 @@ import XCTest
 @testable import GraderKit
 
 final class ReviewTests: XCTestCase {
+  @MainActor func testUpdateWaitsForActiveGradingBeforeStagingRelaunch() async throws {
+    let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    try FileManager.default.createDirectory(at:dir,withIntermediateDirectories:true)
+    defer {try? FileManager.default.removeItem(at:dir)}
+    let launch=UpdateLaunch(bundle:dir.appendingPathComponent("App.app"),temporaryDirectory:dir)
+    let options=ServiceLaunchOptions(arguments:["--data-dir",dir.path])
+    var attempts=0
+    try await launch.prepare(options,for:"42",interval:.milliseconds(1)){
+      attempts+=1
+      XCTAssertFalse(FileManager.default.fileExists(atPath:launch.file.path))
+      return attempts==3
+    }
+    XCTAssertEqual(attempts,3)
+    XCTAssertEqual(try launch.consume(for:"42",arguments:[]),options)
+  }
   func testCroppedQuarterTurnsMatchExport() throws {
     struct Fixture: Decodable {
       struct Page: Decodable {
@@ -68,7 +83,7 @@ final class ReviewTests: XCTestCase {
       }
       return Snapshot(
         generation: gen, queued: 0, running: 0, homework: hw, rows: rows, records: records,
-        files: [], jobs: nil, source: "", reference: "", notice: "")
+        files: [], jobs: nil, source: "", reference: "", notice: "",prepared:true)
     }
     var review = Review()
     review.filter = .todo

@@ -18,6 +18,7 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"time"
@@ -73,6 +74,18 @@ func main() {
 	if probe == "" || *dir == "" {
 		panic("missing disposable installation")
 	}
+	if os.Getenv("GRADER_TEST_DISCOVERY") == "1" {
+		checks := make(map[string]bool)
+		for _, tool := range []string{"codex", "pdftoppm", "soffice"} {
+			_, err := exec.LookPath(tool)
+			checks[tool] = err == nil
+		}
+		if output, err := exec.Command("codex", "--version").Output(); err == nil {
+			checks["codex version"] = len(output) > 0
+		}
+		data, _ := json.Marshal(checks)
+		_ = os.WriteFile(filepath.Join(probe, "graphical-tools"), data, 0600)
+	}
 	l, err := net.Listen("tcp", *addr)
 	if err != nil {
 		panic(err)
@@ -89,6 +102,28 @@ func main() {
 		panic(err)
 	}
 	defer app.Close()
+	go func() {
+		ticker := time.NewTicker(70 * time.Millisecond)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-ticker.C:
+				if os.Remove(filepath.Join(probe, "prepare-relaunch")) != nil {
+					continue
+				}
+				req, _ := http.NewRequestWithContext(ctx, http.MethodPost, origin+"/api/desktop/prepare-relaunch", nil)
+				req.Header.Set("Origin", origin)
+				req.Header.Set("X-Grader-Desktop", token)
+				if reply, e := http.DefaultClient.Do(req); e == nil {
+					data, _ := io.ReadAll(reply.Body)
+					reply.Body.Close()
+					_ = os.WriteFile(filepath.Join(probe, "relaunch-result"), data, 0600)
+				}
+			}
+		}
+	}()
 	wrapped := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if strings.HasSuffix(r.URL.Path, "/events") && strings.Contains(r.URL.Path, "/homeworks/") {
 			offline := filepath.Join(probe, "events-offline")

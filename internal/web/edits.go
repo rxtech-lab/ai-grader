@@ -106,13 +106,16 @@ func (s *Server) saveAnnotation(r *http.Request, in storage.AnnotationEdit) (any
 			}
 			id, err := s.db.Identity(r.Context())
 			if err != nil {
-				return err
+				return httpError(http.StatusServiceUnavailable, "could not confirm the active gradebook; retry this edit")
 			}
 			if id != in.GradebookID {
 				return httpError(http.StatusConflict, "the edit belongs to another gradebook")
 			}
 			saved, err := s.db.AnnotationReceipt(r.Context(), in.OperationID, fingerprint)
 			if err != nil {
+				if !errors.Is(err, storage.ErrAnnotationConflict) {
+					return httpError(http.StatusServiceUnavailable, "could not read the annotation receipt; retry this edit")
+				}
 				return err
 			}
 			if saved != nil {
@@ -153,6 +156,9 @@ func (s *Server) saveAnnotation(r *http.Request, in storage.AnnotationEdit) (any
 			}
 		}
 		result, err = s.db.ApplyAnnotation(r.Context(), hw, in, fingerprint)
+		if in.OperationID != "" && err != nil && !errors.Is(err, storage.ErrAnnotationConflict) {
+			return httpError(http.StatusServiceUnavailable, "could not confirm the annotation transaction; retry this edit")
+		}
 		return err
 	}()
 	if errors.Is(err, storage.ErrAnnotationConflict) {

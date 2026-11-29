@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { Alert, Box, CircularProgress, Paper } from "@mui/material";
 import Markdown from "react-markdown";
 import remarkGfm from "remark-gfm";
-import { errorText, versionedURL } from "../api/client";
+import { errorText, submissionFileURL } from "../api/client";
 import type { SubmissionFile } from "../api/types";
 import { markTitle, type Mark } from "./annotations";
 import type { Focus } from "./SubmissionViewer";
@@ -18,12 +18,12 @@ export function isMarkdown(file: string) {
   return /\.(?:md|markdown)$/i.test(file);
 }
 
-export function TextPreview({ base, file, files, zoom, markdown, marks, selecting, focus, onMark, onSelect }: {
-  base: string; file: SubmissionFile; files: SubmissionFile[]; zoom: number; markdown: boolean;
+export function TextPreview({ base, generation, file, files, zoom, markdown, marks, selecting, focus, onMark, onSelect }: {
+  base: string; generation: number; file: SubmissionFile; files: SubmissionFile[]; zoom: number; markdown: boolean;
   marks: Mark[]; selecting: boolean; focus: Focus | null;
   onMark?: (mark: Mark) => void; onSelect: (start: number, quote: string) => void;
 }) {
-  const url = versionedURL(`${base}/${file.id}/text`);
+  const url = submissionFileURL(`${base}/${file.id}/text`, generation);
   const [text, setText] = useState<string | null>(null);
   const [error, setError] = useState("");
   const source = useRef<HTMLPreElement>(null);
@@ -97,12 +97,12 @@ export function TextPreview({ base, file, files, zoom, markdown, marks, selectin
               a: ({ children, href }) => {
                 if (href?.startsWith("#")) return <a href={href}>{children}</a>;
                 const attachment = href && resolveAttachment(href);
-                const link = attachment ? versionedURL(`${base}/${attachment.id}`) : href && /^(https?:\/\/|mailto:)/i.test(href) ? href : undefined;
+                const link = attachment ? submissionFileURL(`${base}/${attachment.id}`, generation) : href && /^(https?:\/\/|mailto:)/i.test(href) ? href : undefined;
                 return link ? <a href={link} target="_blank" rel="noreferrer">{children}</a> : <>{children}</>;
               },
               img: ({ src, alt, title }) => {
                 const attachment = src && resolveAttachment(src);
-                if (attachment && attachment.kind === "image") return <img src={versionedURL(`${base}/${attachment.id}`)} alt={alt} title={title} loading="lazy" />;
+                if (attachment && attachment.kind === "image") return <img src={submissionFileURL(`${base}/${attachment.id}`, generation)} alt={alt} title={title} loading="lazy" />;
                 return src && /^https?:\/\//i.test(src) ? <a href={src} target="_blank" rel="noreferrer">{alt || "View image"}</a> : <>{alt}</>;
               },
             }}>{text}</Markdown>

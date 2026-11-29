@@ -41,7 +41,7 @@ func hasLegacyCanvasLate(ctx context.Context, db reader, hw grader.Homework, cla
 		if sub.Student.ID == grader.CanvasLateMarker {
 			return false, nil // This batch actually includes a student with ID LATE.
 		}
-		if sub.CanvasLate {
+		if sub.CanvasLate || slices.ContainsFunc(sub.EarlierAttempts, func(a grader.SubmissionAttempt) bool { return a.CanvasLate }) {
 			late = append(late, sub.Student)
 		}
 	}

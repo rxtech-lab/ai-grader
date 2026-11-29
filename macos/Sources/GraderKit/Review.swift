@@ -104,6 +104,7 @@ package struct Snapshot: Decodable {
   package let files: [SubmissionFile]
   package let jobs: [Job]?
   package let source, reference, notice: String
+  package let prepared: Bool
 }
 
 package enum QueueFilter: String, CaseIterable {

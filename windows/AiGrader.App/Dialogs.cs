@@ -604,8 +604,8 @@ internal sealed partial class MainWindow
     async Task SourceDialog()
     {
         var p = Stack();
-        var source = Field(p, "Submission path");
-        var reference = Field(p, "Reference (optional)");
+        var source = Field(p, "Submission path",review.Session?.Source);
+        var reference = Field(p, "Reference (optional)",review.Session?.Reference);
         p.Children.Add(
             Button(
                 "Choose Folder…",
@@ -808,7 +808,19 @@ internal sealed partial class MainWindow
             );
             var pending = new PendingMark(path, edit);
             Journal.Persist(pending);
-            await Deliver(pending);
+            while (api != null && Book == book)
+            {
+                try { await Deliver(pending); break; }
+                catch (HttpRequestException failure) when ((int?)failure.StatusCode is 400 or 404 or 409 or 422)
+                {
+                    Journal.Finish(pending);
+                    throw;
+                }
+                catch (Exception failure) when (failure is HttpRequestException or TaskCanceledException)
+                {
+                    if (api == null || closing || !await Confirm("Retry Annotation?",failure.Message,"Retry")) return;
+                }
+            }
         }
         catch (Exception e)
         {

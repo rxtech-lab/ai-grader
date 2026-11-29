@@ -58,8 +58,10 @@ export function HomeworkPage() {
   const [questionView, setQuestionView] = useState<{ index: number | null } | null>(null);
   const [checked, setChecked] = useState<Set<number>>(new Set());
   const [pane, setPane] = useState(0);
-  const [focus, setFocus] = useState<Focus | null>(null);
-  useEffect(() => setFocus(null), [selected]);
+  const [zoom, setZoom] = useState(1);
+  const [markFocus, setMarkFocus] = useState<{ student: string; generation: number; focus: Focus } | null>(null);
+  const focus = markFocus && markFocus.student === selected && markFocus.generation === session?.generation ? markFocus.focus : null;
+  useEffect(() => setMarkFocus(null), [selected]);
   const [sourceOpen, setSourceOpen] = useState(false);
   const [scoreQ, setScoreQ] = useState<number | null>(null);
   const [markTarget, setMarkTarget] = useState<AnnotationTarget | null>(null);
@@ -196,7 +198,11 @@ export function HomeworkPage() {
     const mark = view?.grades.find((g) => g.index === question)?.annotations?.[position];
     if (mark) setMarkTarget({ question, position, original: mark, file: mark.file, page: mark.page, bounds: mark.bounds });
   };
-  const jump = (m: Annotation) => setFocus({ file: m.file, page: m.page, textStart: m.textStart, nonce: Date.now() });
+  const jump = (m: Annotation) => {
+    if (!view) return;
+    setMarkFocus({ student: view.row.id, generation: session.generation,
+      focus: { file: m.file, page: m.page, textStart: m.textStart, nonce: Date.now() } });
+  };
   const exportGrades = (gradedOnly: boolean) => {
     setExportOpen(false);
     exportFlow(`${slug(hw.name)}_grades_${today()}.xlsx`, (path, overwrite) => api.exportHomework(classId, id, path, gradedOnly, overwrite));
@@ -275,7 +281,8 @@ export function HomeworkPage() {
         </Box>
         <Box sx={{ minHeight: 0, minWidth: 0 }}>
           {view ? (
-            <SubmissionViewer session={session} view={view} focus={focus} canEdit={canEdit && view.grades.length > 0}
+            <SubmissionViewer key={JSON.stringify([session.generation, view.row.id, view.row.submission])} session={session} view={view}
+              focus={focus} zoom={zoom} setZoom={setZoom} canEdit={canEdit && view.grades.length > 0}
               onEditMark={(m) => editMark(m.question, m.position)} onNewMark={setMarkTarget} onChooseSource={() => setSourceOpen(true)} />
           ) : (
             <Box sx={{ height: "100%", display: "grid", placeItems: "center", color: "text.secondary", textAlign: "center", p: 4 }}>

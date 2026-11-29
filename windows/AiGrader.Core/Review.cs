@@ -75,7 +75,10 @@ public sealed record Snapshot(
     Job[]? Jobs,
     string? Notice,
     int Running,
-    int Queued
+    int Queued,
+    bool Prepared = false,
+    string Source = "",
+    string Reference = ""
 );
 
 public enum QueueFilter
@@ -100,7 +103,6 @@ public sealed class Review
 {
     public Snapshot? Session { get; private set; }
     public Dictionary<int, Job> Jobs { get; } = new();
-    public Dictionary<EditKey, Draft> Drafts { get; } = new();
     public string? Selected { get; set; }
     public string Search { get; set; } = "";
     public QueueFilter Filter { get; set; }

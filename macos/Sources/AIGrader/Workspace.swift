@@ -19,6 +19,7 @@ final class Workspace: ObservableObject {
   @Published var connectionEnded = false
   @Published var focusCriterion: Int?
   @Published var focusRevision = 0
+  @Published var documentMark: MarkSelection?
   @Published var showGrades = true
   @Published var sheet: Editor?
   private var service: Service?
@@ -294,6 +295,12 @@ final class Workspace: ObservableObject {
       }
     }
     review.selected = id
+    documentMark = nil
+    if let selected = review.current,
+      selected.record < 0 || review.jobs[selected.queue]?.active == true
+    {
+      focusCriterion = nil
+    }
     focusRevision += 1
   }
   func action(
@@ -338,6 +345,6 @@ final class Workspace: ObservableObject {
   }
   func grade() {
     guard let row = review.current, row.queue >= 0 else { return }
-    sheet = .regrade
+    sheet = review.session?.prepared == true ? .regrade : .source
   }
 }

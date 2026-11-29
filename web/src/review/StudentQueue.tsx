@@ -126,7 +126,10 @@ function QueueRow({ session, view, selected, onSelect, checked, onCheck, menuOpe
         <Checkbox size="small" checked={checked} onClick={(e) => e.stopPropagation()} onChange={(e) => onCheck(e.target.checked)} />
       ) : <Box sx={{ width: 38, display: "grid", placeItems: "center", color: "text.disabled" }}>{view.row.kind === "roster" && <PersonOffRounded fontSize="small" />}</Box>}
       <Box sx={{ flex: 1, minWidth: 0 }}>
-        <Typography sx={{ fontWeight: 600 }} variant="body2" noWrap>{view.row.name}</Typography>
+        <Stack direction="row" spacing={0.75} sx={{ alignItems: "center" }}>
+          <Typography sx={{ fontWeight: 600 }} variant="body2" noWrap>{view.row.name}</Typography>
+          {view.row.late && <Chip size="small" label="Late" color="warning" variant="outlined" />}
+        </Stack>
         <Typography variant="caption" color="text.secondary" noWrap component="div">
           {view.row.kind === "roster" ? "No submission" : view.row.kind === "group" ? "Group hand-in · ungraded" : view.row.displayId || "—"}
         </Typography>

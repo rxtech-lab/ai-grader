@@ -227,6 +227,10 @@ struct MainView: View {
             Button(e.rawValue + "…") { model.sheet = e }
           }
           Button("Grade All Pending") {
+            guard model.review.session?.prepared == true else {
+              model.sheet = .source
+              return
+            }
             model.perform("Queuing submissions…") {
               try await model.action(model.activeRoute + "/grade", values: ["skipCompleted": true])
             }
@@ -322,22 +326,28 @@ struct GradesView: View {
               VStack(alignment: .leading, spacing: 5) {
                 Text(q.title).font(.headline)
                 HStack {
-                  TextField(
-                    "Score",
-                    text: Binding(
-                      get: { model.scoreText(i) }, set: { model.drafts[key] = Draft($0) })
-                  )
-                  .accessibilityLabel("\(q.title) score").accessibilityIdentifier(
-                    "score-\(row.id)-\(i)"
-                  ).focused($focused, equals: i)
-                  .disabled(
-                    row.record < 0
-                      || (model.review.jobs[row.queue]?.active == true && model.drafts[key] == nil)
-                  )
-                  .onSubmit {
-                    _ = model.submit(key)
-                    focused = i
-                  }.frame(maxWidth: 90)
+                  if model.review.jobs[row.queue]?.active == true && model.drafts[key] == nil {
+                    let score = grade?.score.formatted(.number.grouping(.never)) ?? ""
+                    Text(score).accessibilityLabel("\(q.title) score").accessibilityValue(score)
+                      .accessibilityIdentifier("score-\(row.id)-\(i)")
+                  } else {
+                    TextField(
+                      "Score",
+                      text: Binding(
+                        get: { model.scoreText(i) },
+                        set: { text in
+                          if text != model.scoreText(i) { model.drafts[key] = Draft(text) }
+                        })
+                    )
+                    .accessibilityLabel("\(q.title) score").accessibilityIdentifier(
+                      "score-\(row.id)-\(i)"
+                    ).focused($focused, equals: i)
+                    .disabled(row.record < 0).id(key)
+                    .onSubmit {
+                      _ = model.submit(key)
+                      focused = i
+                    }.frame(maxWidth: 90)
+                  }
                   Text("/ \(q.totalPoints.formatted())")
                 }
                 if let message = model.drafts[key]?.error { Text(message).foregroundStyle(.red) }
@@ -346,7 +356,9 @@ struct GradesView: View {
                 }
                 ForEach(Array((grade?.annotations ?? []).enumerated()), id: \.offset) { j, m in
                   Button {
-                    marking = MarkSelection(key: key, mark: m, position: j)
+                    let edit = MarkSelection(key: key, mark: m, position: j)
+                    model.documentMark = edit
+                    marking = edit
                   } label: {
                     Label(m.note ?? m.quote ?? "Page \(m.page)", systemImage: "note.text")
                   }

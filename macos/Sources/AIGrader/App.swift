@@ -91,16 +91,13 @@ final class Lifecycle: NSObject, NSApplicationDelegate, ObservableObject {
       untilInvokingBlock install: @escaping () -> Void
     ) -> Bool {
       Task {
-        while let client = model.client {
-          if (try? await client.canRelaunch()) == true {
-            do {
-              try model.relaunch.stage(model.options, for: item.versionString)
-              install()
-            } catch { model.error = error.localizedDescription }
-            return
+        do {
+          try await model.relaunch.prepare(model.options,for:item.versionString) {
+            guard let client = self.model.client else { return self.model.connectionEnded }
+            return (try? await client.canRelaunch()) == true
           }
-          try? await Task.sleep(for: .seconds(1))
-        }
+          install()
+        } catch {model.error = error.localizedDescription}
       }
       return true
     }

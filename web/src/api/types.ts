@@ -102,6 +102,13 @@ export interface SubmissionFile {
   submission: number;
 }
 
+export interface SubmissionAttempt {
+  index: number;
+  number: number;
+  modifiedAt: number;
+  late: boolean;
+}
+
 export interface Row {
   id: string;
   name: string;
@@ -110,6 +117,7 @@ export interface Row {
   queue: number;
   record: number;
   kind: "student" | "group" | "record" | "roster";
+  late?: boolean;
 }
 
 export type JobStatus = "idle" | "queued" | "grading" | "canceling" | "done" | "error" | "canceled";
@@ -146,7 +154,7 @@ export interface HomeworkSession {
   reference: string;
   prepared: boolean;
   generation: number;
-  submissions: { index: number; student: Student; files: string[] }[];
+  submissions: { index: number; student: Student; files: string[]; attempts: SubmissionAttempt[] }[];
   files: SubmissionFile[];
   rows: Row[];
   running: number;

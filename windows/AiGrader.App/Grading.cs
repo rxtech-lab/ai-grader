@@ -220,17 +220,6 @@ internal sealed partial class MainWindow
             }
         );
         Shortcut(VirtualKey.G, VirtualKeyModifiers.Control, ToggleGrades);
-        Shortcut(
-            VirtualKey.Down,
-            VirtualKeyModifiers.Control | VirtualKeyModifiers.Menu,
-            () => Move(1)
-        );
-        Shortcut(
-            VirtualKey.Up,
-            VirtualKeyModifiers.Control | VirtualKeyModifiers.Menu,
-            () => Move(-1)
-        );
-        Shortcut(VirtualKey.Left, VirtualKeyModifiers.Menu, Back);
         root.AddHandler(
             UIElement.PointerPressedEvent,
             new PointerEventHandler(
@@ -249,7 +238,16 @@ internal sealed partial class MainWindow
         {
             if (!inHomework)
                 return;
-            if (e.Key == VirtualKey.GoBack)
+            bool Down(VirtualKey key) =>
+                (Microsoft.UI.Input.InputKeyboardSource.GetKeyStateForCurrentThread(key)
+                    & Windows.UI.Core.CoreVirtualKeyStates.Down) != 0;
+            if (e.Key is (VirtualKey.Down or VirtualKey.Up) && Down(VirtualKey.Control) && Down(VirtualKey.Menu))
+            {
+                e.Handled = true;
+                Move(e.Key == VirtualKey.Down ? 1 : -1);
+                return;
+            }
+            if (e.Key == VirtualKey.GoBack || (e.Key == VirtualKey.Left && Down(VirtualKey.Menu)))
             {
                 e.Handled = true;
                 Back();
@@ -432,7 +430,10 @@ internal sealed partial class MainWindow
         if (focus)
         {
             if (fields.TryGetValue(activeCriterion, out var f) && f.Box.IsEnabled)
-                f.Box.Focus(FocusState.Keyboard);
+            {
+                if (!f.Box.Focus(FocusState.Keyboard))
+                    DispatcherQueue.TryEnqueue(() => { if (review.Selected == id) f.Box.Focus(FocusState.Keyboard); });
+            }
             else
                 viewer.FocusPassage();
         }
@@ -522,7 +523,7 @@ internal sealed partial class MainWindow
                 fields[i] = (box, error);
                 var key = CurrentKey(i)!;
                 box.GotFocus += (_, _) => activeCriterion = i;
-                box.TextChanged += (_, _) =>
+                box.TextChanging += (_, _) =>
                 {
                     if (!refreshing)
                     {
@@ -642,6 +643,7 @@ internal sealed partial class MainWindow
 
     async Task Grade(bool all)
     {
+        if (review.Session?.Prepared != true){await SourceDialog();return;}
         string path = route;
         if (all)
         {

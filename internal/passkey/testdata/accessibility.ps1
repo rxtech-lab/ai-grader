@@ -13,9 +13,38 @@ if ($Action -eq 'resize') {
     "scale=$scale";return
 }
 if ($Action -eq 'key') {
-    $null = (New-Object -ComObject WScript.Shell).AppActivate($AppPid)
-    $keys = @{next='^%{DOWN}';previous='^%{UP}';return='{ENTER}';grades='^g';escape='{ESC}';back='%{LEFT}';search='^f'}
-    [System.Windows.Forms.SendKeys]::SendWait($keys[$Control])
+    Add-Type -TypeDefinition @'
+using System;
+using System.ComponentModel;
+using System.Runtime.InteropServices;
+using System.Threading;
+public static class GraderKeyboard {
+    [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
+    [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr hwnd, IntPtr pid);
+    [DllImport("kernel32.dll")] static extern uint GetCurrentThreadId();
+    [DllImport("user32.dll")] static extern bool AttachThreadInput(uint from, uint to, bool attach);
+    [DllImport("user32.dll")] static extern bool SetForegroundWindow(IntPtr hwnd);
+    [DllImport("user32.dll")] static extern bool BringWindowToTop(IntPtr hwnd);
+    [DllImport("user32.dll")] static extern uint MapVirtualKey(uint vk,uint mode);
+    [DllImport("user32.dll")] static extern void keybd_event(byte vk, byte scan, uint flags, UIntPtr extra);
+    public static bool Send(IntPtr hwnd, byte[] keys) {
+        uint here = GetCurrentThreadId(), foreground = GetWindowThreadProcessId(GetForegroundWindow(),IntPtr.Zero);
+        bool attached = foreground != 0 && foreground != here && AttachThreadInput(here, foreground, true);
+        try { BringWindowToTop(hwnd); SetForegroundWindow(hwnd); }
+        finally { if (attached) AttachThreadInput(here,foreground,false); }
+        Thread.Sleep(70);
+        if (GetForegroundWindow() != hwnd) return false;
+        foreach (byte k in keys) { keybd_event(k, (byte)MapVirtualKey(k,0), k>=37 && k<=40 ? 1u : 0u, UIntPtr.Zero); Thread.Sleep(25); }
+        for(int i=keys.Length-1;i>=0;i--) {
+            byte k=keys[i];
+            keybd_event(k, (byte)MapVirtualKey(k,0), k>=37 && k<=40 ? 3u : 2u, UIntPtr.Zero);
+        }
+        return true;
+    }
+}
+'@
+    $keys = @{next=@(17,18,40);previous=@(17,18,38);return=@(13);grades=@(17,71);escape=@(27);back=@(18,37);search=@(17,70);quit=@(18,115)}
+    if (![GraderKeyboard]::Send([IntPtr]$window.Current.NativeWindowHandle,[byte[]]$keys[$Control])) { 'false'; return }
     'true'; return
 }
 $all = $window.FindAll([System.Windows.Automation.TreeScope]::Descendants,
