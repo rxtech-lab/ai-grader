@@ -12,6 +12,7 @@ jobs:
   pages:
     runs-on: ubuntu-24.04
     permissions:
+      actions: read
       contents: read
       pages: write
       id-token: write
@@ -44,10 +45,25 @@ jobs:
             tag=$(jq -r .version "$RUNNER_TEMP/record.json")
             cmp "$RUNNER_TEMP/site/appcast.xml" "$RUNNER_TEMP/site/releases/$tag/appcast.xml"
           fi
-      - uses: actions/upload-pages-artifact@v4
+      - id: upload
+        uses: actions/upload-pages-artifact@v4
         with:
           name: github-pages-${{ inputs.phase }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/site
+      - name: Wait for GitHub to index the uploaded Pages artifact
+        env:
+          ARTIFACT_ID: ${{ steps.upload.outputs.artifact_id }}
+          ARTIFACT_NAME: github-pages-${{ inputs.phase }}-${{ github.run_attempt }}
+        run: |
+          for _ in {1..18}; do
+            if gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/artifacts?name=$ARTIFACT_NAME" |
+              jq -e --arg id "$ARTIFACT_ID" 'any(.artifacts[]; (.id | tostring) == $id and .expired == false and .size_in_bytes > 0)' >/dev/null; then
+              exit 0
+            fi
+            sleep 5
+          done
+          echo "::error::GitHub did not index Pages artifact $ARTIFACT_ID ($ARTIFACT_NAME)."
+          exit 1
       - id: deployment
         uses: actions/deploy-pages@v4
         with:

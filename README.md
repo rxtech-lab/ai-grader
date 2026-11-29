@@ -30,7 +30,9 @@ Choose **Local SQLite**, **Turso**, or **PostgreSQL** in the first-launch dialog
 
 On macOS the vault lives in `~/Library/Application Support/AI Grader`. The desktop app completes passkey verification through your system browser. Browser clients use `localhost` on the service’s actual port. If you lose the passkey, **Reset saved connections** deletes the vault. Enter the original connection details to reopen your existing grades. **Import legacy connection** reads recognized database fields on request. After a verified save, remove those fields from the plaintext file shown in the dialog.
 
-Run `make desktop` on macOS to build `dist/AI Grader.app`. **Admin → About** shows the bundled notes offline. Release signing and feed promotion use the project’s release workflow. The vault remembers each saved gradebook’s submission folders. Grading model and concurrency settings use the workspace preferences file. Explicit `--db` sessions also use that file for submission folders.
+Run `make desktop` on macOS to build `dist/AI Grader.app`. **Admin → About** shows the bundled release notes offline. To check the signed GitHub Pages feed, choose **AI Grader → Check for Updates…** in the macOS menu bar, or **Check for Updates…** in the desktop About dialog. Sparkle waits for active grading to finish before relaunching.
+
+The vault remembers each saved gradebook’s submission folders. Grading model and concurrency settings use the workspace preferences file. Explicit `--db` sessions also use that file for submission folders.
 
 ### Choosing local files
 

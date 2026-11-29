@@ -14,6 +14,7 @@ if [[ -z "$record" ]]; then
     record="$work/build.json"
     python3 scripts/local-build-record.py > "$record"
 fi
+node ui/scripts/render-native-release-notes.mjs "$record" "$app/Contents/Resources/Credits.html"
 sparkle=${SPARKLE_DIR:-}
 if [[ -z "$sparkle" ]]; then
     sparkle="$work/sparkle"
