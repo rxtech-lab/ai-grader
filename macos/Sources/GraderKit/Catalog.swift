@@ -18,6 +18,7 @@ package struct RuntimeInfo: Decodable, Identifiable, Hashable {
   package let supported: Bool
   package let installed: Bool
   package let running: Bool
+  package let installable: Bool?
   package let version: String?
   package let detail: String?
   package var id: String { runtime }

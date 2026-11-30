@@ -256,7 +256,8 @@ func (appleContainer) info(ctx context.Context) RuntimeInfo {
 		return info
 	}
 	if _, err := appleBinary(); err != nil {
-		info.Detail = "Install Apple container from github.com/apple/container."
+		info.Installable = true
+		info.Detail = "Install Apple container to run grading containers as lightweight VMs."
 		return info
 	}
 	info.Installed = true

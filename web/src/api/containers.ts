@@ -53,6 +53,7 @@ export interface RuntimeInfo {
   supported: boolean;
   installed: boolean;
   running: boolean;
+  installable?: boolean;
   version?: string;
   detail?: string;
 }
@@ -72,6 +73,7 @@ export const containers = {
     localPost<ContainerDiagnostics>("/api/containers/settings", { settings, cancelActive }, "PUT"),
   runtimes: () => localPost<RuntimeInfo[]>("/api/containers/runtimes", {}, "GET"),
   startRuntime: (runtime: string) => localPost<RuntimeInfo[]>(`/api/containers/runtimes/${encodeURIComponent(runtime)}/start`),
+  installRuntime: (runtime: string) => localPost<RuntimeInfo[]>(`/api/containers/runtimes/${encodeURIComponent(runtime)}/install`),
   images: (runtime: string) => localPost<ContainerImage[]>(`/api/containers/images?runtime=${encodeURIComponent(runtime)}`, {}, "GET"),
   /** Installs the image only when the runtime does not have it yet. */
   ensure: (runtime: string, image: string) => localPost<{ digest: string }>("/api/containers/pull", { runtime, image }),

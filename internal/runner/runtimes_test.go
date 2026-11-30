@@ -103,3 +103,35 @@ echo '{"Repository":"<none>","Tag":"<none>","Digest":"<none>","ID":"sha256:2","S
 		t.Fatalf("images: %+v %v", images, err)
 	}
 }
+
+func TestAppleInstallerAssetSelection(t *testing.T) {
+	asset := func(name, url string, size int64) appleRelease {
+		r := appleRelease{Tag: "1.7.1"}
+		r.Assets = append(r.Assets, struct {
+			Name string `json:"name"`
+			URL  string `json:"browser_download_url"`
+			Size int64  `json:"size"`
+		}{name, url, size})
+		return r
+	}
+	good := "container-1.7.1-installer-signed.pkg"
+	name, url, err := asset(good, appleDownloadPrefix+"1.7.1/"+good, 169630704).installerAsset()
+	if err != nil || name != good || url != appleDownloadPrefix+"1.7.1/"+good {
+		t.Fatalf("signed installer: %q %q %v", name, url, err)
+	}
+	for _, bad := range []appleRelease{
+		asset("container-installer-unsigned.pkg", appleDownloadPrefix+"1.7.1/container-installer-unsigned.pkg", 10),
+		asset(good, "https://example.com/1.7.1/"+good, 10),
+		asset(good, appleDownloadPrefix+"1.7.1/other.pkg", 10),
+		asset(good, appleDownloadPrefix+"1.7.1/"+good, appleInstallerLimit+1),
+	} {
+		if _, _, err := bad.installerAsset(); err == nil {
+			t.Fatalf("accepted %+v", bad.Assets)
+		}
+	}
+	if !signedByAppleTeam("origin=Developer ID Installer: Apple Inc. - Containerization (UPBK2H6LZM)") ||
+		signedByAppleTeam("origin=Developer ID Installer: Someone Else (UPBK2H6LZM)") ||
+		signedByAppleTeam("origin=Developer ID Installer: Apple Inc. (AAAAAAAAAA)") {
+		t.Fatal("team signature check is wrong")
+	}
+}

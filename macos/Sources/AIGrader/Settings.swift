@@ -271,6 +271,7 @@ private struct ContainerSettings: View {
   @State private var digest = ""
   @State private var pulling = false
   @State private var removal: ContainerImage?
+  @State private var installing = false
   @State private var state = Activity()
   private var api: SettingsAPI { SettingsAPI(model: model) }
   private var current: RuntimeInfo? { runtimes.first { $0.runtime == runtime } }
@@ -290,6 +291,14 @@ private struct ContainerSettings: View {
       PullImageSheet(runtime: current?.name ?? runtime) { reference in
         try await pull(reference)
       }
+    }
+    .confirmationDialog(
+      "Install Apple container?", isPresented: $installing, titleVisibility: .visible
+    ) {
+      Button("Download and Install") { installRuntime() }
+      Button("Cancel", role: .cancel) {}
+    } message: {
+      Text("AI Grader downloads Apple’s latest signed installer from GitHub (about 170 MB), verifies Apple’s signature, and asks for your administrator password to install it.")
     }
     .confirmationDialog(
       "Remove \(removal?.reference ?? "image")?", isPresented: Binding(
@@ -329,6 +338,9 @@ private struct ContainerSettings: View {
       HStack {
         Text("Runtime")
         Spacer()
+        if let current, current.installable == true {
+          Button("Install…") { installing = true }
+        }
         if let current, current.runtime == "container", current.installed, !current.running {
           Button("Start Service") { startRuntime() }
         }
@@ -482,6 +494,14 @@ private struct ContainerSettings: View {
       _ = try await api.data(
         "/api/containers/images/remove", method: "POST",
         body: ["runtime": runtime, "image": item.reference])
+      await loadImages()
+    }
+  }
+  private func installRuntime() {
+    run($state, "Downloading and installing Apple container…", done: "Apple container installed. Start the service to use it.") {
+      runtimes = try JSONDecoder().decode(
+        [RuntimeInfo].self,
+        from: await api.data("/api/containers/runtimes/\(runtime)/install", method: "POST", timeout: 1260))
       await loadImages()
     }
   }

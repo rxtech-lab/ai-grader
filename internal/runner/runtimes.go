@@ -92,8 +92,10 @@ type RuntimeInfo struct {
 	Supported bool   `json:"supported"`
 	Installed bool   `json:"installed"`
 	Running   bool   `json:"running"`
-	Version   string `json:"version,omitempty"`
-	Detail    string `json:"detail,omitempty"`
+	// Installable means the app can install the runtime itself.
+	Installable bool   `json:"installable"`
+	Version     string `json:"version,omitempty"`
+	Detail      string `json:"detail,omitempty"`
 }
 
 // Image is a local image in a container runtime.

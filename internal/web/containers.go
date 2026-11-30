@@ -36,6 +36,12 @@ func ContainerHandler(m *runner.Manager, canEnable func() bool) http.Handler {
 		}
 		return runner.Runtimes(r.Context()), nil
 	}))
+	mux.HandleFunc("POST /api/containers/runtimes/{runtime}/install", handle(func(r *http.Request, _ none) (any, error) {
+		if err := runner.InstallRuntime(r.Context(), r.PathValue("runtime")); err != nil {
+			return nil, err
+		}
+		return runner.Runtimes(r.Context()), nil
+	}))
 	mux.HandleFunc("GET /api/containers/images", handle(func(r *http.Request, _ none) (any, error) {
 		return runner.Images(r.Context(), r.URL.Query().Get("runtime"))
 	}))

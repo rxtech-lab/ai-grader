@@ -85,6 +85,21 @@ export function ContainerSettingsPane({ allowEnable }: { allowEnable: boolean })
     }
   };
 
+  const install = async () => {
+    const ok = await feedback.confirm({
+      title: "Install Apple container?",
+      message: "AI Grader downloads Apple’s latest signed installer from GitHub (about 170 MB), verifies Apple’s signature, and asks for your administrator password on this Mac to install it.",
+      confirm: "Download and install",
+    });
+    if (!ok) return;
+    const list = await feedback.run("Downloading and installing Apple container…", () => containers.installRuntime(runtime),
+      "Apple container installed. Start the service to use it.");
+    if (list) {
+      setRuntimes(list);
+      void loadImages(runtime);
+    }
+  };
+
   const save = async () => {
     if (!draft) return;
     const settings = { ...draft, image: draft.image.trim() };
@@ -149,6 +164,7 @@ export function ContainerSettingsPane({ allowEnable }: { allowEnable: boolean })
           <Stack direction="row" useFlexGap sx={{ mt: 1.5, gap: 1, flexWrap: "wrap", alignItems: "center" }}>
             <Chip size="small" variant="outlined" color={current.running ? "success" : "warning"} label={statusText(current)} />
             {current.version && <Chip size="small" variant="outlined" label={`Version ${current.version}`} />}
+            {current.installable && <Button size="small" variant="contained" onClick={install}>Install</Button>}
             {current.runtime === "container" && current.installed && !current.running && <Button size="small" onClick={start}>Start service</Button>}
           </Stack>
         )}
