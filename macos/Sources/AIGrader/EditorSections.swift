@@ -250,8 +250,13 @@ extension EditorView {
     Section("Status") {
       LabeledContent {
         Button("Retry Recovery") {
-          work {
-            try await model.action("/api/containers/retry")
+          work("Recovering containers…") {
+            if group {
+              progress = "Preparing grading image…"
+              _ = try await pullImage()
+            }
+            progress = "Recovering containers…"
+            _ = try await json("/api/containers/retry", [:], timeout: 260)
             try await load()
           }
         }
@@ -330,49 +335,6 @@ extension EditorView {
       }
     }
     instructions
-  }
-
-  @ViewBuilder var containerSettingsFields: some View {
-    Section {
-      Toggle("Enable container execution", isOn: $group)
-      TextField("Docker image", text: $name, prompt: Text("python:3.12-slim"))
-      Stepper(value: $capacity, in: 1...16) {
-        LabeledContent("Maximum containers", value: "\(capacity)")
-      }
-    } header: {
-      Text("Runtime")
-    } footer: {
-      Text("Containers run student code in isolation while grading.")
-    }
-    Section {
-      LabeledContent {
-        Button("Test Runtime") {
-          work {
-            message =
-              (try await json("/api/containers/test", containerConfig))["digest"] as? String
-              ?? "Runtime available"
-          }
-        }
-      } label: {
-        Text("Runtime check")
-        if !message.isEmpty { Text(message).textSelection(.enabled) }
-      }
-    }
-  }
-
-  @ViewBuilder var releaseFields: some View {
-    Section {
-      if let url = Bundle.main.url(forResource: "Credits", withExtension: "html"),
-        let notes = try? NSAttributedString(
-          url: url, options: [.documentType: NSAttributedString.DocumentType.html],
-          documentAttributes: nil) {
-        Text(AttributedString(notes)).textSelection(.enabled)
-      } else {
-        Text("No release notes are bundled with this build.").foregroundStyle(.secondary)
-      }
-    } header: {
-      Label("What’s New", systemImage: "sparkles")
-    }
   }
 
   var instructions: some View {

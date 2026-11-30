@@ -23,6 +23,40 @@ func ContainerHandler(m *runner.Manager, canEnable func() bool) http.Handler {
 		digest, err := m.Test(r.Context(), s)
 		return map[string]string{"digest": digest}, err
 	}))
+	mux.HandleFunc("POST /api/containers/pull", handle(func(r *http.Request, in imageRequest) (any, error) {
+		digest, err := runner.EnsureImage(r.Context(), in.runtime(), in.Image)
+		return map[string]string{"digest": digest}, err
+	}))
+	mux.HandleFunc("GET /api/containers/runtimes", handle(func(r *http.Request, _ none) (any, error) {
+		return runner.Runtimes(r.Context()), nil
+	}))
+	mux.HandleFunc("POST /api/containers/runtimes/{runtime}/start", handle(func(r *http.Request, _ none) (any, error) {
+		if err := runner.StartRuntime(r.Context(), r.PathValue("runtime")); err != nil {
+			return nil, err
+		}
+		return runner.Runtimes(r.Context()), nil
+	}))
+	mux.HandleFunc("POST /api/containers/runtimes/{runtime}/install", handle(func(r *http.Request, _ none) (any, error) {
+		if err := runner.InstallRuntime(r.Context(), r.PathValue("runtime")); err != nil {
+			return nil, err
+		}
+		return runner.Runtimes(r.Context()), nil
+	}))
+	mux.HandleFunc("GET /api/containers/images", handle(func(r *http.Request, _ none) (any, error) {
+		return runner.Images(r.Context(), r.URL.Query().Get("runtime"))
+	}))
+	mux.HandleFunc("POST /api/containers/images/pull", handle(func(r *http.Request, in imageRequest) (any, error) {
+		digest, err := runner.PullImage(r.Context(), in.runtime(), in.Image)
+		return map[string]string{"digest": digest}, err
+	}))
+	mux.HandleFunc("POST /api/containers/images/remove", handle(func(r *http.Request, in imageRequest) (any, error) {
+		if m != nil {
+			if s := m.Settings(); s.Enabled && s.Runtime == in.runtime() && s.Image == in.Image && m.Active() > 0 {
+				return nil, httpError(http.StatusConflict, "finish or cancel active grading before removing its image")
+			}
+		}
+		return none{}, runner.RemoveImage(r.Context(), in.runtime(), in.Image)
+	}))
 	mux.HandleFunc("PUT /api/containers/settings", handle(func(r *http.Request, in struct {
 		Settings     runner.Settings `json:"settings"`
 		CancelActive bool            `json:"cancelActive"`
@@ -102,6 +136,18 @@ func ContainerHandler(m *runner.Manager, canEnable func() bool) http.Handler {
 		}
 	})
 	return guard(mux)
+}
+
+type imageRequest struct {
+	Runtime string `json:"runtime"`
+	Image   string `json:"image"`
+}
+
+func (in imageRequest) runtime() string {
+	if in.Runtime == "" {
+		return runner.RuntimeDocker
+	}
+	return in.Runtime
 }
 
 func logError(err error) error {

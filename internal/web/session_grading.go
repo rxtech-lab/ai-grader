@@ -15,9 +15,10 @@ import (
 )
 
 func (s *Server) grade(r *http.Request, in struct {
-	Indices            []int  `json:"indices"`
-	SkipCompleted      bool   `json:"skipCompleted"`
-	RegradeInstruction string `json:"regradeInstruction"`
+	Indices            []int   `json:"indices"`
+	SkipCompleted      bool    `json:"skipCompleted"`
+	RegradeInstruction string  `json:"regradeInstruction"`
+	HomeworkGeneration *uint64 `json:"homeworkGeneration"`
 }) (any, error) {
 	if s.sandboxes != nil {
 		if err := s.sandboxes.Admission(); err != nil {
@@ -34,6 +35,10 @@ func (s *Server) grade(r *http.Request, in struct {
 	if sess.closed {
 		sess.mu.Unlock()
 		return nil, httpError(http.StatusConflict, "the gradebook was switched")
+	}
+	if in.HomeworkGeneration != nil && *in.HomeworkGeneration != sess.generation {
+		sess.mu.Unlock()
+		return nil, httpError(http.StatusConflict, "the submissions changed; reopen the grading sheet")
 	}
 	if !sess.prepared {
 		sess.mu.Unlock()

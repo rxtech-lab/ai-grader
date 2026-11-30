@@ -37,8 +37,14 @@ type Settings struct {
 }
 
 func (s Settings) validate() error {
-	if s.Runtime != "docker" {
-		return errors.New("choose the Docker runtime")
+	switch s.Runtime {
+	case RuntimeDocker:
+	case RuntimeContainer:
+		if !appleSupported() {
+			return errors.New("Apple container requires a Mac with Apple silicon")
+		}
+	default:
+		return errors.New("choose the Docker or Apple container runtime")
 	}
 	if !imageName.MatchString(s.Image) {
 		return errors.New("enter a local grading image name or digest")
@@ -144,10 +150,11 @@ func readResources(ctx context.Context, db *sql.DB) ([]Resource, error) {
 	defer rows.Close()
 	res := []Resource{}
 	for rows.Next() {
-		r := Resource{Runtime: "docker"}
+		var r Resource
 		if err := rows.Scan(&r.ID, &r.AttemptID, &r.endpoint, &r.Image, &r.Digest, &r.Status, &r.captured, &r.removed, &r.cleaned); err != nil {
 			return nil, err
 		}
+		r.Runtime = runtimeOf(r.endpoint)
 		if !resourceID.MatchString(r.ID) || (r.AttemptID != "" && !resourceID.MatchString(r.AttemptID)) {
 			return nil, errors.New("invalid resource in sandbox ownership catalog")
 		}

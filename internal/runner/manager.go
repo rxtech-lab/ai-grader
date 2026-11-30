@@ -38,8 +38,9 @@ type Manager struct {
 	checkpoint          func(string) // crash tests stop the process after actual durable commits
 }
 
-// OpenManager opens the local runner catalog and prepares the Docker backend.
-func OpenManager(dir string) (*Manager, error) { return openManager(dir, docker{}) }
+// OpenManager opens the local runner catalog and prepares the Docker and
+// Apple container backends.
+func OpenManager(dir string) (*Manager, error) { return openManager(dir, runtimes{}) }
 
 func openManager(dir string, rt backend) (*Manager, error) {
 	dir, err := filepath.Abs(dir)
@@ -112,6 +113,9 @@ func (m *Manager) LogChanges() <-chan struct{} { m.mu.Lock(); defer m.mu.Unlock(
 // Settings returns the active runner configuration.
 func (m *Manager) Settings() Settings { m.mu.Lock(); defer m.mu.Unlock(); return m.settings }
 
+// Active returns the number of grading attempts holding a container.
+func (m *Manager) Active() int { m.mu.Lock(); defer m.mu.Unlock(); return len(m.active) }
+
 // Admission reports whether the manager can accept grading work.
 func (m *Manager) Admission() error {
 	m.mu.Lock()
@@ -168,7 +172,7 @@ func (m *Manager) Test(ctx context.Context, s Settings) (string, error) {
 	}
 	ctx, cancel := context.WithTimeout(ctx, 12*time.Second)
 	defer cancel()
-	image, err := m.rt.resolve(ctx, s.Image)
+	image, err := m.rt.resolve(ctx, s.Runtime, s.Image)
 	return image.digest, err
 }
 
@@ -188,7 +192,7 @@ func (m *Manager) Configure(ctx context.Context, s Settings, cancelActive bool) 
 	var image imageInfo
 	var err error
 	if s.Enabled {
-		image, err = m.rt.resolve(ctx, s.Image)
+		image, err = m.rt.resolve(ctx, s.Runtime, s.Image)
 		if err != nil {
 			return err
 		}
@@ -199,7 +203,7 @@ func (m *Manager) Configure(ctx context.Context, s Settings, cancelActive bool) 
 		return errors.New("the service is shutting down")
 	}
 	current := m.settings
-	if len(m.active) > 0 && s.Enabled && (s != current || image.id != m.image.id) {
+	if len(m.active) > 0 && s.Enabled && (s != current || image.id != m.image.id || image.digest != m.image.digest) {
 		m.mu.Unlock()
 		return errors.New("finish or cancel active grading before changing the container configuration")
 	}
@@ -342,7 +346,7 @@ func (m *Manager) reconcile(ctx context.Context) error {
 		m.state("warming", "Starting an unused grading container", false)
 		pull, cancel := context.WithTimeout(ctx, 30*time.Second)
 		defer cancel()
-		image, err := m.rt.resolve(pull, settings.Image)
+		image, err := m.rt.resolve(pull, settings.Runtime, settings.Image)
 		if err != nil {
 			return m.failure(fmt.Errorf("inspect configured image: %w", err))
 		}
@@ -390,11 +394,11 @@ func (m *Manager) discover(ctx context.Context) error {
 		owned, err := m.rt.list(probe, ep, m.owner)
 		cancel()
 		if err != nil {
-			return fmt.Errorf("inspect required Docker runtime %s: %w", ep, err)
+			return fmt.Errorf("inspect required %s runtime %s: %w", runtimeOf(ep), ep, err)
 		}
 		for _, c := range owned {
 			if !resourceID.MatchString(c.resource) {
-				return errors.New("invalid resource identity on Docker runtime")
+				return errors.New("invalid resource identity on container runtime")
 			}
 			// A discovery on a different endpoint with the same ID is ambiguous.
 			var stored string

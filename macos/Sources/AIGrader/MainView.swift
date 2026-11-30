@@ -2,7 +2,7 @@ import AppKit
 import GraderKit
 import SwiftUI
 
-enum Editor: String, Identifiable {
+enum Editor: String, Identifiable, Codable {
   case database = "Database"
   case newClass = "New Class"
   case editClass = "Edit Class"
@@ -22,7 +22,6 @@ enum Editor: String, Identifiable {
   case classReport = "Class Grades"
   case regrade = "Grade / Regrade"
   case batchGrade = "Grade Selected Submissions"
-  case containerSettings = "Container Settings"
   var id: Self { self }
   var symbol: String {
     switch self {
@@ -45,7 +44,6 @@ enum Editor: String, Identifiable {
     case .classReport: return "chart.bar.doc.horizontal"
     case .regrade: return "checkmark.seal"
     case .batchGrade: return "checklist"
-    case .containerSettings: return "gearshape.2"
     }
   }
 }
@@ -72,6 +70,8 @@ private struct WorkspaceWindow: NSViewRepresentable {
 struct MainView: View {
   @ObservedObject var model: Workspace
   @Environment(\.openWindow) var openWindow
+  @Environment(\.openSettings) var openSettings
+  @AppStorage(SettingsCategory.storageKey) var settingsCategory = SettingsCategory.general.rawValue
   @SceneStorage("grader.gradebook") var savedBook = ""
   @SceneStorage("grader.course") var savedCourse = -1
   @SceneStorage("grader.homework") var savedRoute = ""

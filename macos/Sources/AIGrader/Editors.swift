@@ -38,11 +38,13 @@ struct EditorView: View {
   @State var format = "csv"
   @State var agent = "codex"
   @State var modelName = ""
+  @State var catalogError = ""
   @State var mode = "update"
   @State var copyID = ""
   @State var group = false
   @State var create = false
   @State var busy = false
+  @State var progress = ""
   @State var reset = false
   @State var tested = ""
   @State var people: [[String: Any]] = []
@@ -61,7 +63,8 @@ struct EditorView: View {
   @State var currentPath = ""
   @State var currentBook = ""
   @State var currentCourse: Int?
-  @State var queueIndex: Int?
+  @State var gradingRow: Row?
+  @State var gradingSubmission: Handin?
   @State var batchSelection: Set<Int> = []
   @State var gradeGeneration: Int?
   @State var filter = ""
@@ -71,29 +74,53 @@ struct EditorView: View {
       $0.queue >= 0 && seen.insert($0.queue).inserted
     }
   }
-  @State var capacity = 1
+  @State var containerRuntime = "docker"
   var isChat: Bool { editor == .assistant || editor == .exportChat }
 
-  var body: some View {
-    NavigationStack {
-      Group {
-        if isChat {
-          chat
-        } else {
-          Form {
-            fields
-            if !error.isEmpty { Section { FormError(message: error) } }
-          }
-          .formStyle(.grouped)
+  @ViewBuilder var body: some View {
+    if editor == .release {
+      ReleaseNotesView {
+        onAcknowledge()
+        dismiss()
+      }
+      .sheetFrame(width: 560, height: 620)
+    } else if isChat {
+      chatWindow
+    } else {
+      editorBody
+    }
+  }
+
+  /// Assistants open in their own window with a hidden title bar.
+  var chatWindow: some View {
+    chat
+      .frame(minWidth: 480, idealWidth: 640, minHeight: 480, idealHeight: 720)
+      .navigationTitle(editor.rawValue)
+      .overlay(alignment: .top) {
+        if busy && !progress.isEmpty && progress != "Working…" {
+          StatusOverlay(text: progress).padding(.top, 14)
         }
       }
+      .task {
+        currentPath = model.activeRoute
+        currentBook = model.book
+        currentCourse = model.course
+        do { try await load() } catch { self.error = error.localizedDescription }
+      }
+      .sheet(item: $reportPreview) { ReportSheet(report: $0) }
+  }
+
+  var editorBody: some View {
+    NavigationStack {
+      Form {
+        fields
+        if !error.isEmpty { Section { FormError(message: error) } }
+      }
+      .formStyle(.grouped)
       .navigationTitle(editor.rawValue)
       .toolbar {
         ToolbarItem(placement: .cancellationAction) {
-          Button(editor == .release ? "Continue" : "Close") {
-            if editor == .release { onAcknowledge() }
-            dismiss()
-          }
+          Button("Close") { dismiss() }
           .keyboardShortcut(.cancelAction)
         }
         if let label = saveLabel {
@@ -104,17 +131,20 @@ struct EditorView: View {
         }
       }
     }
-    .sheetFrame(width: isChat ? 640 : 560, height: isChat ? 680 : 620)
+    .sheetFrame()
     .disabled(busy && !model.waiting)
     .overlay(alignment: .top) {
-      if busy { StatusOverlay(text: "Working…").padding(.top, 14) }
+      if busy { StatusOverlay(text: progress).padding(.top, 14) }
     }
     .animation(.smooth(duration: 0.2), value: busy)
     .task {
       currentPath = model.activeRoute
       currentBook = model.book
       currentCourse = model.course
-      queueIndex = model.review.current?.queue
+      if editor == .regrade, let row = model.review.current {
+        gradingRow = row
+        gradingSubmission = model.review.session?.submissions?.first { $0.index == row.queue }
+      }
       gradeGeneration = model.review.session?.generation
       do { try await load() } catch { self.error = error.localizedDescription }
     }
@@ -139,14 +169,20 @@ struct EditorView: View {
     }
     .sheet(item: $reportPreview) { ReportSheet(report: $0) }
     .sheet(item: $match) {
-      MatchSheet(model: model, route: currentPath, match: $0, onSave: { dismiss() })
+      MatchSheet(model: model, route: currentPath, match: $0) {
+        if editor == .regrade {
+          work { try await save() }
+        } else {
+          dismiss()
+        }
+      }
     }
   }
   var saveLabel: String? {
     switch editor {
     case .database: return model.state?.unlocked == true ? "Save and Use" : nil
     case .newClass, .newHomework: return "Create"
-    case .editClass, .rubric, .rename, .containerSettings: return "Save"
+    case .editClass, .rubric, .rename: return "Save"
     case .regrade, .batchGrade: return "Grade"
     case .importHomework, .source: return "Import"
     case .export, .classReport: return "Export…"
@@ -225,7 +261,7 @@ struct EditorView: View {
       batchFields
     case .regrade:
       Section {
-        if let row = model.review.current {
+        if let row = gradingRow {
           HStack(spacing: 12) {
             Monogram(name: row.name, group: row.kind == "group", size: 36)
             VStack(alignment: .leading) {
@@ -238,10 +274,8 @@ struct EditorView: View {
       instructions
     case .classReport:
       Section("Students") { ReportRows(rows: entries) }
-    case .containerSettings:
-      containerSettingsFields
     case .release:
-      releaseFields
+      EmptyView()
     }
   }
 }

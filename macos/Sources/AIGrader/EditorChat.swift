@@ -32,22 +32,6 @@ extension EditorView {
           withAnimation { proxy.scrollTo(count - 1, anchor: .bottom) }
         }
       }
-      .safeAreaInset(edge: .top, spacing: 0) {
-        HStack(spacing: 10) {
-          Picker("Agent", selection: $agent) {
-            Text("Codex").tag("codex")
-            Text("Claude").tag("claude")
-          }
-          .pickerStyle(.segmented)
-          .fixedSize()
-          TextField("Model (optional)", text: $modelName)
-            .textFieldStyle(.roundedBorder)
-            .frame(maxWidth: 220)
-          Spacer()
-        }
-        .padding(.horizontal, 16).padding(.vertical, 8)
-        .background(.bar)
-      }
       if !error.isEmpty { FormError(message: error).padding(.horizontal, 16).padding(.top, 8) }
       if editor == .exportChat, plan != nil { planBar }
       composer
@@ -117,24 +101,79 @@ extension EditorView {
     .padding(.horizontal, 16).padding(.top, 10)
   }
   var composer: some View {
-    HStack(alignment: .bottom, spacing: 10) {
+    VStack(alignment: .leading, spacing: 8) {
       TextField("Message", text: $draft, axis: .vertical)
         .textFieldStyle(.plain)
-        .lineLimit(1...6)
+        .lineLimit(1...8)
         .onSubmit { if !draft.isEmpty { work { try await sendChat() } } }
-        .padding(.vertical, 6)
-      Button {
-        work { try await sendChat() }
-      } label: {
-        Label("Send", systemImage: "arrow.up").labelStyle(.iconOnly).fontWeight(.semibold)
+        .padding(.horizontal, 6).padding(.top, 4)
+      HStack(spacing: 4) {
+        agentMenu
+        modelMenu
+        Spacer()
+        Button {
+          work { try await sendChat() }
+        } label: {
+          Label("Send", systemImage: "arrow.up").labelStyle(.iconOnly).fontWeight(.semibold)
+        }
+        .primaryButtonStyle()
+        .buttonBorderShape(.circle)
+        .disabled(draft.isEmpty || busy)
       }
-      .primaryButtonStyle()
-      .buttonBorderShape(.circle)
-      .disabled(draft.isEmpty)
     }
-    .padding(.leading, 16).padding(.trailing, 6).padding(.vertical, 6)
-    .glassSurface(cornerRadius: 22)
+    .padding(10)
+    .glassSurface(cornerRadius: 20)
     .padding(16)
+  }
+  static let agents = [("codex", "Codex"), ("claude", "Claude Code")]
+  var agentMenu: some View {
+    Menu {
+      Picker("Agent", selection: $agent) {
+        ForEach(Self.agents, id: \.0) { Text($0.1).tag($0.0) }
+      }
+      .pickerStyle(.inline)
+      .labelsHidden()
+    } label: {
+      Text(Self.agents.first { $0.0 == agent }?.1 ?? agent)
+    }
+    .menuStyle(.borderlessButton)
+    .fixedSize()
+    .help("Choose the agent")
+    .onChange(of: agent) { _, _ in modelName = "" }
+  }
+  var modelMenu: some View {
+    let models = model.modelCatalog[agent] ?? []
+    return Menu {
+      Picker("Model", selection: $modelName) {
+        Text("Default").tag("")
+        if !models.isEmpty { Divider() }
+        ForEach(models) { Text($0.label).tag($0.id) }
+        if !modelName.isEmpty && !models.contains(where: { $0.id == modelName }) {
+          Text(modelName).tag(modelName)
+        }
+      }
+      .pickerStyle(.inline)
+      .labelsHidden()
+      if models.isEmpty {
+        Divider()
+        Button(catalogError.isEmpty ? "Loading Models…" : "Reload Models") {
+          Task { await loadCatalog(reload: true) }
+        }
+        .disabled(catalogError.isEmpty)
+      }
+    } label: {
+      Text(models.label(for: modelName))
+    }
+    .menuStyle(.borderlessButton)
+    .fixedSize()
+    .help(catalogError.isEmpty ? "Choose the model" : catalogError)
+    .task(id: agent) { await loadCatalog() }
+  }
+  func loadCatalog(reload: Bool = false) async {
+    catalogError = ""
+    do { try await model.loadModels(agent, reload: reload) } catch {
+      catalogError = error.localizedDescription
+    }
   }
 
   func sendChat() async throws {

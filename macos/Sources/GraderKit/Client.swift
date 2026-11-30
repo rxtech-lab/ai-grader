@@ -85,11 +85,12 @@ package actor Client {
   }
   package func bytes(
     _ path: String, generation: String = "", method: String = "GET", body: Data? = nil,
-    confirmation: String? = nil
+    confirmation: String? = nil, timeout: TimeInterval? = nil
   ) async throws -> Data {
-    let (data, response) = try await connection.data(
-      for: request(
-        path, method: method, generation: generation, body: body, confirmation: confirmation))
+    var req = try request(
+      path, method: method, generation: generation, body: body, confirmation: confirmation)
+    if let timeout { req.timeoutInterval = timeout }
+    let (data, response) = try await connection.data(for: req)
     return try checked(data, response)
   }
   package func get<T: Decodable>(_ path: String, generation: String = "") async throws -> T {

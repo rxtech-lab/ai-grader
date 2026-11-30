@@ -22,6 +22,8 @@ final class Workspace: ObservableObject {
   @Published var documentMark: MarkSelection?
   @Published var showGrades = true
   @Published var sheet: Editor?
+  /// Models each agent offers, keyed by agent ("" is the grading provider).
+  @Published var modelCatalog: [String: [ModelOption]] = [:]
   private var service: Service?
   private var startup: Task<Void, Never>?
   private var subscription: Task<Void, Never>?
@@ -64,6 +66,7 @@ final class Workspace: ObservableObject {
     service = nil
     let old = client
     client = nil
+    modelCatalog = [:]
     Task { await old?.close() }
   }
   func start() {
@@ -228,9 +231,19 @@ final class Workspace: ObservableObject {
       do { try await operation() } catch { self.error = error.localizedDescription }
     }
   }
+  /// Loads (once per service) the models an agent offers from the Go service.
+  @discardableResult
+  func loadModels(_ agent: String, reload: Bool = false) async throws -> [ModelOption] {
+    if !reload, let cached = modelCatalog[agent], !cached.isEmpty { return cached }
+    guard let client else { throw GraderError("Start the service.") }
+    let query = agent.isEmpty ? "" : "?agent=\(agent)"
+    let models: [ModelOption] = try await client.get("/api/models" + query, generation: generation)
+    modelCatalog[agent] = models
+    return models
+  }
   func grade() {
     guard let row = review.current, row.queue >= 0 else { return }
-    sheet = review.session?.prepared == true ? .regrade : .source
+    sheet = .regrade
   }
 }
 

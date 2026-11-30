@@ -92,7 +92,7 @@ export function AppShell({ children }: { children: ReactNode }) {
         <DialogTitle>Admin</DialogTitle><DialogContent><List>
           <ListItemButton onClick={() => setPanel("database")} disabled={!state}><ListItemText primary="Database" secondary={state?.state} /></ListItemButton>
           <ListItemButton onClick={() => setPanel("containers")}><ListItemText primary="Containers" /></ListItemButton>
-          <ListItemButton disabled={!ready} onClick={() => setPanel("settings")}><ListItemText primary="Grading and MCP settings" /></ListItemButton>
+          <ListItemButton disabled={!ready} onClick={() => setPanel("settings")}><ListItemText primary="Settings" secondary="General, agent, and container" /></ListItemButton>
           <ListItemButton onClick={() => setPanel("about")}><ListItemText primary="About" /></ListItemButton>
         </List></DialogContent><DialogActions><Button onClick={() => setPanel(null)}>Close</Button></DialogActions>
       </Dialog>

@@ -89,7 +89,7 @@ export function ContainersDialog({ open, onClose, allowConfigure = true }: {
           {screen === "overview" && pollError && <Alert severity="warning">{pollError}</Alert>}
           {screen === "overview" && (!report ? <CircularProgress aria-label="Loading container diagnostics" /> : <>
             <Stack direction="row" useFlexGap sx={{ alignItems: "center", justifyContent: "space-between", gap: 1, flexWrap: "wrap" }}>
-              <Box><Typography variant="h6">Docker</Typography>
+              <Box><Typography variant="h6">{report.settings.runtime === "container" ? "Apple container" : "Docker"}</Typography>
                 <Typography color="text.secondary">{report.runtimeHealth || (report.settings.enabled ? "Enabled" : "Execution disabled")}</Typography></Box>
               <Chip color={report.admitting ? "success" : "warning"} variant="outlined"
                 label={report.admitting ? "Grading available" : "Grading paused"} />
@@ -129,13 +129,14 @@ export function ContainersDialog({ open, onClose, allowConfigure = true }: {
               disabled={!allowConfigure && !draft.enabled} />} label="Run student code in grading containers" />
             <TextField select label="Container runtime" value={draft.runtime} onChange={e => edit("runtime", e.target.value)}>
               <MenuItem value="docker">Docker</MenuItem>
+              <MenuItem value="container">Apple container</MenuItem>
             </TextField>
             <TextField label="Grading image" value={draft.image} autoComplete="off" onChange={e => edit("image", e.target.value)}
               helperText="Use an image available in the selected runtime." />
             <TextField type="number" label="Maximum live containers" value={draft.capacity || ""} onChange={e => edit("capacity", Number(e.target.value))}
               slotProps={{ htmlInput: { min: 1, max: 16, step: 1 } }} />
             <Box><Button variant="outlined" disabled={!draft.image.trim()} onClick={() =>
-              void action("Testing the Docker image…", async () => setTested((await containers.test(draft)).digest))}>Test availability</Button></Box>
+              void action("Testing the grading image…", async () => setTested((await containers.test(draft)).digest))}>Test availability</Button></Box>
             {tested && <Alert severity="success">Image available<Typography sx={digestStyle}>{tested}</Typography></Alert>}
           </>}
           {screen === "disable" && <Typography>There is grading in progress. Let the active attempts finish or cancel them now. Grader will remove their containers and continue with execution disabled.</Typography>}

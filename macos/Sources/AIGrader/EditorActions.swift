@@ -4,31 +4,35 @@ import SwiftUI
 
 extension EditorView {
   var profile: [String: Any] { ["kind": driver, "location": path, "token": token] }
-  var containerConfig: [String: Any] {
-    ["enabled": group, "runtime": "docker", "image": name, "capacity": capacity]
-  }
+  var imageName: String { name.trimmingCharacters(in: .whitespacesAndNewlines) }
   func applyProfile(_ stored: [String: Any]) {
     driver = stored["kind"] as? String ?? "sqlite"
     path = stored["location"] as? String ?? ""
     token = stored["token"] as? String ?? ""
   }
   var classPath: String { "/api/classes/\(currentCourse ?? 0)" }
-  func work(_ block: @escaping @MainActor () async throws -> Void) {
+  func work(_ progress: String = "Working…", _ block: @escaping @MainActor () async throws -> Void) {
     busy = true
+    self.progress = progress
     error = ""
     Task {
       defer { busy = false }
       do { try await block() } catch { self.error = error.localizedDescription }
     }
   }
-  func bytes(_ path: String, _ payload: [String: Any]? = nil) async throws -> Data {
+  func bytes(
+    _ path: String, _ payload: [String: Any]? = nil, timeout: TimeInterval? = nil
+  ) async throws -> Data {
     guard let client = model.client else { throw GraderError("Start the service.") }
     return try await client.bytes(
       path, generation: model.generation, method: payload == nil ? "GET" : "POST",
-      body: payload.map { try JSONSerialization.data(withJSONObject: $0) })
+      body: payload.map { try JSONSerialization.data(withJSONObject: $0) }, timeout: timeout)
   }
-  func json(_ path: String, _ payload: [String: Any]? = nil) async throws -> [String: Any] {
-    try JSONSerialization.jsonObject(with: await bytes(path, payload)) as? [String: Any] ?? [:]
+  func json(
+    _ path: String, _ payload: [String: Any]? = nil, timeout: TimeInterval? = nil
+  ) async throws -> [String: Any] {
+    try JSONSerialization.jsonObject(with: await bytes(path, payload, timeout: timeout))
+      as? [String: Any] ?? [:]
   }
   func array(_ path: String) async throws -> [[String: Any]] {
     try JSONSerialization.jsonObject(with: await bytes(path)) as? [[String: Any]] ?? []
@@ -40,7 +44,7 @@ extension EditorView {
     case .directory: people = try await array("/api/students")
     case .classReport:
       entries = try await json(classPath + "/report")["rows"] as? [[String: Any]] ?? []
-    case .containerSettings, .containers: try await loadContainers()
+    case .containers: try await loadContainers()
     case .newHomework: columns = [CriterionDraft()]
     case .source, .rename, .rubric: try await loadHomework()
     case .bin: entries = try await array("/api/recycle-bin")
@@ -57,15 +61,17 @@ extension EditorView {
   }
   private func loadContainers() async throws {
     let diagnostics = try await json("/api/containers")
-    if editor == .containers {
-      message = diagnostics["detail"] as? String ?? diagnostics["phase"] as? String ?? ""
-      entries = diagnostics["attempts"] as? [[String: Any]] ?? []
-      return
-    }
     let settings = diagnostics["settings"] as? [String: Any] ?? [:]
-    group = settings["enabled"] as? Bool ?? false
     name = settings["image"] as? String ?? ""
-    capacity = settings["capacity"] as? Int ?? 1
+    group = settings["enabled"] as? Bool ?? false
+    containerRuntime = settings["runtime"] as? String ?? "docker"
+    message = diagnostics["detail"] as? String ?? diagnostics["phase"] as? String ?? ""
+    entries = diagnostics["attempts"] as? [[String: Any]] ?? []
+  }
+  func pullImage() async throws -> String {
+    let result = try await json(
+      "/api/containers/pull", ["runtime": containerRuntime, "image": imageName], timeout: 620)
+    return result["digest"] as? String ?? ""
   }
   private func loadHomework() async throws {
     guard let client = model.client else { return }
@@ -93,10 +99,12 @@ extension EditorView {
     case .newClass, .editClass, .newHomework, .rubric, .rename, .importHomework:
       try await saveCatalog()
       finished = true
-    case .regrade, .batchGrade:
-      try await queueGrading()
+    case .regrade:
+      finished = try await queueRegrade()
+    case .batchGrade:
+      try await queueBatch()
       finished = true
-    case .source, .export, .classReport, .containerSettings:
+    case .source, .export, .classReport:
       finished = try await saveFiles()
     default:
       finished = true
@@ -144,22 +152,48 @@ extension EditorView {
       values: ["homework": homework, "mode": mode, "newId": copyID],
       method: editor == .newHomework ? "POST" : "PUT")
   }
-  private func queueGrading() async throws {
-    let indices: [Int]
-    if editor == .batchGrade {
-      guard !batchSelection.isEmpty else { throw GraderError("Choose a submission to grade.") }
-      guard model.review.session?.generation == gradeGeneration else {
-        throw GraderError("The submissions changed. Reopen the selection.")
-      }
-      indices = batchSelection.sorted()
-    } else {
-      guard let index = queueIndex, index >= 0 else {
-        throw GraderError("Choose a gradable submission.")
-      }
-      indices = [index]
+  private func queueBatch() async throws {
+    guard !batchSelection.isEmpty else { throw GraderError("Choose a submission to grade.") }
+    guard currentPath == model.activeRoute, let gradeGeneration,
+      model.review.session?.generation == gradeGeneration else {
+      throw GraderError("The submissions changed. Reopen the selection.")
     }
+    try await enqueue(batchSelection.sorted(), generation: gradeGeneration)
+  }
+  private func queueRegrade() async throws -> Bool {
+    guard currentPath == model.activeRoute, let client = model.client, let gradingSubmission else {
+      throw GraderError("Choose a gradable submission.")
+    }
+    let generation = model.generation
+    var snapshot: Snapshot = try await client.get(currentPath, generation: generation)
+    if !snapshot.prepared {
+      progress = "Confirming submissions…"
+      guard try await prepareSource(path: snapshot.source, reference: snapshot.reference)
+      else { return false }
+      snapshot = try await client.get(currentPath, generation: generation)
+    }
+    let matches = snapshot.submissions?.filter { $0.matches(gradingSubmission) } ?? []
+    guard matches.count == 1, let index = matches.first?.index,
+      currentBook == model.book, currentPath == model.activeRoute, generation == model.generation else {
+      throw GraderError("The submission changed. Reopen the grading sheet.")
+    }
+    progress = "Queuing submission…"
+    try await enqueue([index], generation: snapshot.generation)
+    return true
+  }
+  private func enqueue(_ indices: [Int], generation: Int) async throws {
     try await model.action(
-      currentPath + "/grade", values: ["indices": indices, "regradeInstruction": draft])
+      currentPath + "/grade",
+      values: ["indices": indices, "regradeInstruction": draft, "homeworkGeneration": generation])
+  }
+  private func prepareSource(path: String, reference: String) async throws -> Bool {
+    let result = try await json(currentPath + "/source", ["path": path, "reference": reference])
+    guard result["needsMatch"] as? Bool == true else { return true }
+    guard let pending = try await json(currentPath)["match"] as? [String: Any] else {
+      throw GraderError("The submissions changed. Reopen the grading sheet.")
+    }
+    match = MatchDraft(data: pending)
+    return false
   }
   /// Returns false when the user cancels a save panel or must match submissions first.
   private func saveFiles() async throws -> Bool {
@@ -170,16 +204,8 @@ extension EditorView {
       try await model.action(
         "/api/export/write",
         values: ["path": url.path, "overwrite": true, "plan": ["classIds": [id]]])
-    case .containerSettings:
-      try await model.action(
-        "/api/containers/settings", values: ["settings": containerConfig], method: "PUT")
     case .source:
-      let result = try await json(currentPath + "/source", ["path": path, "reference": reference])
-      if result["needsMatch"] as? Bool == true,
-        let pending = try await json(currentPath)["match"] as? [String: Any] {
-        match = MatchDraft(data: pending)
-        return false
-      }
+      return try await prepareSource(path: path, reference: reference)
     default:
       guard let url = await choosePath(save: true, name: "Grades." + format) else { return false }
       try await model.action(

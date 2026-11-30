@@ -9,6 +9,8 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -16,6 +18,54 @@ import (
 	"github.com/sirily11/ai-grader/internal/grader"
 	"github.com/sirily11/ai-grader/internal/runner"
 )
+
+func TestContainerPullInstallsMissingImage(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("requires a Unix Docker CLI fixture")
+	}
+	dir := t.TempDir()
+	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	t.Setenv("DOCKER_HOST", "unix:///fixture")
+	t.Setenv("DOCKER_CONTEXT", "")
+	t.Setenv("GRADER_TEST_PULLED", filepath.Join(dir, "pulled"))
+	digest := "sha256:" + strings.Repeat("a", 64)
+	docker := fmt.Sprintf(`#!/bin/sh
+[ "$1" = --host ] && [ "$2" = unix:///fixture ] && [ "$3" = image ] || exit 2
+case "$4" in
+  inspect)
+    [ "$7" = registry.example/grader:stable ] || exit 2
+    if [ ! -f "$GRADER_TEST_PULLED" ]; then
+      echo 'Error response from daemon: No such image: registry.example/grader:stable' >&2
+      exit 1
+    fi
+    echo '{"id":"%s","digests":[]}'
+    ;;
+  pull)
+    [ "$5" = --quiet ] && [ "$6" = -- ] && [ "$7" = registry.example/grader:stable ] || exit 2
+    [ ! -f "$GRADER_TEST_PULLED" ] || exit 2
+    touch "$GRADER_TEST_PULLED"
+    ;;
+  *) exit 2 ;;
+esac
+`, digest)
+	if err := os.WriteFile(filepath.Join(dir, "docker"), []byte(docker), 0700); err != nil {
+		t.Fatal(err)
+	}
+	handler := ContainerHandler(nil, func() bool { return false })
+	for _, attempt := range []string{"missing image", "cached image"} {
+		t.Run(attempt, func(t *testing.T) {
+			req := httptest.NewRequest(http.MethodPost, "http://localhost/api/containers/pull",
+				strings.NewReader(`{"image":"registry.example/grader:stable"}`))
+			req.Header.Set("Content-Type", "application/json")
+			res := httptest.NewRecorder()
+			handler.ServeHTTP(res, req)
+			var result map[string]string
+			if err := json.Unmarshal(res.Body.Bytes(), &result); err != nil || res.Code != http.StatusOK || result["digest"] != digest {
+				t.Fatalf("pull response: %d %s (%v)", res.Code, res.Body, err)
+			}
+		})
+	}
+}
 
 func TestContainerAdmissionPrecedesDatabaseAndDequeue(t *testing.T) {
 	m, err := runner.OpenManager(t.TempDir())
