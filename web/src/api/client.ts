@@ -126,7 +126,8 @@ export const api = {
 };
 
 export type ChatEvent =
-  | { type: "delta" | "reasoning" | "tool"; text: string; itemId?: string }
+  | { type: "delta" | "reasoning" | "commentary"; text: string; itemId?: string }
+  | { type: "tool"; text: string; itemId?: string; status?: "running" | "succeeded" | "failed" }
   | { type: "done"; text: string }
   | { type: "error"; error: string };
 

@@ -38,7 +38,7 @@ if not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+",short): raise SystemExit("invalid 
 key=pathlib.Path("macos/SparklePublicKey.txt").read_text().strip()
 if len(base64.b64decode(key,validate=True))!=32: raise SystemExit("invalid Grader signing key")
 if record["channel"]=="release" and not sys.argv[3].startswith("https://"): raise SystemExit("release requires a stable HTTPS feed")
-plist.update(GraderVersion=version,CFBundleShortVersionString=short,CFBundleVersion=str(record["build"]),CFBundleIconFile="Grader.icns",
+plist.update(GraderVersion=version,GraderBuildChannel=record["channel"],CFBundleShortVersionString=short,CFBundleVersion=str(record["build"]),CFBundleIconFile="Grader.icns",
     SUPublicEDKey=key,SURequireSignedFeed=True,SUVerifyUpdateBeforeExtraction=True,SUEnableAutomaticChecks=False,SUAllowsAutomaticUpdates=False)
 if sys.argv[3]: plist["SUFeedURL"]=sys.argv[3]
 p.write_bytes(plistlib.dumps(plist))

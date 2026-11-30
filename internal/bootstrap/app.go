@@ -45,6 +45,7 @@ func (g *generation) close() {
 	}
 }
 
+// App manages database activation, authentication, and routing for the local service.
 type App struct {
 	desktopToken   string
 	relaunch       bool
@@ -59,6 +60,8 @@ type App struct {
 	mu             sync.RWMutex // Status remains readable during a slow activation.
 	state          State
 }
+
+// State is the database status exposed to clients.
 type State struct {
 	GradebookID string   `json:"gradebookId,omitempty"`
 	State       string   `json:"state"`
@@ -78,6 +81,7 @@ type draft struct {
 	Generation string        `json:"generation"`
 }
 
+// New initializes the local service and discovers candidate database files.
 func New(ctx context.Context, opts web.Options, dir, origin, desktopToken string) (*App, error) {
 	b, err := passkey.New(dir, origin, desktopToken)
 	if err != nil {
@@ -108,6 +112,7 @@ func New(ctx context.Context, opts web.Options, dir, origin, desktopToken string
 // SetDevelopmentUI is configured before serving the first request.
 func (a *App) SetDevelopmentUI(handler http.Handler) { a.ui = handler }
 
+// Close shuts down the active gradebook, MCP listener, and passkey broker.
 func (a *App) Close() {
 	a.access.Lock()
 	defer a.access.Unlock()
@@ -118,6 +123,8 @@ func (a *App) Close() {
 	a.auth.Close()
 }
 func (a *App) snapshot() State { a.mu.RLock(); defer a.mu.RUnlock(); return a.state }
+
+// Busy reports whether the active gradebook has grading work in progress.
 func (a *App) Busy() bool {
 	a.access.RLock()
 	defer a.access.RUnlock()

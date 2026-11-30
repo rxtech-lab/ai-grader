@@ -124,7 +124,7 @@ func TestTursoLegacyMigration(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer db.Close()
-	if drop.Load() || requests.Load() > 15 || !slices.Equal(versions, []int{1, 2, 3}) {
+	if drop.Load() || requests.Load() > 15 || !slices.Equal(versions, []int{1, 2, 3, 4}) {
 		t.Fatalf("expected a successful retry with batched migrations, got %v in %d requests", versions, requests.Load())
 	}
 	if _, err := db.Identity(ctx); err != nil {

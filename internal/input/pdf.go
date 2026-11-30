@@ -3,7 +3,7 @@ package input
 import (
 	"bytes"
 	"context"
-	_ "embed"
+	_ "embed" // import enables the go:embed directive for the PDF preview helper.
 	"errors"
 	"fmt"
 	"io"

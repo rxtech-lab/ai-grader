@@ -12,8 +12,8 @@ import (
 	"testing"
 )
 
-// staleError matches the driver's wrapping of a POST on a closed keep-alive connection.
-var staleError = fmt.Errorf("failed to execute SQL:\n%w", &url.Error{Op: "Post", URL: "https://example.turso.io/v2/pipeline", Err: io.EOF})
+// errStale matches the driver's wrapping of a POST on a closed keep-alive connection.
+var errStale = fmt.Errorf("failed to execute SQL:\n%w", &url.Error{Op: "Post", URL: "https://example.turso.io/v2/pipeline", Err: io.EOF})
 
 // flakyConnector hands out connections whose first request fails like a
 // connection the server closed while it sat idle in the pool.
@@ -37,11 +37,11 @@ type flakyConn struct {
 
 func (f *flakyConn) fail() error {
 	if f.c.down.Load() {
-		return staleError
+		return errStale
 	}
 	if f.stale {
 		f.stale = false
-		return staleError
+		return errStale
 	}
 	return nil
 }
@@ -76,7 +76,7 @@ type flakyTx struct{ c *flakyConnector }
 func (t flakyTx) Commit() error {
 	t.c.commits.Add(1)
 	if t.c.failCommit {
-		return staleError
+		return errStale
 	}
 	return nil
 }

@@ -18,6 +18,7 @@ import (
 	"github.com/sirily11/ai-grader/internal/runner"
 )
 
+// Codex runs grading and workspace requests through the Codex app server.
 type Codex struct {
 	Binary string // Defaults to codex on PATH.
 }
@@ -40,6 +41,7 @@ Give the shared score to each member unless the rubric and contribution evidence
 Someone else uploading on a member's behalf is never a deduction. If membership is missing, ambiguous, or contradictory, describe what needs clarification in unresolved.
 Otherwise return an empty string for unresolved.`
 
+// Grade runs a grading request and reports progress as text.
 func (p Codex) Grade(ctx context.Context, req Request, progress func(string)) (grader.Result, error) {
 	if err := req.Homework.Validate(); err != nil {
 		return grader.Result{}, err
@@ -247,6 +249,7 @@ func (rpc *session) runTurn(params map[string]any, parts []input, schema string)
 	return text, usage, err
 }
 
+// Models lists the models available through the Codex app server.
 func (p Codex) Models(ctx context.Context) ([]Model, error) {
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()

@@ -12,18 +12,18 @@ package struct Passage {
     let units = Array(source.utf16)
     var shown: [UInt16] = []
     var breaks: [Int] = []
-    var i = 0
-    while i < units.count {
-      if units[i] == 13 {
+    var cursor = 0
+    while cursor < units.count {
+      if units[cursor] == 13 {
         shown.append(10)
-        if i + 1 < units.count, units[i + 1] == 10 {
-          i += 1
-          breaks.append(i)
+        if cursor + 1 < units.count, units[cursor + 1] == 10 {
+          cursor += 1
+          breaks.append(cursor)
         }
       } else {
-        shown.append(units[i])
+        shown.append(units[cursor])
       }
-      i += 1
+      cursor += 1
     }
     self.display = String(decoding: shown, as: UTF16.self)
     self.collapsed = breaks
@@ -52,8 +52,8 @@ package struct Passage {
     guard start >= 0, start <= source.length - count,
       source.substring(with: NSRange(location: start, length: count)) == quote
     else { return nil }
-    let a = offset(start, toSource: false)
-    let b = offset(start + count, toSource: false)
-    return NSRange(location: a, length: b - a)
+    let lower = offset(start, toSource: false)
+    let upper = offset(start + count, toSource: false)
+    return NSRange(location: lower, length: upper - lower)
   }
 }

@@ -11,11 +11,13 @@ import (
 	"github.com/sirily11/ai-grader/internal/export"
 )
 
+// ExportMessage is one turn in the export planning conversation.
 type ExportMessage struct {
 	Role string `json:"role"`
 	Text string `json:"text"`
 }
 
+// ExportRequest contains the gradebook catalog and conversation context for planning an export.
 type ExportRequest struct {
 	Model    string          `json:"-"`
 	Catalog  export.Catalog  `json:"catalog"`
@@ -23,6 +25,7 @@ type ExportRequest struct {
 	Messages []ExportMessage `json:"messages"`
 }
 
+// ExportReply contains the assistant response and any structured export plan.
 type ExportReply struct {
 	Message string
 	Plan    *export.Plan // A nil plan asks for clarification and keeps the existing draft.
@@ -56,6 +59,7 @@ func (req ExportRequest) prompt() ([]byte, error) {
 	return json.Marshal(req)
 }
 
+// PlanExport asks Codex to compose an export plan from the gradebook catalog.
 func (p Codex) PlanExport(ctx context.Context, req ExportRequest) (reply ExportReply, err error) {
 	prompt, err := req.prompt()
 	if err != nil {

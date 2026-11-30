@@ -19,19 +19,23 @@ import (
 	"strings"
 )
 
+// Version is the supported format version for the encrypted connections vault.
 const Version = 1
 const name = "connections.vault"
 const tempPrefix = ".connections-vault-"
 const maxSize = 4 << 20
 
+// Profile describes the connection settings for one gradebook database.
 type Profile struct {
 	Kind     string `json:"kind"`
 	Location string `json:"location"`
 	Token    string `json:"token,omitempty"`
 }
 
+// Key returns the vault identifier for the profile's database kind.
 func (p Profile) Key() string { return "db/" + p.Kind + "/default" }
 
+// Contents holds the profiles, active profile, and per-gradebook submission sources.
 type Contents struct {
 	Profiles map[string]Profile                     `json:"profiles"`
 	Active   string                                 `json:"active"`
@@ -45,6 +49,7 @@ type SubmissionSource struct {
 	Reference string `json:"reference,omitempty"`
 }
 
+// Select returns updated contents with the supplied profile active.
 func (c Contents) Select(p Profile) Contents {
 	key := p.Key()
 	if old, ok := c.Profiles[key]; ok && old.databaseLocation() != p.databaseLocation() {
@@ -67,6 +72,7 @@ func (p Profile) databaseLocation() string {
 	return p.Location
 }
 
+// WithSource returns updated contents with the homework's source saved under its profile.
 func (c Contents) WithSource(profile, homework string, source SubmissionSource) Contents {
 	c.Sources = maps.Clone(c.Sources)
 	if c.Sources == nil {
@@ -93,18 +99,21 @@ type Header struct {
 	Input          []byte `json:"prfInput"`
 }
 
+// Envelope stores the credential metadata, wrapped data key, and encrypted connection inventory.
 type Envelope struct {
 	Header  Header `json:"header"`
 	Wrapped []byte `json:"wrappedKey"`
 	Data    []byte `json:"ciphertext"`
 }
 
+// Opened contains decrypted vault contents and the data key needed to save them.
 type Opened struct {
 	envelope Envelope
 	key      []byte
 	Contents Contents
 }
 
+// Close clears the decrypted contents and wipes the data key.
 func (v *Opened) Close() {
 	if v != nil {
 		clear(v.key)
@@ -144,6 +153,7 @@ func transform(key, input []byte, header Header, purpose string, open bool) ([]b
 	return a.Seal(nil, nil, input, ad), nil
 }
 
+// Stage encrypts the contents and wraps a new data key for the supplied credential.
 func Stage(header Header, wrappingKey []byte, contents Contents) (*Envelope, error) {
 	key := make([]byte, 32)
 	rand.Read(key)
@@ -168,6 +178,7 @@ func encryptContents(key []byte, h Header, contents Contents) ([]byte, error) {
 	return transform(key, plain, h, "/profiles", false)
 }
 
+// Unlock unwraps the data key and decrypts the connection inventory.
 func (e Envelope) Unlock(wrappingKey []byte) (*Opened, error) {
 	if err := e.validate(); err != nil {
 		return nil, err
@@ -197,6 +208,7 @@ func (e Envelope) validate() error {
 	return nil
 }
 
+// Read loads the vault envelope from disk.
 func Read(dir string) (*Envelope, error) {
 	path := filepath.Join(dir, name)
 	fi, err := os.Lstat(path)
@@ -219,6 +231,7 @@ func Read(dir string) (*Envelope, error) {
 
 func syncDir(dir string) error { return localfs.SyncDirectory(dir) }
 
+// Save persists updated contents using the open vault's data key.
 func (v *Opened) Save(dir string, next Contents) error {
 	return v.save(dir, next, syncDir)
 }

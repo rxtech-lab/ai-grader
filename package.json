@@ -5,6 +5,10 @@
     "start": "make run",
     "build": "make build",
     "dev": "make dev",
-    "test": "go test ./..."
+    "test": "go test ./...",
+    "lint": "oxlint --deny-warnings ."
+  },
+  "devDependencies": {
+    "oxlint": "1.95.0"
   }
 }

@@ -10,6 +10,7 @@ import (
 	"unicode"
 )
 
+// SuggestClassName asks Codex to infer a class name from its roster.
 func (p Codex) SuggestClassName(ctx context.Context, req ClassNameRequest) (string, error) {
 	dir, err := os.MkdirTemp("", "grader-class-*")
 	if err != nil {

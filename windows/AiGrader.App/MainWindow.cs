@@ -14,6 +14,7 @@ namespace AiGrader.App;
 internal sealed partial class MainWindow : Window
 {
     partial void AttachVerification();
+
     readonly NavigationView nav = new()
     {
         IsBackButtonVisible = NavigationViewBackButtonVisible.Visible,

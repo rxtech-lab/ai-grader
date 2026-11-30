@@ -11,6 +11,7 @@ import (
 	"github.com/sirily11/ai-grader/internal/grader"
 )
 
+// StudentImpact summarizes the gradebook records linked to a student.
 type StudentImpact struct {
 	Classes int
 	Grades  int // Homeworks with at least one recorded mark or assessment.
@@ -127,6 +128,7 @@ func studentImpact(ctx context.Context, db reader, id string) (impact StudentImp
 	return impact, err
 }
 
+// StudentImpact reports the records that a student operation would affect.
 func (s *Store) StudentImpact(ctx context.Context, id string) (impact StudentImpact, err error) {
 	err = s.transaction(ctx, func(tx *queries) error {
 		if _, err := readStudent(ctx, tx, id); err != nil {

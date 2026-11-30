@@ -58,7 +58,7 @@ func TestLostMigrationCommitReceipt(t *testing.T) {
 	}})}
 	defer store.Close()
 	versions, err := store.Migrate(t.Context(), true)
-	if err == nil || !slices.Equal(versions, []int{1, 2, 3}) {
+	if err == nil || !slices.Equal(versions, []int{1, 2, 3, 4}) {
 		t.Fatalf("lost commit receipt: versions %v, %v", versions, err)
 	}
 	probe, err := Probe(t.Context(), p)
@@ -108,7 +108,7 @@ func TestRecoverInterruptedMigration(t *testing.T) {
 		t.Fatalf("crash left fragments in the gradebook: %+v, %v", probe, err)
 	}
 	s, versions, err := Activate(ctx, p, true)
-	if err != nil || !slices.Equal(versions, []int{1, 2, 3}) {
+	if err != nil || !slices.Equal(versions, []int{1, 2, 3, 4}) {
 		t.Fatalf("could not finish clean migration: %v, %v", versions, err)
 	}
 	s.Close()

@@ -36,6 +36,7 @@ final class Lifecycle: NSObject, NSApplicationDelegate, ObservableObject {
     var updater: SPUStandardUpdaterController?
   #endif
   func applicationDidFinishLaunching(_ notification: Notification) {
+    if InspectorScrollLog.enabled { InspectorScrollLog.write("enabled timings=calls/maxMs") }
     mainWindow = NSApp.mainWindow
     NSApp.setActivationPolicy(.regular)
     NSApp.activate(ignoringOtherApps: true)
@@ -120,7 +121,6 @@ extension FocusedValues {
 
 struct NativeApp: App {
   @NSApplicationDelegateAdaptor(Lifecycle.self) private var app
-  @FocusedValue(\.studentActions) private var actions
   var body: some Scene {
     Window("AI Grader", id: "grader") {
       MainView(model: app.model).environmentObject(app)
@@ -129,23 +129,32 @@ struct NativeApp: App {
         CommandGroup(after: .appInfo) {
           Button("Check for Updates…") { app.checkUpdates() }
         }
-        CommandMenu("Student") {
-          Group {
-            Button("Next Student") { actions?.move(1) }.keyboardShortcut(
-              .downArrow, modifiers: [.option, .command])
-            Button("Previous Student") { actions?.move(-1) }.keyboardShortcut(
-              .upArrow, modifiers: [.option, .command])
-            Divider()
-            Button("Grade / Regrade") { actions?.grade() }
-            Button("View Submissions") { actions?.submission() }
-            Button("View Grades") { actions?.grades() }
-          }.disabled(actions == nil)
-        }
-        CommandGroup(after: .sidebar) {
-          Button("Show/Hide Grades") { actions?.inspector() }.keyboardShortcut(
-            "i", modifiers: [.option, .command])
-        }
+        StudentCommands()
       }
     Settings { SettingsView(model: app.model).environmentObject(app) }
+  }
+}
+
+private struct StudentCommands: Commands {
+  // Keep focus changes local to the menus. Observing these actions in NativeApp invalidates the window.
+  @FocusedValue(\.studentActions) private var actions
+
+  var body: some Commands {
+    CommandMenu("Student") {
+      Group {
+        Button("Next Student") { actions?.move(1) }.keyboardShortcut(
+          .downArrow, modifiers: [.option, .command])
+        Button("Previous Student") { actions?.move(-1) }.keyboardShortcut(
+          .upArrow, modifiers: [.option, .command])
+        Divider()
+        Button("Grade / Regrade") { actions?.grade() }
+        Button("View Submissions") { actions?.submission() }
+        Button("View Grades") { actions?.grades() }
+      }.disabled(actions == nil)
+    }
+    CommandGroup(after: .sidebar) {
+      Button("Show/Hide Grades") { actions?.inspector() }.keyboardShortcut(
+        "i", modifiers: [.option, .command])
+    }
   }
 }

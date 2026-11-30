@@ -8,7 +8,7 @@ import (
 	"unsafe"
 )
 
-// Reject reparse points and ACLs granting access outside the account and OS administrators.
+// Private rejects reparse points and ACLs granting access outside the account and OS administrators.
 func Private(path string, info os.FileInfo) bool {
 	p, err := windows.UTF16PtrFromString(path)
 	if err != nil {
@@ -53,6 +53,7 @@ func Private(path string, info os.FileInfo) bool {
 	return true
 }
 
+// EnsureDirectory creates or validates a private directory for the current Windows account.
 func EnsureDirectory(path string) error {
 	if _, err := os.Lstat(path); errors.Is(err, os.ErrNotExist) {
 		if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
@@ -85,12 +86,14 @@ func EnsureDirectory(path string) error {
 	return nil
 }
 
-// Windows has no unprivileged directory fsync. The vault flushes the file and
-// uses a write-through move on the same volume to publish its replacement.
+// SyncDirectory verifies the path exists because Windows has no unprivileged
+// directory fsync. The vault flushes the file before a write-through move.
 func SyncDirectory(path string) error {
 	_, err := os.Stat(path)
 	return err
 }
+
+// Replace moves from over to and waits for the move to reach disk.
 func Replace(from, to string) error {
 	a, err := windows.UTF16PtrFromString(from)
 	if err != nil {

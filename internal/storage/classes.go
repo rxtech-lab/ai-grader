@@ -14,6 +14,7 @@ import (
 	"github.com/sirily11/ai-grader/internal/roster"
 )
 
+// CreateClass creates a class and its initial roster.
 func (s *Store) CreateClass(ctx context.Context, name string, members []grader.Student) (roster.Summary, error) {
 	name = strings.TrimSpace(name)
 	if name == "" || len(members) == 0 {
@@ -169,6 +170,7 @@ func upsertStudentProfiles(ctx context.Context, tx *queries, members string) err
 	return err
 }
 
+// Classes lists the available classes.
 func (s *Store) Classes(ctx context.Context) (result []roster.Summary, err error) {
 	defer s.redact(&err)
 	return classes(ctx, s.queries())
@@ -194,6 +196,7 @@ func classes(ctx context.Context, db reader) (result []roster.Summary, err error
 	return result, rows.Err()
 }
 
+// StudentProfiles lists student identities stored in the gradebook.
 func (s *Store) StudentProfiles(ctx context.Context) (result []grader.Student, err error) {
 	defer s.redact(&err)
 	return studentProfiles(ctx, s.queries())
@@ -244,6 +247,7 @@ func studentProfiles(ctx context.Context, db reader) (result []grader.Student, e
 	return result, rows.Err()
 }
 
+// HomeworkClassID resolves the class associated with a homework ID.
 func (s *Store) HomeworkClassID(ctx context.Context, hwID string) (id int64, err error) {
 	defer s.redact(&err)
 	return homeworkClassID(ctx, s.queries(), hwID)
@@ -261,6 +265,7 @@ func homeworkClassID(ctx context.Context, db reader, hwID string) (id int64, err
 	return id, err
 }
 
+// Class loads a class and its roster in the context of a homework.
 func (s *Store) Class(ctx context.Context, id int64, hwID string) (roster.Class, error) {
 	var c roster.Class
 	err := s.transaction(ctx, func(tx *queries) error {
@@ -332,6 +337,7 @@ func readClass(ctx context.Context, tx *queries, id int64, hwID string) (roster.
 	return c, bindings.Err()
 }
 
+// Gradebook combines a homework, its class, and the saved results.
 type Gradebook struct {
 	Class          roster.Class
 	Records        []grader.Record
@@ -388,6 +394,7 @@ func (s *Store) SubmissionStudents(ctx context.Context, hwID string) (result []g
 	return result, rows.Err()
 }
 
+// Batch describes the roster and submission matches for a grading run.
 type Batch struct {
 	Homework       grader.Homework
 	UseSavedSpec   bool
@@ -397,6 +404,7 @@ type Batch struct {
 	Matches        map[string]int
 }
 
+// PrepareBatch persists the roster and submission matches before grading.
 func (s *Store) PrepareBatch(ctx context.Context, batch Batch) error {
 	return s.transaction(ctx, func(tx *queries) error {
 		hw := batch.Homework
@@ -430,6 +438,7 @@ func (s *Store) PrepareBatch(ctx context.Context, batch Batch) error {
 	})
 }
 
+// LinkClass associates a homework with a class and records the roster matches.
 func (s *Store) LinkClass(ctx context.Context, hwID string, classID int64, matches map[string]int) error {
 	return s.transaction(ctx, func(tx *queries) error {
 		if err := checkHomeworkDeletion(ctx, tx, hwID); err != nil {

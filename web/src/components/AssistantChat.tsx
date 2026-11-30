@@ -1,7 +1,6 @@
 import { useEffect, useRef, useState, type HTMLAttributes, type ReactNode } from "react";
 import { Alert, Box, Button, Chip, Collapse, IconButton, Stack, Tooltip, Typography } from "@mui/material";
 import RestartAltRounded from "@mui/icons-material/RestartAltRounded";
-import BuildRounded from "@mui/icons-material/BuildRounded";
 import PsychologyRounded from "@mui/icons-material/PsychologyRounded";
 import AutoAwesomeRounded from "@mui/icons-material/AutoAwesomeRounded";
 import CloseRounded from "@mui/icons-material/CloseRounded";
@@ -9,10 +8,12 @@ import { errorText, streamChat } from "../api/client";
 import type { ChatAgent, ChatMessage } from "../api/types";
 import { Composer, MessageMarkdown, TypingDots } from "./ChatParts";
 import { agentNames, useChatSelection } from "./ChatModelPicker";
+import { ChatToolActivity, type ChatToolCall } from "./ChatToolActivity";
 
 interface Turn extends ChatMessage {
   agent?: ChatAgent;
-  tools?: string[];
+  tools?: ChatToolCall[];
+  commentary?: string;
   reasoning?: string;
   error?: boolean;
 }
@@ -29,8 +30,17 @@ export function AssistantChat({ historyKey, context, scopeLabel, placeholder = "
 }) {
   const picker = useChatSelection("assistant");
   const [turns, setTurns] = useState<Turn[]>(() => {
-    const saved: Turn[] = JSON.parse(sessionStorage.getItem(historyKey) || "[]");
-    return saved.map((turn) => turn.role === "assistant" && !turn.text ? { ...turn, text: "_Stopped._" } : turn);
+    const saved: (Omit<Turn, "tools"> & { tools?: (ChatToolCall | string)[] })[] = JSON.parse(sessionStorage.getItem(historyKey) || "[]");
+    return saved.map(({ tools, ...turn }) => {
+      const calls: ChatToolCall[] = [];
+      const commentary = turn.commentary ? [turn.commentary] : [];
+      for (const tool of tools ?? []) {
+        if (typeof tool !== "string") calls.push(tool);
+        else if (tool.startsWith("Using ")) calls.push({ text: tool });
+        else commentary.push(tool);
+      }
+      return { ...turn, tools: calls, commentary: commentary.join("\n\n"), text: turn.text || (turn.role === "assistant" ? "_Stopped._" : "") };
+    });
   });
   const [input, setInput] = useState("");
   const [busy, setBusy] = useState(false);
@@ -54,7 +64,18 @@ export function AssistantChat({ historyKey, context, scopeLabel, placeholder = "
       await streamChat(history.filter((t) => !t.error).map(({ role, text }) => ({ role, text })), context, picker.selection, (e) => {
         if (e.type === "delta") patch((t) => ({ ...t, text: t.text + e.text }));
         else if (e.type === "reasoning") patch((t) => ({ ...t, reasoning: (t.reasoning ?? "") + e.text }));
-        else if (e.type === "tool") patch((t) => ({ ...t, tools: [...(t.tools ?? []), e.text] }));
+        else if (e.type === "commentary") patch((t) => ({ ...t, commentary: (t.commentary ?? "") + e.text }));
+        else if (e.type === "tool") patch((t) => {
+          if (!e.itemId && !e.status && !e.text.startsWith("Using ")) {
+            return { ...t, commentary: [t.commentary, e.text].filter(Boolean).join("\n\n") };
+          }
+          const tools = [...(t.tools ?? [])];
+          const index = e.itemId ? tools.findIndex((tool) => tool.id === e.itemId) : -1;
+          const tool = { id: e.itemId, text: e.text, status: e.status };
+          if (index === -1) tools.push(tool);
+          else tools[index] = tool;
+          return { ...t, tools };
+        });
         else if (e.type === "done") patch((t) => ({ ...t, text: e.text || t.text }));
         else if (e.type === "error") patch((t) => ({ ...t, text: (t.text ? t.text + "\n\n" : "") + "⚠️ " + e.error, error: !t.text }));
       }, controller.signal);
@@ -106,22 +127,20 @@ export function AssistantChat({ historyKey, context, scopeLabel, placeholder = "
               {t.role === "user" ? (
                 <Typography sx={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere", fontSize: 15 }}>{t.text}</Typography>
               ) : <>
-                {t.text && <MessageMarkdown text={t.text} />}
-                {!t.text && busy && i === turns.length - 1 && <TypingDots />}
-                {(t.tools?.length || t.reasoning) ? (
-                  <Stack direction="row" spacing={1.5} useFlexGap sx={{ alignItems: "center", flexWrap: "wrap", mt: 1, color: "text.secondary" }}>
-                    {[...new Set(t.tools)].map((tool) => <Typography key={tool} variant="caption" sx={{ display: "inline-flex", alignItems: "center", gap: 0.5 }}>
-                      <BuildRounded sx={{ fontSize: 14 }} />{tool}
-                    </Typography>)}
-                    {t.reasoning && <Button size="small" color="inherit" aria-expanded={showReasoning === i} startIcon={<PsychologyRounded />}
-                      onClick={() => setShowReasoning(showReasoning === i ? null : i)} sx={{ px: 0.5 }}>Reasoning</Button>}
-                  </Stack>
-                ) : null}
+                {t.commentary && <Typography variant="body2" color="text.secondary" sx={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>{t.commentary}</Typography>}
+                <ChatToolActivity calls={t.tools ?? []} streaming={busy && i === turns.length - 1} />
+                {t.reasoning && (
+                  <Button size="small" color="inherit" aria-expanded={showReasoning === i} startIcon={<PsychologyRounded />}
+                    onClick={() => setShowReasoning(showReasoning === i ? null : i)} sx={{ mt: 0.5, px: 0.5, color: "text.secondary" }}>Reasoning</Button>
+                )}
                 {t.reasoning && (
                   <Collapse in={showReasoning === i}>
                     <Typography variant="body2" color="text.secondary" sx={{ mt: 1, whiteSpace: "pre-wrap", fontStyle: "italic" }}>{t.reasoning}</Typography>
                   </Collapse>
                 )}
+                {(t.commentary || t.tools?.length || t.reasoning) ? <Box sx={{ height: 8 }} /> : null}
+                {t.text && <MessageMarkdown text={t.text} />}
+                {!t.text && !t.commentary && !t.tools?.length && busy && i === turns.length - 1 && <TypingDots />}
               </>}
             </Box>
           ))}

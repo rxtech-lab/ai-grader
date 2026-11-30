@@ -10,6 +10,7 @@ import (
 	"github.com/sirily11/ai-grader/internal/roster"
 )
 
+// Assignment identifies a gradebook assignment available for export.
 type Assignment struct {
 	ID       string  `json:"id"`
 	RubricID string  `json:"rubricId"`
@@ -17,6 +18,7 @@ type Assignment struct {
 	Max      float64 `json:"max"`
 }
 
+// Offering groups a class with its exportable assignments.
 type Offering struct {
 	Class     roster.Summary `json:"class"`
 	Homeworks []Assignment   `json:"homeworks"`
@@ -25,6 +27,7 @@ type Offering struct {
 // Catalog supplies class and rubric metadata without identifying any student.
 type Catalog []Offering
 
+// Normalization specifies how to calculate a virtual score across assignments.
 type Normalization struct {
 	HomeworkID string  `json:"homeworkId"`
 	Max        float64 `json:"max"`
@@ -39,6 +42,7 @@ type Plan struct {
 	Normalize   []Normalization `json:"normalize"`
 }
 
+// Validate checks the plan against the classes and assignments in the catalog.
 func (p Plan) Validate(catalog Catalog) error {
 	if len(p.ClassIDs) == 0 {
 		return errors.New("choose at least one class offering")
@@ -89,12 +93,14 @@ func (p Plan) Validate(catalog Catalog) error {
 	return nil
 }
 
+// Saved is a named export plan stored in the gradebook.
 type Saved struct {
 	ID   int64
 	Name string
 	Plan Plan
 }
 
+// Row contains a student's roster information and any assignment score for export.
 type Row struct {
 	Class    roster.Summary
 	Student  grader.Student
@@ -105,11 +111,13 @@ type Row struct {
 	Virtual  bool
 }
 
+// Report contains the rows and layout choice for a gradebook export.
 type Report struct {
 	RosterOnly bool
 	Rows       []Row
 }
 
+// WriteReport writes the report to a path whose extension selects the output format.
 func WriteReport(path string, report Report) error {
 	return writeTable(path, makeReportTable(report))
 }

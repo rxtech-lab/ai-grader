@@ -46,8 +46,7 @@ package struct UpdateLaunch {
     let options: ServiceLaunchOptions
   }
 
-  package func stage(_ options: ServiceLaunchOptions, for build: String, now: Date = Date()) throws
-  {
+  package func stage(_ options: ServiceLaunchOptions, for build: String, now: Date = Date()) throws {
     guard options.isCustom else {
       if FileManager.default.fileExists(atPath: file.path) {
         try FileManager.default.removeItem(at: file)
@@ -57,11 +56,11 @@ package struct UpdateLaunch {
     let pending = Pending(build: build, expires: now.addingTimeInterval(600), options: options)
     let data = try JSONEncoder().encode(pending)
     var template = Array((file.path + ".XXXXXX").utf8CString)
-    let fd = mkstemp(&template)  // owner-only from the first write
-    guard fd >= 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
+    let descriptor = mkstemp(&template)  // owner-only from the first write
+    guard descriptor >= 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
     let path = String(cString: template)
     defer { unlink(path) }
-    let handle = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
+    let handle = FileHandle(fileDescriptor: descriptor, closeOnDealloc: true)
     try handle.write(contentsOf: data)
     try handle.synchronize()
     try handle.close()
@@ -71,27 +70,24 @@ package struct UpdateLaunch {
   }
 
   package func consume(for build: String, arguments: [String], now: Date = Date()) throws
-    -> ServiceLaunchOptions
-  {
+    -> ServiceLaunchOptions {
     let explicit = ServiceLaunchOptions(arguments: arguments)
-    let fm = FileManager.default
-    guard fm.fileExists(atPath: file.path) else { return explicit }
+    let fileManager = FileManager.default
+    guard fileManager.fileExists(atPath: file.path) else { return explicit }
     let pending: Pending
     do { pending = try JSONDecoder().decode(Pending.self, from: Data(contentsOf: file)) } catch let
-      error as CocoaError where error.code == .fileReadNoSuchFile
-    { return explicit } catch {
-      try? fm.removeItem(at: file)
+      error as CocoaError where error.code == .fileReadNoSuchFile { return explicit } catch {
+      try? fileManager.removeItem(at: file)
       if explicit.isCustom { return explicit }
       throw error
     }
     guard pending.expires > now else {
-      try? fm.removeItem(at: file)
+      try? fileManager.removeItem(at: file)
       return explicit
     }
     guard pending.build == build else { return explicit }
-    do { try fm.removeItem(at: file) } catch let error as CocoaError
-      where error.code == .fileNoSuchFile
-    { return explicit }
+    do { try fileManager.removeItem(at: file) } catch let error as CocoaError
+      where error.code == .fileNoSuchFile { return explicit }
     return explicit.isCustom ? explicit : pending.options
   }
 }

@@ -12,6 +12,7 @@ import (
 	"time"
 )
 
+// Homework defines the rubric and gradebook identity of an assignment.
 type Homework struct {
 	ID           string     `json:"id" yaml:"id"`
 	Title        string     `json:"title" yaml:"title"`
@@ -39,6 +40,7 @@ func (h Homework) GradebookID() string {
 	return h.ID
 }
 
+// GradebookTitle returns the display title for use in a gradebook.
 func (h Homework) GradebookTitle() string {
 	if h.DisplayTitle != "" {
 		return h.DisplayTitle
@@ -46,6 +48,7 @@ func (h Homework) GradebookTitle() string {
 	return h.Title
 }
 
+// Question defines one rubric criterion and its possible points.
 type Question struct {
 	Title       string     `json:"title" yaml:"title"`
 	Description string     `json:"description" yaml:"description"`
@@ -55,6 +58,7 @@ type Question struct {
 	TotalPoints float64    `json:"totalPoints" yaml:"totalPoints"`
 }
 
+// Student identifies a roster member or a student discovered from a submission.
 type Student struct {
 	ID        string `json:"studentId"`
 	Name      string `json:"name"`
@@ -67,10 +71,12 @@ type Student struct {
 // Scope its database key to the homework and keep it out of displays and exports.
 const nameKeyPrefix = "\x1fgroup-name/"
 
+// NameOnlyID derives a student ID from the homework and normalized name.
 func NameOnlyID(homeworkID, normalizedName string) string {
 	return nameKeyPrefix + strconv.Quote(homeworkID) + "/" + normalizedName
 }
 
+// DisplayID returns the student ID suitable for display.
 func (s Student) DisplayID() string {
 	if strings.HasPrefix(s.ID, nameKeyPrefix) {
 		return ""
@@ -78,8 +84,10 @@ func (s Student) DisplayID() string {
 	return s.ID
 }
 
+// CanvasLateMarker identifies the late marker added by Canvas submission exports.
 const CanvasLateMarker = "LATE"
 
+// Submission holds a discovered hand-in and any earlier attempts.
 type Submission struct {
 	Student         Student
 	Path            string // First upload, also used by single-file callers.
@@ -90,6 +98,7 @@ type Submission struct {
 	EarlierAttempts []SubmissionAttempt
 }
 
+// SubmissionAttempt describes one version of a hand-in.
 type SubmissionAttempt struct {
 	Number     int
 	Paths      []string
@@ -97,6 +106,7 @@ type SubmissionAttempt struct {
 	CanvasLate bool
 }
 
+// Files returns the primary and related files for the current hand-in.
 func (s Submission) Files() []string {
 	if s.Path == "" {
 		return s.AdditionalPaths
@@ -129,12 +139,13 @@ func UploadLabels(paths []string) []string {
 	}
 }
 
-// Discovery supplies absolute paths and a stable order. The primary file
-// identifies the hand-in even when a class is attached on a later run.
+// GroupKey returns the cleaned path of the primary file. Discovery supplies
+// absolute paths, so the key is stable even if a class is attached later.
 func (s Submission) GroupKey() string {
 	return filepath.Clean(s.Path)
 }
 
+// Grade records the score, feedback, and any PDF annotations for one criterion.
 type Grade struct {
 	Index       int            `json:"index"`
 	Score       float64        `json:"score"`
@@ -182,6 +193,7 @@ func (g Grade) LossComment(possible float64) string {
 	return strings.Join(append(extra, reasons...), "\n")
 }
 
+// LossLabel formats the deduction from the possible points.
 func (g Grade) LossLabel(possible float64) string {
 	lost := possible - g.Score
 	unit := "points"
@@ -191,10 +203,10 @@ func (g Grade) LossLabel(possible float64) string {
 	return fmt.Sprintf("%s %s deducted", strconv.FormatFloat(math.Round(lost*1e9)/1e9, 'f', -1, 64), unit)
 }
 
-// Each question can mark several answers on different pages or uploads.
+// PDFAnnotations holds the page marks for a question across files and pages.
 type PDFAnnotations []PDFAnnotation
 
-// Older gradebooks stored a single page comment in this column.
+// UnmarshalJSON accepts both the current list and the single mark stored by older gradebooks.
 func (a *PDFAnnotations) UnmarshalJSON(data []byte) error {
 	data = bytes.TrimSpace(data)
 	if len(data) > 0 && data[0] == '{' {
@@ -208,6 +220,7 @@ func (a *PDFAnnotations) UnmarshalJSON(data []byte) error {
 	return json.Unmarshal(data, (*[]PDFAnnotation)(a))
 }
 
+// PDFAnnotation describes a mark and any deduction on a page of a submission.
 type PDFAnnotation struct {
 	File      string     `json:"file"`
 	Page      int        `json:"page"`
@@ -227,10 +240,12 @@ type PDFBounds struct {
 	Bottom float64 `json:"bottom"`
 }
 
+// Valid reports whether the bounds form a valid annotation rectangle.
 func (b PDFBounds) Valid() bool {
 	return b.Left >= 0 && b.Left < b.Right && b.Right <= 1 && b.Top >= 0 && b.Top < b.Bottom && b.Bottom <= 1
 }
 
+// Usage records model token usage during grading.
 type Usage struct {
 	Model               string  `json:"model"`
 	InputTokens         int     `json:"inputTokens"`
@@ -240,6 +255,7 @@ type Usage struct {
 	TotalCostUSD        float64 `json:"totalCostUsd"`
 }
 
+// Result contains the grades and feedback returned for a submission.
 type Result struct {
 	Grades   []Grade        `json:"grades"`
 	Feedback string         `json:"feedback"`
@@ -247,6 +263,7 @@ type Result struct {
 	Members  []MemberResult `json:"members,omitempty"`
 }
 
+// MemberResult contains the grading details specific to one group member.
 type MemberResult struct {
 	Student  Student `json:"student"`
 	Evidence string  `json:"evidence"`
@@ -254,16 +271,18 @@ type MemberResult struct {
 	Feedback string  `json:"feedback"`
 }
 
+// Record is a persisted grading result for a student.
 type Record struct {
-	Student        Student
-	Grades         []Grade // Stored scores and feedback, in rubric order. Empty ungraded placeholders are omitted.
-	Feedback       string
-	Usage          Usage
-	HasUsage       bool
-	Complete       bool
-	GroupKey       string // Shared submission that supplied this grade.
-	GroupFile      string
-	MemberEvidence string
+	SubmissionPaths []string `json:"-"` // Ordered uploads used to produce the saved grade.
+	Student         Student
+	Grades          []Grade // Stored scores and feedback, in rubric order. Empty ungraded placeholders are omitted.
+	Feedback        string
+	Usage           Usage
+	HasUsage        bool
+	Complete        bool
+	GroupKey        string // Shared submission that supplied this grade.
+	GroupFile       string
+	MemberEvidence  string
 }
 
 // ScaleScore converts raw question points to the homework or report maximum.
@@ -282,6 +301,7 @@ func validPoints(points float64) bool {
 	return !math.IsNaN(points) && !math.IsInf(points, 0) && points >= 0
 }
 
+// Validate checks that the homework defines a valid grading rubric.
 func (h Homework) Validate() error {
 	if strings.TrimSpace(h.ID) == "" || strings.TrimSpace(h.Title) == "" {
 		return fmt.Errorf("homework needs an ID and title")
@@ -314,6 +334,7 @@ func validateQuestions(questions []Question) error {
 	return nil
 }
 
+// Validate checks the result against the homework rubric.
 func (r Result) Validate(hw Homework) error {
 	if !hw.GroupWork {
 		if len(r.Members) > 0 {

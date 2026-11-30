@@ -2,7 +2,7 @@ package input
 
 import (
 	"context"
-	_ "embed"
+	_ "embed" // import enables the go:embed directive for the PDF annotation helper.
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -16,12 +16,14 @@ import (
 //go:embed pdf-marks.mjs
 var pdfMarks string
 
+// ExportMark pairs a PDF annotation with its criterion for export.
 type ExportMark struct {
 	Mark     grader.PDFAnnotation `json:"mark"`
 	Title    string               `json:"title"`
 	Feedback string               `json:"feedback"`
 }
 
+// AnnotatedPDF applies the supplied marks to a copy of the source PDF.
 func AnnotatedPDF(ctx context.Context, source string, marks []ExportMark) ([]byte, error) {
 	bin, err := exec.LookPath("node")
 	if err != nil {

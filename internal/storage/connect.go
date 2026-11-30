@@ -20,7 +20,7 @@ import (
 	"github.com/sirily11/ai-grader/internal/vault"
 	"github.com/tursodatabase/libsql-client-go/libsql"
 
-	_ "modernc.org/sqlite"
+	_ "modernc.org/sqlite" // import registers the SQLite driver for local gradebooks.
 )
 
 // Open is the explicit SQLite CLI and existing-caller entry point. It may

@@ -11,8 +11,8 @@ public class ReviewTests
     [InlineData("https://localhost:4321")]
     [InlineData("http://127.0.0.1:4321")]
     public void CredentialsRequireCanonicalAnnouncement(string origin) =>
-        Assert.Throws<InvalidDataException>(
-            () => GraderClient.ParseAnnouncement("GRADER_DESKTOP token " + origin, "token")
+        Assert.Throws<InvalidDataException>(() =>
+            GraderClient.ParseAnnouncement("GRADER_DESKTOP token " + origin, "token")
         );
 
     [Fact]

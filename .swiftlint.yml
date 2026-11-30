@@ -1,0 +1,9 @@
+included:
+  - macos
+  - internal/passkey/testdata
+excluded:
+  - macos/.build
+  - macos/.swiftpm
+file_length:
+  warning: 800
+  error: 800

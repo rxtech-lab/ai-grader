@@ -1,10 +1,10 @@
 package web
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/sirily11/ai-grader/internal/storage"
 	"io"
 	"math"
 	"net/http"
@@ -18,6 +18,7 @@ import (
 	"github.com/sirily11/ai-grader/internal/export"
 	"github.com/sirily11/ai-grader/internal/gradebookmcp"
 	"github.com/sirily11/ai-grader/internal/grader"
+	"github.com/sirily11/ai-grader/internal/storage"
 )
 
 func writeEvent(w io.Writer, event string, payload any) error {
@@ -69,7 +70,11 @@ func (s *Server) saveScore(r *http.Request, in struct {
 	}
 	sess.mu.Lock()
 	hw := sess.hw
-	_, _, err = sess.editable(in.StudentID, in.Index, false)
+	rw, _, err := sess.editable(in.StudentID, in.Index, false)
+	var paths []string
+	if err == nil && rw.Queue >= 0 && rw.Submission == rw.Queue && len(sess.records[rw.Record].SubmissionPaths) == 0 {
+		paths = sess.queue[rw.Queue].Files()
+	}
 	sess.mu.Unlock()
 	if err != nil {
 		return nil, err
@@ -78,7 +83,7 @@ func (s *Server) saveScore(r *http.Request, in struct {
 	if math.IsNaN(in.Score) || math.IsInf(in.Score, 0) || in.Score < 0 || in.Score > possible {
 		return nil, fmt.Errorf("Q%d score must be between 0 and %g", in.Index+1, possible)
 	}
-	if err := s.db.UpdateScoreForHomework(r.Context(), hw, in.StudentID, in.Index, in.Score); err != nil {
+	if err := s.db.UpdateScoreForHomework(r.Context(), hw, in.StudentID, in.Index, in.Score, paths...); err != nil {
 		return nil, err
 	}
 	return nil, sess.reload(r.Context())
@@ -365,6 +370,18 @@ func (s *Server) chat(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer closeTools()
+	ctx, cancel := context.WithCancel(r.Context())
+	defer cancel()
+	var finishCode func(error) error
+	if s.sandboxes != nil && s.sandboxes.Settings().Enabled {
+		var scope chatSelectionScope
+		if err := json.Unmarshal([]byte(in.Context), &scope); err != nil {
+			scope = chatSelectionScope{}
+		}
+		var tool agent.ChatTool
+		tool, finishCode = s.chatCodeTool(ctx, cancel, scope)
+		tools = append(tools, tool)
+	}
 	w.Header().Set("Content-Type", "application/x-ndjson")
 	w.Header().Set("X-Accel-Buffering", "no")
 	w.WriteHeader(http.StatusOK)
@@ -373,14 +390,23 @@ func (s *Server) chat(w http.ResponseWriter, r *http.Request) {
 		enc.Encode(v)
 		flusher.Flush()
 	}
-	reply, err := chatter.Chat(r.Context(), agent.ChatRequest{Model: model, Context: in.Context, Messages: in.Messages, Tools: tools,
+	reply, err := chatter.Chat(ctx, agent.ChatRequest{Model: model, Context: in.Context, Messages: in.Messages, Tools: tools,
 		Events: func(e agent.Event) error {
-			kind := map[agent.EventKind]string{agent.EventMessage: "delta", agent.EventReasoning: "reasoning", agent.EventTool: "tool"}[e.Kind]
+			kind := map[agent.EventKind]string{agent.EventMessage: "delta", agent.EventReasoning: "reasoning", agent.EventTool: "tool", agent.EventCommentary: "commentary"}[e.Kind]
 			if kind != "" {
-				send(map[string]any{"type": kind, "text": e.Text, "itemId": e.ItemID})
+				event := map[string]any{"type": kind, "text": e.Text, "itemId": e.ItemID}
+				if e.ToolStatus != "" {
+					event["status"] = e.ToolStatus
+				}
+				send(event)
 			}
 			return nil
 		}})
+	if finishCode != nil {
+		outcome := errors.Join(ctx.Err(), err)
+		cancel()
+		err = errors.Join(err, finishCode(outcome))
+	}
 	if err != nil {
 		send(map[string]any{"type": "error", "error": err.Error()})
 		return

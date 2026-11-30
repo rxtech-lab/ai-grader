@@ -11,6 +11,7 @@ import (
 	"github.com/sirily11/ai-grader/internal/grader"
 )
 
+// DeleteAnnotation removes a mark and records it in the recycle bin.
 func (s *Store) DeleteAnnotation(ctx context.Context, hw grader.Homework, student string, index, position int, expected grader.PDFAnnotation, adjustScore bool) error {
 	edit := AnnotationEdit{StudentID: student, Index: index, Position: position, Expected: &expected, AdjustScore: adjustScore}
 	_, err := s.ApplyAnnotation(ctx, hw, edit, "")

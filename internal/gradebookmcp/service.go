@@ -16,8 +16,10 @@ import (
 	"github.com/sirily11/ai-grader/internal/storage"
 )
 
+// DefaultPort is the initial port for the local gradebook MCP listener.
 const DefaultPort = 8765
 
+// Settings controls whether and where the local gradebook MCP listener runs.
 type Settings struct {
 	Enabled bool `json:"enabled"`
 	Port    int  `json:"port"`
@@ -37,6 +39,7 @@ type Service struct {
 	err       error
 }
 
+// Open loads the workspace's MCP settings and starts the listener if enabled.
 func Open(db *storage.Store, workspace string) *Service {
 	return OpenWithGate(db, workspace, new(sync.RWMutex))
 }
@@ -67,18 +70,21 @@ func OpenWithGate(db *storage.Store, workspace string, gate *sync.RWMutex) *Serv
 	return s
 }
 
+// Settings returns the current gradebook MCP configuration.
 func (s *Service) Settings() Settings {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.settings
 }
 
+// StartupError returns the error from loading settings or starting the configured listener.
 func (s *Service) StartupError() error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.err
 }
 
+// URL returns the active MCP endpoint, or an empty string if the listener is stopped.
 func (s *Service) URL() string {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -127,6 +133,7 @@ func (s *Service) Apply(settings Settings) error {
 	return nil
 }
 
+// Close shuts down the local MCP listener.
 func (s *Service) Close() {
 	s.mu.Lock()
 	defer s.mu.Unlock()

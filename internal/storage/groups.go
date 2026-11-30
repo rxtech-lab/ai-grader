@@ -81,6 +81,9 @@ func (s *Store) SaveGroup(ctx context.Context, hw grader.Homework, sub grader.Su
 				SELECT ?,id FROM questions WHERE homework_id=? ON CONFLICT(student_id,question_id) DO NOTHING`, member.ID, hwID); err != nil {
 				return err
 			}
+			if err := saveSubmissionFiles(ctx, tx, hwID, member.ID, sub.Files()); err != nil {
+				return err
+			}
 			if err := saveAssessment(ctx, tx, hw, member.ID, r.Grades, r.Feedback); err != nil {
 				return err
 			}
@@ -105,6 +108,7 @@ func (s *Store) SaveGroup(ctx context.Context, hw grader.Homework, sub grader.Su
 func removeGroupMember(ctx context.Context, tx *queries, hwID, studentID string) error {
 	for _, statement := range []string{
 		`DELETE FROM usage WHERE homework_id=? AND student_id=?`,
+		`DELETE FROM submission_files WHERE homework_id=? AND student_id=?`,
 		`DELETE FROM homework_feedback WHERE homework_id=? AND student_id=?`,
 		`DELETE FROM group_submission_members WHERE homework_id=? AND student_id=?`,
 		// A group regrade may have adopted a legacy uploader's question rows.

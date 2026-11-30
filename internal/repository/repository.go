@@ -19,6 +19,7 @@ import (
 	"unicode/utf8"
 )
 
+// ToolName is the name exposed to agents for reading a submission repository.
 const ToolName = "read_submission_repository"
 
 var githubLink = regexp.MustCompile(`(?i)https?://(?:www\.)?github\.com/([a-z0-9][a-z0-9-]*)/([a-z0-9_.-]+)(?:/[^\s<>"()\[\]]*)?`)
@@ -47,6 +48,7 @@ func Names(text string) []string {
 // Reader handles read-only requests for the repositories attached to one turn.
 type Reader []string
 
+// Spec returns the agent tool schema for reading a submission repository.
 func (repos Reader) Spec() map[string]any {
 	return map[string]any{
 		"type": "function", "name": ToolName,
