@@ -230,10 +230,11 @@ func TestParallelGradingAndIndependentDeductions(t *testing.T) {
 	}
 
 	var snap struct {
-		Records []recordDTO
-		Rows    []row
-		Running int
-		Queued  int
+		Records    []recordDTO
+		Rows       []row
+		Generation uint64
+		Running    int
+		Queued     int
 	}
 	waitForGrades := func() {
 		t.Helper()
@@ -272,6 +273,11 @@ func TestParallelGradingAndIndependentDeductions(t *testing.T) {
 			studentQueue = r.Queue
 		}
 	}
+	if code := c.do("POST", base+"/grade", map[string]any{
+		"indices": []int{studentQueue}, "homeworkGeneration": snap.Generation + 1,
+	}, nil); code != http.StatusConflict {
+		t.Fatalf("grading a stale selection: %d", code)
+	}
 	for _, regrade := range []struct {
 		indices     []int
 		instruction string
@@ -284,7 +290,10 @@ func TestParallelGradingAndIndependentDeductions(t *testing.T) {
 		provider.mu.Lock()
 		provider.graded = nil
 		provider.mu.Unlock()
-		body := map[string]any{"indices": regrade.indices, "regradeInstruction": regrade.instruction}
+		body := map[string]any{
+			"indices": regrade.indices, "regradeInstruction": regrade.instruction,
+			"homeworkGeneration": snap.Generation,
+		}
 		if code := c.do("POST", base+"/grade", body, &queued); code != 200 || queued.Queued != len(regrade.want) {
 			t.Fatalf("regrade %d %+v, want %d queued", code, queued, len(regrade.want))
 		}

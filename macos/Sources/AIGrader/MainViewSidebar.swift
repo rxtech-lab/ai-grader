@@ -234,12 +234,14 @@ extension MainView {
                   model.activeRoute + "/grade", values: ["skipCompleted": true])
               }
             }
-            Button("Cancel Grading", systemImage: "stop.circle") {
-              model.perform("Canceling grading…") {
-                try await model.action(model.activeRoute + "/cancel")
+            if model.review.gradingActive {
+              Button("Cancel Grading", systemImage: "stop.circle") {
+                model.perform("Canceling grading…") {
+                  try await model.action(model.activeRoute + "/cancel")
+                }
               }
             }
-            if let row = model.review.current, row.queue >= 0 {
+            if let row = model.review.current, model.review.cancellable(row) {
               Button("Cancel Selected Submission", systemImage: "xmark.circle") {
                 cancelGrading(row)
               }
@@ -261,12 +263,18 @@ extension MainView {
         }
         Section("Assistants") {
           ForEach([Editor.assistant, .exportChat], id: \.self) { item in
-            Button(item.rawValue + "…", systemImage: item.symbol) { model.sheet = item }
+            Button(item.rawValue + "…", systemImage: item.symbol) {
+              openWindow(id: "assistant", value: item)
+            }
           }
         }
         Section("Containers") {
-          ForEach([Editor.containers, .containerSettings], id: \.self) { item in
-            Button(item.rawValue + "…", systemImage: item.symbol) { model.sheet = item }
+          Button(Editor.containers.rawValue + "…", systemImage: Editor.containers.symbol) {
+            model.sheet = .containers
+          }
+          Button("Container Settings…", systemImage: "gearshape.2") {
+            settingsCategory = SettingsCategory.container.rawValue
+            openSettings()
           }
         }
         Section {

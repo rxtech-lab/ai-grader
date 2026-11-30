@@ -24,7 +24,7 @@ For grading, install the Codex CLI and sign in with `codex login`. The grader us
 | `--db PATH` | Use a local SQLite file for this CLI session. |
 | `--build-info` | Print version, commit, channel, build number and bundled release notes. |
 | `--data-dir PATH` | Use a separate private application-support directory. |
-| `--run-code` | Give the grading agent access to the Docker code runner. |
+| `--run-code` | Give the grading agent access to the container code runner (Docker or Apple container). |
 
 Choose **Local SQLite**, **Turso**, or **PostgreSQL** in the first-launch dialog. **Test connection** inspects the destination. **Save and use** requests a PRF-capable passkey and verifies that it can reopen the encrypted vault. Confirm creation if the destination is empty. Use **Admin → Database** to switch gradebooks or replace credentials. Each connection opens its own classes, homework and grades.
 
@@ -98,10 +98,12 @@ The grader highlights each question and subpart it can locate in a PDF. Hover ov
 - **Mark** in the viewer toolbar lets you drag a box on a page to add a mark to a graded question. **Add mark** in a question card adds a page-level mark.
 - **Download annotated PDF** saves a copy with native highlights and comments.
 
-The agent can inspect public GitHub repositories linked in a submission. Enable execution under **Admin → Containers** to give each grading attempt a new offline workspace. For a published app, pull the matching image with `docker pull ghcr.io/rxtech-lab/ai-grader/runner:<release-tag>`, using the tag shown in About. A fresh release installation selects that version by default. For local development, build an image with the following command.
+The agent can inspect public GitHub repositories linked in a submission. Enable execution under **Admin → Containers** to give each grading attempt a new offline workspace. Choose the runtime under **Settings → Container**: Docker, or [Apple container](https://github.com/apple/container) on Macs with Apple silicon. That pane shows the runtime version, can start the Apple container service, and lists the runtime's local images so you can pull, update, or remove them. Saving with execution enabled pulls the image if it is missing. A fresh release installation selects the matching release image by default. You can also pull it from a terminal with `docker pull ghcr.io/rxtech-lab/ai-grader/runner:<release-tag>`, using the tag shown in About. For local development, build an image with the following command.
 
 ```sh
 docker build -t ai-grader-runner:local runners/solidity
+# or, with Apple container:
+container build -t ai-grader-runner:local runners/solidity
 ```
 
 The image includes Git, Python, Go, Node.js, TypeScript, Bun, C, C++, solc, ethers, and Ganache. Open **Container log** beside the student to view command output and status. [Grading tools](docs/api/mcp-tools.md#attempt-tools)

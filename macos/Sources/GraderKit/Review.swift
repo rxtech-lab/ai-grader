@@ -114,6 +114,17 @@ package struct SubmissionAttempt: Decodable, Identifiable {
 package struct Handin: Decodable {
   package let index: Int
   package let attempts: [SubmissionAttempt]?
+  package let files: [String]?
+  package let student: Student?
+
+  package struct Student: Decodable {
+    package let studentId: String
+  }
+
+  package func matches(_ other: Handin) -> Bool {
+    guard let student, let files else { return false }
+    return student.studentId == other.student?.studentId && files == other.files
+  }
 }
 package struct SubmissionFile: Codable, Identifiable, Hashable {
   package let id, submission: Int
@@ -170,6 +181,16 @@ package struct Review {
     if current == nil { selected = visible.first?.id }
   }
   package var current: Row? { session?.rows.first { $0.id == selected } }
+  /// True while any submission in the open homework is queued or grading.
+  package var gradingActive: Bool {
+    (session?.running ?? 0) + (session?.queued ?? 0) > 0
+      || jobs.values.contains { $0.active || $0.status == "queued" }
+  }
+  /// True when the row's submission is queued or grading and can be canceled.
+  package func cancellable(_ row: Row) -> Bool {
+    guard row.queue >= 0, let job = jobs[row.queue] else { return false }
+    return job.active || job.status == "queued"
+  }
   package func record(_ row: Row) -> Record? {
     guard let records = session?.records, records.indices.contains(row.record) else { return nil }
     return records[row.record]

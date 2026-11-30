@@ -18,7 +18,7 @@ type memoryRuntime struct {
 	created, peak int
 }
 
-func (f *memoryRuntime) resolve(context.Context, string) (imageInfo, error) {
+func (f *memoryRuntime) resolve(context.Context, string, string) (imageInfo, error) {
 	return imageInfo{"unix:///fixture", "image-id", "sha256:fixture"}, nil
 }
 func (f *memoryRuntime) list(context.Context, string, string) ([]instance, error) {
@@ -254,11 +254,11 @@ type changingImage struct {
 	available bool
 }
 
-func (f *changingImage) resolve(ctx context.Context, image string) (imageInfo, error) {
+func (f *changingImage) resolve(ctx context.Context, runtime, image string) (imageInfo, error) {
 	if !f.available {
 		return imageInfo{}, errors.New("image unavailable")
 	}
-	return f.memoryRuntime.resolve(ctx, image)
+	return f.memoryRuntime.resolve(ctx, runtime, image)
 }
 
 func TestLaunchOverrideFailsClosedAndRetriesWithoutChangingSavedSettings(t *testing.T) {

@@ -21,13 +21,18 @@ import (
 const ownerLabel = "org.rxlab.grader.installation"
 const resourceLabel = "org.rxlab.grader.resource"
 
+// imageInfo identifies a resolved image. id is what create receives: the
+// immutable engine ID for Docker, or the local reference for Apple container.
 type imageInfo struct{ endpoint, id, digest string }
 type instance struct {
 	id, resource string
 	running      bool
 }
+
+// backend dispatches container operations. resolve selects a runtime by name;
+// every other call carries the endpoint recorded with the resource.
 type backend interface {
-	resolve(context.Context, string) (imageInfo, error)
+	resolve(context.Context, string, string) (imageInfo, error)
 	list(context.Context, string, string) ([]instance, error)
 	create(context.Context, string, string, string, string, imageInfo) error
 	stop(context.Context, string, string) error
@@ -100,7 +105,7 @@ func dockerOutput(ctx context.Context, endpoint string, args ...string) (string,
 
 var dockerID = regexp.MustCompile(`^[a-f0-9]{64}$`)
 
-func (docker) resolve(ctx context.Context, image string) (imageInfo, error) {
+func dockerEndpoint(ctx context.Context) (string, error) {
 	// A persisted endpoint survives Docker Desktop context changes. Never bind
 	// host workspace paths or send submissions to a remote daemon.
 	endpoint := os.Getenv("DOCKER_HOST")
@@ -108,9 +113,24 @@ func (docker) resolve(ctx context.Context, image string) (imageInfo, error) {
 		var err error
 		endpoint, err = dockerOutput(ctx, "", "context", "inspect", "--format", "{{.Endpoints.docker.Host}}")
 		if err != nil {
-			return imageInfo{}, err
+			return "", err
 		}
 	}
+	if endpoint == "" {
+		return "", errors.New("Docker must use a local Unix socket")
+	}
+	return endpoint, nil
+}
+
+func (docker) resolve(ctx context.Context, image string) (imageInfo, error) {
+	endpoint, err := dockerEndpoint(ctx)
+	if err != nil {
+		return imageInfo{}, err
+	}
+	return inspectImage(ctx, endpoint, image)
+}
+
+func inspectImage(ctx context.Context, endpoint, image string) (imageInfo, error) {
 	raw, err := dockerOutput(ctx, endpoint, "image", "inspect", "--format", `{"id":{{json .Id}},"digests":{{json .RepoDigests}}}`, image)
 	if err != nil {
 		return imageInfo{}, err
