@@ -10,14 +10,29 @@ struct MarkSelection: Identifiable {
   var position: Int = -1
 }
 struct SubmissionView: View {
+  private struct PreviewRequest: Equatable {
+    enum Format: String {
+      case pdf = "/pdf"
+      case text = "/text"
+      case original = ""
+    }
+
+    let book: String
+    let generation: String
+    let homeworkGeneration: Int
+    let route: String
+    let file: SubmissionFile
+    let format: Format
+    var path: String { route + "/files/\(file.id)" + format.rawValue }
+  }
+
   @ObservedObject var model: Workspace
   @State private var attemptID: Int?
   @State private var fileID: Int?
   @State private var passage = false
   @State private var marking = false
   @State private var selection: MarkSelection?
-  @State private var data: Data?
-  @State private var failure = ""
+  @State private var loadedPreview: (request: PreviewRequest, result: Result<Data, Error>)?
   @FocusState private var viewerFocused: Bool
   var anchor: MarkSelection? {
     guard let anchor = model.documentMark, anchor.key.book == model.book,
@@ -37,18 +52,23 @@ struct SubmissionView: View {
   }
   var files: [SubmissionFile] { related.filter { $0.submission == activeAttempt } }
   var file: SubmissionFile? { files.first(where: { $0.id == fileID }) ?? files.first }
-  var path: String {
-    guard let current = file else { return "" }
-    return model.activeRoute + "/files/\(current.id)"
-      + (current.kind == "document" && !passage || current.kind == "pdf"
-        ? "/pdf" : current.kind == "document" || current.kind == "text" ? "/text" : "")
-  }
-  private var previewRequest: String {
-    [model.book, path, file?.key ?? "", String(model.review.session?.generation ?? 0)].joined(
-      separator: "|")
+  private var previewRequest: PreviewRequest? {
+    guard let file else { return nil }
+    let format: PreviewRequest.Format
+    switch file.kind {
+    case "pdf": format = .pdf
+    case "document": format = passage ? .text : .pdf
+    case "text": format = .text
+    default: format = .original
+    }
+    return PreviewRequest(
+      book: model.book, generation: model.generation,
+      homeworkGeneration: model.review.session?.generation ?? 0,
+      route: model.activeRoute, file: file, format: format)
   }
   var body: some View {
-    preview
+    let request = previewRequest
+    preview(request)
       .frame(maxWidth: .infinity, maxHeight: .infinity)
       .onChange(of: model.focusRevision) { _, _ in
         if model.focusCriterion == nil { viewerFocused = true }
@@ -68,14 +88,14 @@ struct SubmissionView: View {
         fileID = target.id
         passage = location.mark.textStart != nil
       }
-      .task(id: previewRequest) { await loadFile() }
+      .task(id: request) { await loadFile(request) }
       .sheet(item: $selection) { MarkEditor(model: model, selection: $0) }
   }
-  private var preview: some View {
+  private func preview(_ request: PreviewRequest?) -> some View {
     ZStack {
       Color(nsColor: .underPageBackgroundColor).ignoresSafeArea()
-      if let shown = file {
-        document(shown)
+      if let request {
+        document(request)
           .safeAreaPadding(.top, 64)
       } else {
         ContentUnavailableView(
@@ -88,19 +108,25 @@ struct SubmissionView: View {
     .focused($viewerFocused)
     .focusEffectDisabled()
     .overlay(alignment: .top) {
-      if let shown = file {
-        controlBar(shown)
+      if let request {
+        controlBar(request.file)
           .padding(.top, 12)
           .padding(.horizontal, 16)
       }
     }
   }
-  @ViewBuilder private func document(_ shown: SubmissionFile) -> some View {
-    if !failure.isEmpty {
+  @ViewBuilder private func document(_ request: PreviewRequest) -> some View {
+    // Selection changes before the new load task runs. The old response may be a different format.
+    let result = loadedPreview?.request == request ? loadedPreview?.result : nil
+    let shown = request.file
+    switch result {
+    case .failure(let error):
       ContentUnavailableView(
-        "Preview Unavailable", systemImage: "doc.badge.ellipsis", description: Text(failure))
-    } else if let data {
-      if shown.kind == "pdf" || (shown.kind == "document" && !passage) {
+        "Preview Unavailable", systemImage: "doc.badge.ellipsis",
+        description: Text(error.localizedDescription))
+    case .success(let data):
+      switch request.format {
+      case .pdf:
         NativePDF(
           data: data, marks: marks(shown), marking: marking, anchor: anchor,
           select: { page, bounds in
@@ -109,22 +135,24 @@ struct SubmissionView: View {
             begin(mark)
           },
           open: edit)
-      } else if shown.kind == "text" || shown.kind == "document" {
+      case .text:
         NativeText(data: data, marks: marks(shown).map(\.mark), marking: marking, anchor: anchor) { quote, offset in
           var mark = Mark(file: shown.key, page: 1)
           mark.quote = quote
           mark.textStart = offset
           begin(mark)
         }
-      } else if let image = NSImage(data: data) {
-        ScrollView([.horizontal, .vertical]) {
-          Image(nsImage: image).resizable().scaledToFit().padding(24)
-            .shadow(color: .black.opacity(0.15), radius: 10, y: 4)
+      case .original:
+        if let image = NSImage(data: data) {
+          ScrollView([.horizontal, .vertical]) {
+            Image(nsImage: image).resizable().scaledToFit().padding(24)
+              .shadow(color: .black.opacity(0.15), radius: 10, y: 4)
+          }
+        } else {
+          ContentUnavailableView("Preview Unavailable", systemImage: "doc")
         }
-      } else {
-        ContentUnavailableView("Preview Unavailable", systemImage: "doc")
       }
-    } else {
+    case nil:
       ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
     }
   }
@@ -222,18 +250,21 @@ struct SubmissionView: View {
     .padding(.horizontal, 10).padding(.vertical, 6)
     .glassCapsule(tint: marking ? .accentColor : nil)
   }
-  private func loadFile() async {
-    data = nil
-    failure = ""
+  private func loadFile(_ request: PreviewRequest?) async {
+    guard !Task.isCancelled, request == previewRequest else { return }
+    loadedPreview = nil
     marking = false
-    guard let client = model.client, !path.isEmpty else { return }
+    guard let request, let client = model.client else { return }
     do {
       let bytes = try await client.bytes(
-        path + "?homeworkGeneration=" + String(model.review.session?.generation ?? 0),
-        generation: model.generation)
-      try Task.checkCancellation()
-      data = bytes
-    } catch { if !Task.isCancelled { failure = error.localizedDescription } }
+        request.path + "?homeworkGeneration=" + String(request.homeworkGeneration),
+        generation: request.generation)
+      guard !Task.isCancelled, request == previewRequest else { return }
+      loadedPreview = (request, .success(bytes))
+    } catch {
+      guard !Task.isCancelled, request == previewRequest else { return }
+      loadedPreview = (request, .failure(error))
+    }
   }
 }
 
