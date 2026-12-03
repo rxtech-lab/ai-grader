@@ -318,7 +318,7 @@ extension EditorView {
             Monogram(name: row.name, group: row.kind == "group", size: 24)
             Text(row.name)
             Spacer()
-            StatusBadge(status: RowStatus(review: model.review, row: row))
+            StatusBadge(status: RowStatus(review: model.review, row: row, displayTotal: model.displayTotal))
           }
         }
         .accessibilityLabel(row.name)

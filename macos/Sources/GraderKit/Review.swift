@@ -165,6 +165,27 @@ package struct Draft {
   package var error: String?
   package let revision = UUID()
   package init(_ raw: String) { self.raw = raw }
+
+  package func score(upTo maximum: Double) -> Double? {
+    guard let score = try? Double(raw.trimmingCharacters(in: .whitespaces), format: .number, lenient: false),
+      score.isFinite, score >= 0, score <= maximum
+    else { return nil }
+    return score
+  }
+}
+
+package struct ReviewScores {
+  package let byQuestion: [Int: Double]
+  package let earned, possible, total: Double
+
+  package init(_ scores: [Int: Double], homework: Homework, displayTotal: Double?) {
+    byQuestion = scores
+    earned = scores.sorted { $0.key < $1.key }.reduce(0) { $0 + $1.value }
+    possible = homework.questions.reduce(0) { $0 + $1.totalPoints }
+    total = displayTotal ?? homework.totalPoints
+  }
+
+  package var final: Double { possible > 0 ? earned / possible * total : 0 }
 }
 
 package struct Review {
@@ -205,6 +226,19 @@ package struct Review {
   }
   package func grades(_ row: Row) -> [Grade] {
     gradesByIndex(row).values.sorted { $0.index < $1.index }
+  }
+  package func displayedScores(
+    _ row: Row, grades: [Int: Grade], homework: Homework, book: String, drafts: [EditKey: Draft]
+  ) -> [Int: Double] {
+    var scores = grades.mapValues(\.score)
+    guard row.record >= 0, jobs[row.queue]?.active != true else { return scores }
+    for (key, draft) in drafts where key.book == book && key.route == homework.route
+      && key.row == row.id && draft.error == nil && homework.questions.indices.contains(key.criterion) {
+      if let score = draft.score(upTo: homework.questions[key.criterion].totalPoints) {
+        scores[key.criterion] = score
+      }
+    }
+    return scores
   }
   package func matches(_ row: Row) -> Bool {
     switch filter {

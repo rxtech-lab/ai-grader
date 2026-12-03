@@ -138,4 +138,30 @@ final class ReviewTests: XCTestCase {
     XCTAssertEqual(review.gradesByIndex(student).mapValues(\.score), [0: 4, 3: 2])
     XCTAssertEqual(review.grades(student).map(\.index), [0, 3])
   }
+
+  func testDraftUpdatesOverallScoreOnTheHomeworkDisplayScale() {
+    let questions = [6.0, 4.0].map { Question(title: "Question", description: "", totalPoints: $0) }
+    let homework = Homework(id: "lab", title: "Lab", description: "", name: "Lab",
+                            totalPoints: 10, groupWork: false, classId: 1, questions: questions)
+    let ada = Row(id: "A", name: "Ada", displayId: "A", kind: "student", record: 0, submission: 0, queue: 0)
+    let other = Row(id: "B", name: "Bo", displayId: "B", kind: "student", record: 1, submission: 1, queue: 1)
+    let first = EditKey(book: "book", route: homework.route, row: ada.id, criterion: 0)
+    let second = EditKey(book: "book", route: homework.route, row: ada.id, criterion: 1)
+    let otherBook = EditKey(book: "other", route: homework.route, row: ada.id, criterion: 0)
+    let review = Review()
+    let saved = [
+      0: Grade(index: 0, score: 4.5, feedback: "", annotations: nil),
+      1: Grade(index: 1, score: 4, feedback: "", annotations: nil)
+    ]
+    let drafts = [first: Draft(2.5.formatted()), second: Draft("5"), otherBook: Draft("0")]
+    let adaScores = review.displayedScores(ada, grades: saved, homework: homework, book: "book", drafts: drafts)
+    let boScores = review.displayedScores(other, grades: saved, homework: homework, book: "book", drafts: drafts)
+    let scaledAda = ReviewScores(adaScores, homework: homework, displayTotal: 5)
+    let scaledBo = ReviewScores(boScores, homework: homework, displayTotal: 5)
+    XCTAssertEqual(adaScores, [0: 2.5, 1: 4])
+    XCTAssertEqual(scaledAda.earned, 6.5)
+    XCTAssertEqual(scaledAda.final, 3.25)
+    XCTAssertEqual(scaledBo.final, 4.25)
+    XCTAssertEqual(ReviewScores(adaScores, homework: homework, displayTotal: nil).final, 6.5)
+  }
 }

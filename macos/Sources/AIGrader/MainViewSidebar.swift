@@ -126,7 +126,7 @@ extension MainView {
             Text(row.displayId).font(.caption).foregroundStyle(.secondary).lineLimit(1)
           }
           Spacer(minLength: 4)
-          StatusBadge(status: RowStatus(review: model.review, row: row))
+          StatusBadge(status: RowStatus(review: model.review, row: row, displayTotal: model.displayTotal))
         }
         .padding(.vertical, 3)
         .tag(row.id)
