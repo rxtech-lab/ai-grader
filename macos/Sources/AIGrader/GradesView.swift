@@ -12,9 +12,10 @@ struct GradesView: View {
   }
   @ObservedObject var model: Workspace
   @Binding var pane: Pane
-  @FocusState private var focused: Int?
+  @FocusState private var focused: EditKey?
   @State private var marking: MarkSelection?
   @State private var question: QuestionSelection?
+  @State private var displayScale: DisplayScaleSelection?
   @State private var scrollTarget: Int?
 
   var body: some View {
@@ -52,9 +53,15 @@ struct GradesView: View {
       InspectorScrollLog.write("pane=\(pane.rawValue) questions=\(model.review.session?.homework.questions.count ?? 0)"
         + " activityLines=\(job?.log?.count ?? 0) grading=\(job?.active == true)")
     }
-    .onChange(of: focused) { _, index in if let index { model.focusCriterion = index } }
+    .onChange(of: focused) { previous, current in
+      if let previous, previous.row == model.review.selected,
+        let draft = model.drafts[previous], draft.error == nil {
+        model.submit(previous)
+      }
+      if let current { model.focusCriterion = current.criterion }
+    }
     .onChange(of: model.focusRevision) { _, _ in
-      guard let target = model.focusCriterion else {
+      guard let target = model.focusCriterion, let key = model.key(target) else {
         focused = nil
         return
       }
@@ -63,11 +70,16 @@ struct GradesView: View {
       scrollTarget = target
       Task { @MainActor in
         await Task.yield()
-        focused = target
+        if model.key(target) == key { focused = key }
       }
     }
     .sheet(item: $marking) { MarkEditor(model: model, selection: $0) }
     .sheet(item: $question) { QuestionSheet(selection: $0) }
+    .sheet(item: $displayScale) { selection in
+      DisplayTotalSheet(selection: selection) { total in
+        model.displayTotals[selection.id] = total
+      }
+    }
   }
 
   private func grades(_ row: Row, _ snap: Snapshot) -> some View {
@@ -75,9 +87,11 @@ struct GradesView: View {
     let record = model.review.record(row)
     let job = model.review.jobs[row.queue]
     let live = job?.active == true ? job : nil
-    let pagedFile = snap.files.first {
-      $0.submission == row.submission && ($0.kind == "pdf" || $0.kind == "document")
-    }
+    let displayKey = model.displayKey
+    let displayTotal = model.displayTotal
+    let displayed = model.review.displayedScores(
+      row, grades: grades, homework: snap.homework, book: model.book, drafts: model.drafts)
+    let scores = ReviewScores(displayed, homework: snap.homework, displayTotal: displayTotal)
     return ScrollViewReader { proxy in
       ScrollView {
         LazyVStack(alignment: .leading, spacing: 12) {
@@ -87,8 +101,12 @@ struct GradesView: View {
           }
           .padding(.horizontal, 4)
           ScoreSummary(
-            homework: snap.homework, grades: grades, complete: record?.complete == true,
-            grading: live != nil)
+            scores: scores, questionCount: snap.homework.questions.count, scaled: displayTotal != nil,
+            complete: record?.complete == true, grading: live != nil,
+            editDisplayTotal: {
+              displayScale = DisplayScaleSelection(
+                id: displayKey, name: snap.homework.name, original: snap.homework.totalPoints, custom: displayTotal)
+            })
           if job?.status == "error", let message = job?.error {
             Notice(symbol: "xmark.octagon.fill", tint: .red, title: nil, text: message)
           }
@@ -104,7 +122,7 @@ struct GradesView: View {
             }
             .padding(.horizontal, 4)
           }
-          questionCards(row, questions: snap.homework.questions, grades: grades, live: live, pagedFile: pagedFile)
+          questionCards(row, snapshot: snap, grades: grades, scores: scores.byQuestion, live: live)
         }
         .padding(16)
         .traceInspectorScroll(.grades, items: snap.homework.questions.count)
@@ -117,16 +135,21 @@ struct GradesView: View {
   }
 
   private func questionCards(
-    _ row: Row, questions: [Question], grades: [Int: Grade], live: Job?, pagedFile: SubmissionFile?
+    _ row: Row, snapshot: Snapshot, grades: [Int: Grade], scores: [Int: Double], live: Job?
   ) -> some View {
-    ForEach(questions.indices, id: \.self) { index in
+    let questions = snapshot.homework.questions
+    let pagedFile = snapshot.files.first {
+      $0.submission == row.submission && ($0.kind == "pdf" || $0.kind == "document")
+    }
+    return ForEach(questions.indices, id: \.self) { index in
       let item = questions[index]
       let grade = grades[index]
       let key = EditKey(book: model.book, route: model.activeRoute, row: row.id, criterion: index)
       let drawn = live?.drawings?[String(index)]
       let canEdit = row.record >= 0
       QuestionCard(
-        index: index, question: item, grade: grade, marks: drawn ?? grade?.annotations ?? [],
+        index: index, question: item, grade: grade, score: scores[index],
+        marks: drawn ?? grade?.annotations ?? [],
         pending: drawn != nil,
         assessing: live?.question == index && live?.grades?.contains { $0.index == index } != true,
         canEdit: canEdit, canAddMark: canEdit && grade != nil && pagedFile != nil,
@@ -176,11 +199,11 @@ struct GradesView: View {
         .monospacedDigit()
         .accessibilityLabel("\(question.title) score")
         .accessibilityIdentifier("score-\(row.id)-\(index)")
-        .focused($focused, equals: index)
+        .focused($focused, equals: key)
         .disabled(row.record < 0)
         .onSubmit {
           _ = model.submit(key)
-          focused = index
+          focused = key
         }
         .frame(width: 56)
       }
@@ -254,33 +277,47 @@ private struct Notice: View {
 
 /// The "Final score" card at the top of the Grades pane.
 private struct ScoreSummary: View {
-  let homework: Homework
-  let grades: [Int: Grade]
+  let scores: ReviewScores
+  let questionCount: Int
+  let scaled: Bool
   let complete: Bool
   let grading: Bool
+  let editDisplayTotal: () -> Void
   var body: some View {
-    let raw = grades.values.sorted { $0.index < $1.index }.reduce(0) { $0 + $1.score }
-    let possible = homework.questions.reduce(0) { $0 + $1.totalPoints }
-    let final = possible > 0 ? (raw / possible * homework.totalPoints * 100).rounded() / 100 : 0
+    let final = scores.final
+    let earned = scores.earned.formatted()
+    let possible = scores.possible.formatted()
+    let gradedCount = scores.byQuestion.count
     VStack(alignment: .leading, spacing: 6) {
-      Text("FINAL SCORE").font(.caption2.weight(.semibold)).foregroundStyle(.secondary)
+      HStack {
+        Text(scaled ? "SCALED SCORE" : "FINAL SCORE")
+          .font(.caption2.weight(.semibold)).foregroundStyle(.secondary)
+        Spacer(minLength: 4)
+        Button(action: editDisplayTotal) {
+          Image(systemName: "slider.horizontal.3")
+        }
+        .buttonStyle(.borderless)
+        .help("Set display total")
+        .accessibilityLabel("Set display total")
+        .accessibilityIdentifier("set-display-total")
+      }
       HStack(alignment: .firstTextBaseline, spacing: 6) {
         Text(final.formatted(.number.precision(.fractionLength(0...2))))
           .font(.system(size: 40, weight: .bold, design: .rounded)).monospacedDigit()
           .contentTransition(.numericText(value: final))
           .animation(.smooth, value: final)
-        Text("/ \(homework.totalPoints.formatted())").font(.title3).foregroundStyle(.secondary)
+        Text("/ \(scores.total.formatted())").font(.title3).foregroundStyle(.secondary)
       }
+      .accessibilityElement(children: .combine)
+      .accessibilityIdentifier("overall-score")
       HStack(spacing: 8) {
-        Text(
-          "\(raw.formatted()) of \(possible.formatted()) points · \(grades.count)/\(homework.questions.count) questions"
-        )
-        .font(.caption).foregroundStyle(.secondary)
+        Text("\(earned) of \(possible) points · \(gradedCount)/\(questionCount) questions")
+          .font(.caption).foregroundStyle(.secondary)
         if grading {
           Chip(text: "Grading…", tint: .accentColor)
         } else if complete {
           Chip(text: "Complete", tint: .green)
-        } else if !grades.isEmpty {
+        } else if !scores.byQuestion.isEmpty {
           Chip(text: "Partial", tint: .orange)
         }
       }
@@ -293,7 +330,67 @@ private struct ScoreSummary: View {
         startPoint: .topLeading, endPoint: .bottomTrailing),
       in: RoundedRectangle(cornerRadius: 14, style: .continuous)
     )
-    .accessibilityElement(children: .combine)
+  }
+}
+
+private struct DisplayScaleSelection: Identifiable {
+  let id: HomeworkDisplayKey
+  let name: String
+  let original: Double
+  let custom: Double?
+}
+
+private struct DisplayTotalSheet: View {
+  let selection: DisplayScaleSelection
+  let apply: (Double?) -> Void
+  @Environment(\.dismiss) private var dismiss
+  @State private var points: String
+
+  init(selection: DisplayScaleSelection, apply: @escaping (Double?) -> Void) {
+    self.selection = selection
+    self.apply = apply
+    _points = State(initialValue: (selection.custom ?? selection.original)
+      .formatted(.number.grouping(.never).precision(.fractionLength(0...16))))
+  }
+
+  var body: some View {
+    let total = Draft(points).score(upTo: .greatestFiniteMagnitude).flatMap { $0 > 0 ? $0 : nil }
+    return NavigationStack {
+      Form {
+        Section {
+          LabeledContent("Homework", value: selection.name)
+          TextField("Display total", text: $points)
+            .accessibilityIdentifier("display-total-points")
+        } footer: {
+          Text("Scales the overall score for every student in this homework during this app session.")
+        }
+        if selection.custom != nil {
+          Section {
+            Button("Use Original Total") { save(nil) }
+          }
+        }
+      }
+      .formStyle(.grouped)
+      .navigationTitle("Display Total")
+      .toolbar {
+        ToolbarItem(placement: .cancellationAction) {
+          Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
+        }
+        ToolbarItem(placement: .confirmationAction) {
+          Button("Apply") {
+            if let total { save(total == selection.original ? nil : total) }
+          }
+          .keyboardShortcut(.defaultAction)
+          .disabled(total == nil)
+        }
+      }
+    }
+    .sheetFrame(width: 420, height: 280)
+  }
+
+  private func save(_ total: Double?) {
+    apply(total)
+    dismiss()
   }
 }
 
@@ -302,6 +399,7 @@ private struct QuestionCard<ScoreField: View>: View {
   let index: Int
   let question: Question
   let grade: Grade?
+  let score: Double?
   let marks: [Mark]
   let pending: Bool
   let assessing: Bool
@@ -321,7 +419,7 @@ private struct QuestionCard<ScoreField: View>: View {
           Text("Q\(index + 1) · \(question.title)").font(.subheadline.weight(.bold))
             .fixedSize(horizontal: false, vertical: true)
           Text(
-            grade.map { "\($0.score.formatted()) of \(question.totalPoints.formatted()) points" }
+            score.map { "\($0.formatted()) of \(question.totalPoints.formatted()) points" }
               ?? (assessing ? "Grading now" : "Awaiting grade")
           )
           .font(.caption).foregroundStyle(.secondary)
@@ -335,17 +433,17 @@ private struct QuestionCard<ScoreField: View>: View {
         .accessibilityLabel("View question \(index + 1)")
         scoreField()
       }
-      if let grade {
-        ScoreBar(score: grade.score, total: question.totalPoints)
-        let lost = question.totalPoints - grade.score
+      if let score {
+        ScoreBar(score: score, total: question.totalPoints)
+        let lost = question.totalPoints - score
         if lost > 1e-9 {
           Text("\(lost.formatted()) \(lost == 1 ? "point" : "points") deducted")
             .font(.callout.weight(.semibold)).foregroundStyle(.orange)
         }
-        if !grade.feedback.isEmpty {
-          Text(grade.feedback).font(.callout).textSelection(.enabled)
-            .fixedSize(horizontal: false, vertical: true)
-        }
+      }
+      if let feedback = grade?.feedback, !feedback.isEmpty {
+        Text(feedback).font(.callout).textSelection(.enabled)
+          .fixedSize(horizontal: false, vertical: true)
       }
       if !marks.isEmpty {
         LazyVStack(spacing: 4) {

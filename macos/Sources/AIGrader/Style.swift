@@ -160,15 +160,16 @@ struct Monogram: View {
 /// The grading state of one row, derived from the review session.
 enum RowStatus {
   case none, pending, grading, graded(Double, Double), partial, failed
-  init(review: Review, row: Row) {
+  init(review: Review, row: Row, displayTotal: Double?) {
     let record = review.record(row)
-    let total = review.session?.homework.totalPoints ?? 0
     if let job = review.jobs[row.queue], job.active {
       self = .grading
     } else if review.jobs[row.queue]?.status == "error" {
       self = .failed
-    } else if record?.complete == true {
-      self = .graded(review.grades(row).reduce(0) { $0 + $1.score }, total)
+    } else if record?.complete == true, let homework = review.session?.homework {
+      let scores = ReviewScores(
+        review.gradesByIndex(row).mapValues(\.score), homework: homework, displayTotal: displayTotal)
+      self = .graded(scores.final, scores.total)
     } else if !review.grades(row).isEmpty {
       self = .partial
     } else if row.queue >= 0 {

@@ -2,6 +2,10 @@ import AppKit
 import GraderKit
 import SwiftUI
 
+struct HomeworkDisplayKey: Hashable {
+  let book, route: String
+}
+
 @MainActor
 final class Workspace: ObservableObject {
   @Published var client: Client?
@@ -11,6 +15,7 @@ final class Workspace: ObservableObject {
   @Published var course: Int?
   @Published var review = Review()
   @Published var drafts: [EditKey: Draft] = [:]
+  @Published var displayTotals: [HomeworkDisplayKey: Double] = [:]
   @Published var error: String?
   @Published var status = ""
   @Published var offline: String?
@@ -35,6 +40,8 @@ final class Workspace: ObservableObject {
   var options = ServiceLaunchOptions(arguments: [])
   var book: String { state?.gradebookId ?? "" }
   var generation: String { state?.generation ?? "" }
+  var displayKey: HomeworkDisplayKey { HomeworkDisplayKey(book: book, route: activeRoute) }
+  var displayTotal: Double? { displayTotals[displayKey] }
   var journal: Journal {
     let url =
       options.directory.map { URL(fileURLWithPath: $0) }
@@ -294,22 +301,29 @@ extension Workspace {
     guard key.book == book, key.route == activeRoute, let client,
       let questions = review.session?.homework.questions, questions.indices.contains(key.criterion)
     else { return false }
-    guard
-      let score = try? Double(
-        draft.raw.trimmingCharacters(in: .whitespaces), format: .number, lenient: false),
-      score.isFinite, score >= 0, score <= questions[key.criterion].totalPoints
-    else {
-      draft.error = "Enter a score from 0 to \(questions[key.criterion].totalPoints.formatted())."
+    let maximum = questions[key.criterion].totalPoints
+    guard let score = draft.score(upTo: maximum) else {
+      draft.error = "Enter a score from 0 to \(maximum.formatted())."
       drafts[key] = draft
       announce(draft.error!)
       return false
     }
-    if inflight[key] != nil { return true }
+    if inflight[key] != nil {
+      inflight[key] = draft.revision
+      return true
+    }
     let revision = draft.revision
     let gen = generation
     let token = page
     inflight[key] = revision
     Task {
+      defer {
+        // A newer draft may still be in progress. Send it only if it was submitted.
+        if let requested = inflight.removeValue(forKey: key), requested != revision,
+          drafts[key]?.revision == requested, key.route == activeRoute, key.book == book {
+          submit(key)
+        }
+      }
       do {
         let payload: [String: Any] = ["studentId": key.row, "index": key.criterion, "score": score]
         _ = try await client.bytes(
@@ -319,14 +333,10 @@ extension Workspace {
           let snapshot: Snapshot = try await client.get(key.route, generation: gen)
           if page == token { review.apply(snapshot, reconnect: true) }
         }
-        inflight[key] = nil
         if drafts[key]?.revision == revision {
           drafts.removeValue(forKey: key)
-        } else if drafts[key] != nil && key.route == activeRoute && key.book == book {
-          submit(key)
         }
       } catch {
-        inflight[key] = nil
         if drafts[key]?.revision == revision { drafts[key]?.error = error.localizedDescription }
         announce("Score for \(key.row), question \(key.criterion+1): \(error.localizedDescription)")
       }
