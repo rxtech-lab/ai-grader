@@ -13,6 +13,7 @@ import (
 	"reflect"
 	"regexp"
 	"strings"
+	"sync"
 
 	"github.com/sirily11/ai-grader/internal/agent"
 	"github.com/sirily11/ai-grader/internal/export"
@@ -342,8 +343,9 @@ func (s *Server) exportChat(r *http.Request, in struct {
 func (s *Server) chat(w http.ResponseWriter, r *http.Request) {
 	var in struct {
 		chatSelection
-		Messages []agent.ExportMessage `json:"messages"`
-		Context  string                `json:"context"`
+		Messages      []agent.ExportMessage `json:"messages"`
+		Context       string                `json:"context"`
+		NativeExports bool                  `json:"nativeExports"`
 	}
 	if err := decode(r, &in); err != nil {
 		respond(w, nil, err)
@@ -382,6 +384,20 @@ func (s *Server) chat(w http.ResponseWriter, r *http.Request) {
 		tool, finishCode = s.chatCodeTool(ctx, cancel, scope)
 		tools = append(tools, tool)
 	}
+	var tablesMu sync.Mutex
+	var tables []marksTable
+	if in.NativeExports {
+		marks, err := s.marksTools(func(table marksTable) {
+			tablesMu.Lock()
+			defer tablesMu.Unlock()
+			tables = append(tables, table)
+		})
+		if err != nil {
+			respond(w, nil, err)
+			return
+		}
+		tools = append(tools, marks...)
+	}
 	w.Header().Set("Content-Type", "application/x-ndjson")
 	w.Header().Set("X-Accel-Buffering", "no")
 	w.WriteHeader(http.StatusOK)
@@ -410,6 +426,16 @@ func (s *Server) chat(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		send(map[string]any{"type": "error", "error": err.Error()})
 		return
+	}
+	tablesMu.Lock()
+	defer tablesMu.Unlock()
+	for _, table := range tables {
+		data, err := json.Marshal(table)
+		if err != nil {
+			send(map[string]any{"type": "error", "error": err.Error()})
+			return
+		}
+		send(map[string]any{"type": "marks", "text": string(data)})
 	}
 	send(map[string]any{"type": "done", "text": reply})
 }

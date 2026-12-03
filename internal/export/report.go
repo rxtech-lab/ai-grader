@@ -40,6 +40,8 @@ type Plan struct {
 	RosterOnly  bool            `json:"rosterOnly"`
 	HomeworkIDs []string        `json:"homeworkIds"`
 	Normalize   []Normalization `json:"normalize"`
+	Filters     []Condition     `json:"filters,omitempty"`
+	MatchAny    bool            `json:"matchAny,omitempty"`
 }
 
 // Validate checks the plan against the classes and assignments in the catalog.
@@ -90,7 +92,7 @@ func (p Plan) Validate(catalog Catalog) error {
 			return fmt.Errorf("enter a positive finite maximum for homework %q", hw.Title)
 		}
 	}
-	return nil
+	return p.validateFilters()
 }
 
 // Saved is a named export plan stored in the gradebook.
@@ -119,22 +121,23 @@ type Report struct {
 
 // WriteReport writes the report to a path whose extension selects the output format.
 func WriteReport(path string, report Report) error {
-	return writeTable(path, makeReportTable(report))
+	return writeTable(path, report.Table())
 }
 
 // StreamReport writes a report in the same layout used for file exports.
 func StreamReport(w io.Writer, format string, report Report) error {
 	switch format {
 	case "csv":
-		return writeCSV(w, makeReportTable(report))
+		return writeCSV(w, report.Table())
 	case "xlsx":
-		return writeWorkbook(w, makeReportTable(report))
+		return writeWorkbook(w, report.Table())
 	default:
 		return fmt.Errorf("unknown report format %q", format)
 	}
 }
 
-func makeReportTable(report Report) [][]any {
+// Table returns the headers and cells shared by the preview and file writers.
+func (report Report) Table() [][]any {
 	header := []any{"Class Number", "Class Name", "Term", "Year", "Student ID", "First Name", "Last Name", "Student Name", "Email"}
 	if !report.RosterOnly {
 		header = append(header, "Homework ID", "Homework", "Score", "Max Score", "Status", "Score Type")
@@ -150,13 +153,9 @@ func makeReportTable(report Report) [][]any {
 		cells := []any{class.CourseNumber, class.Name, string(class.Term), year, student.DisplayID(), student.FirstName, student.LastName, student.Name, student.Email}
 		if !report.RosterOnly && row.Homework != nil {
 			var score any = ""
-			status := "Ungraded"
+			status := row.status()
 			if row.Score != nil {
 				score = *row.Score
-				status = "Partial"
-				if row.Complete {
-					status = "Graded"
-				}
 			}
 			kind := "Recorded"
 			if row.Virtual {

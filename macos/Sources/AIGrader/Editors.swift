@@ -49,14 +49,19 @@ struct EditorView: View {
   @State var tested = ""
   @State var people: [[String: Any]] = []
   @State var entries: [[String: Any]] = []
-  @State var messages: [[String: String]] = []
+  @State var messages: [ChatEntry] = []
+  @FocusState var composing: Bool
+  @State var streaming = false
+  @State var recipe: MarksTable?
+  @State var exporting = false
+  @State var savedExport: URL?
   @State var plan: [String: Any]?
   @State var error = ""
   @State var editingStudent: StudentEdit?
   @State var match: MatchDraft?
   @State var columns: [CriterionDraft] = []
   @State var editingCriterion: CriterionDraft?
-  @State var reportPreview: NativeReport?
+  @State var openTable: MarksTable?
   @State var maximum = "10"
   @State var homeworkID = ""
   @State var description = ""
@@ -75,7 +80,7 @@ struct EditorView: View {
     }
   }
   @State var containerRuntime = "docker"
-  var isChat: Bool { editor == .assistant || editor == .exportChat }
+  var isChat: Bool { editor == .assistant }
 
   @ViewBuilder var body: some View {
     if editor == .release {
@@ -89,25 +94,6 @@ struct EditorView: View {
     } else {
       editorBody
     }
-  }
-
-  /// Assistants open in their own window with a hidden title bar.
-  var chatWindow: some View {
-    chat
-      .frame(minWidth: 480, idealWidth: 640, minHeight: 480, idealHeight: 720)
-      .navigationTitle(editor.rawValue)
-      .overlay(alignment: .top) {
-        if busy && !progress.isEmpty && progress != "Working…" {
-          StatusOverlay(text: progress).padding(.top, 14)
-        }
-      }
-      .task {
-        currentPath = model.activeRoute
-        currentBook = model.book
-        currentCourse = model.course
-        do { try await load() } catch { self.error = error.localizedDescription }
-      }
-      .sheet(item: $reportPreview) { ReportSheet(report: $0) }
   }
 
   var editorBody: some View {
@@ -167,7 +153,6 @@ struct EditorView: View {
     .sheet(item: $editingCriterion) { item in
       CriterionSheet(draft: item) { columns.store($0) }
     }
-    .sheet(item: $reportPreview) { ReportSheet(report: $0) }
     .sheet(item: $match) {
       MatchSheet(model: model, route: currentPath, match: $0) {
         if editor == .regrade {
@@ -254,7 +239,7 @@ struct EditorView: View {
       } footer: {
         Text("You’ll choose where to save the file next.")
       }
-    case .assistant, .exportChat: EmptyView()
+    case .assistant: EmptyView()
     case .bin: binFields
     case .containers: containerFields
     case .batchGrade:

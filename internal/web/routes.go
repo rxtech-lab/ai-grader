@@ -66,6 +66,7 @@ func (s *Server) routes(mux *http.ServeMux) {
 	mux.HandleFunc("GET "+hw+"/files/{rest...}", s.serveFiles)
 
 	mux.HandleFunc("POST /api/export/chat", handle(s.exportChat))
+	mux.HandleFunc("POST /api/export/preview", handle(s.marksPreview))
 	mux.HandleFunc("POST /api/export/report", handle(s.exportReport))
 	mux.HandleFunc("POST /api/export/write", handle(s.writeReport))
 	mux.HandleFunc("POST /api/export/downloads", handle(s.prepareDownload))

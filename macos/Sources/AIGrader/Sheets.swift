@@ -142,10 +142,6 @@ struct MarkEditor: View {
   }
 }
 
-struct NativeReport: Identifiable {
-  let id = UUID()
-  let rows: [[String: Any]]
-}
 struct ReportRows: View {
   let rows: [[String: Any]]
   var body: some View {
@@ -172,23 +168,6 @@ struct ReportRows: View {
       }
       .accessibilityElement(children: .combine)
     }
-  }
-}
-struct ReportSheet: View {
-  let report: NativeReport
-  @Environment(\.dismiss) var dismiss
-  var body: some View {
-    NavigationStack {
-      Form { Section("\(report.rows.count) rows") { ReportRows(rows: report.rows) } }
-        .formStyle(.grouped)
-        .navigationTitle("Export Preview")
-        .toolbar {
-          ToolbarItem(placement: .cancellationAction) {
-            Button("Close") { dismiss() }.keyboardShortcut(.cancelAction)
-          }
-        }
-    }
-    .sheetFrame(width: 560, height: 560)
   }
 }
 struct CriterionOption: Identifiable {

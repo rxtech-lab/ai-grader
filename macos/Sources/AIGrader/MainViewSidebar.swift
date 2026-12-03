@@ -261,11 +261,9 @@ extension MainView {
             Button(item.rawValue + "…", systemImage: item.symbol) { model.sheet = item }
           }
         }
-        Section("Assistants") {
-          ForEach([Editor.assistant, .exportChat], id: \.self) { item in
-            Button(item.rawValue + "…", systemImage: item.symbol) {
-              openWindow(id: "assistant", value: item)
-            }
+        Section {
+          Button("Assistant…", systemImage: Editor.assistant.symbol) {
+            openWindow(id: "assistant", value: Editor.assistant)
           }
         }
         Section("Containers") {

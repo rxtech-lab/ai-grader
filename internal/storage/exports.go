@@ -57,7 +57,11 @@ func readExportCatalog(ctx context.Context, db reader, classIDs []int64) (export
 func (s *Store) BuildExport(ctx context.Context, plan export.Plan) (report export.Report, err error) {
 	err = s.transaction(ctx, func(tx *queries) error {
 		report = export.Report{}
-		return buildExport(ctx, tx, plan, &report)
+		if err := buildExport(ctx, tx, plan, &report); err != nil {
+			return err
+		}
+		report.Rows = plan.FilterRows(report.Rows)
+		return nil
 	})
 	return report, err
 }
