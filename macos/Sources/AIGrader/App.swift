@@ -131,13 +131,22 @@ struct NativeApp: App {
         }
         StudentCommands()
       }
-    WindowGroup("Assistant", id: "assistant", for: Editor.self) { $editor in
-      EditorView(model: app.model, editor: editor ?? .assistant, onAcknowledge: {})
+    WindowGroup("Assistant", id: "assistant", for: Editor.self) { _ in
+      AssistantWindow(model: app.model)
         .environmentObject(app)
     }
     .windowStyle(.hiddenTitleBar)
-    .defaultSize(width: 640, height: 720)
+    .defaultSize(width: 720, height: 760)
     Settings { SettingsView(model: app.model).environmentObject(app) }
+  }
+}
+
+private struct AssistantWindow: View {
+  @ObservedObject var model: Workspace
+
+  var body: some View {
+    EditorView(model: model, editor: .assistant, onAcknowledge: {})
+      .id(model.generation)
   }
 }
 

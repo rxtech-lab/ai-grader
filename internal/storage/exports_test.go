@@ -63,6 +63,27 @@ func TestVirtualClassExportLeavesGradesUntouched(t *testing.T) {
 	if springGrade.Class.Term != roster.Spring || springGrade.Score == nil || *springGrade.Score != 0 || springGrade.Max != 100 || springGrade.Virtual || !springGrade.Complete {
 		t.Fatalf("incorrect recorded zero row: %+v", springGrade)
 	}
+	for _, tc := range []struct {
+		name    string
+		filters []export.Condition
+		any     bool
+		want    int
+	}{
+		{"strict boundary", []export.Condition{{Field: "score", Op: "gt", Value: "6"}}, false, 0},
+		{"ungraded is not zero", []export.Condition{{Field: "score", Op: "gte", Value: "0"}}, false, 2},
+		{"combined", []export.Condition{{Field: "percent", Op: "gte", Value: "60"}, {Field: "name", Op: "contains", Value: "ADA"}}, false, 1},
+		{"either", []export.Condition{{Field: "status", Op: "eq", Value: "ungraded"}, {Field: "score", Op: "gt", Value: "5"}}, true, 2},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			filtered := plan
+			filtered.Filters = tc.filters
+			filtered.MatchAny = tc.any
+			result, err := db.BuildExport(ctx, filtered)
+			if err != nil || len(result.Rows) != tc.want {
+				t.Fatalf("rows=%v, err=%v", result.Rows, err)
+			}
+		})
+	}
 	saved, err := db.SaveExport(ctx, "Fall normalized", plan)
 	if err != nil || saved.ID == 0 {
 		t.Fatalf("save export: %+v, %v", saved, err)

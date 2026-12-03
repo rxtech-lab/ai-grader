@@ -18,6 +18,9 @@ type ChatTool struct {
 	Call        func(context.Context, json.RawMessage) (string, error)
 }
 
+// MarksToolName identifies the tool that shows a table of student marks in the chat.
+const MarksToolName = "show_student_marks"
+
 // ChatRequest replays the whole conversation each turn, so a chat survives
 // restarts of the agent process without server-side thread state.
 type ChatRequest struct {
@@ -105,10 +108,14 @@ func (p Codex) Chat(ctx context.Context, req ChatRequest) (string, error) {
 }
 
 func (req ChatRequest) instructions() string {
+	text := transcriptInstructions
 	for _, tool := range req.Tools {
-		if tool.Name == runner.ToolName {
-			return transcriptInstructions + " When the instructor explicitly asks to run or test code, use " + runner.ToolName + " to verify it in the offline Docker workspace. If a submission is selected, its latest uploads are available in the workspace root. Inspect those files when relevant and report the actual result. If code is unavailable, ask for it."
+		switch tool.Name {
+		case runner.ToolName:
+			text += " When the instructor explicitly asks to run or test code, use " + runner.ToolName + " to verify it in the offline Docker workspace. If a submission is selected, its latest uploads are available in the workspace root. Inspect those files when relevant and report the actual result. If code is unavailable, ask for it."
+		case MarksToolName:
+			text += " Whenever the instructor asks to see, list, find, compare or export student marks or a roster, call " + MarksToolName + ". The app shows the result as an interactive table with its own CSV, Excel and PDF export menu. Reply with one or two sentences about what the marks show. Do not describe the table or its buttons, and never repeat its rows as text, a Markdown table or CSV."
 		}
 	}
-	return transcriptInstructions
+	return text
 }

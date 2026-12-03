@@ -48,7 +48,7 @@ extension EditorView {
     case .newHomework: columns = [CriterionDraft()]
     case .source, .rename, .rubric: try await loadHomework()
     case .bin: entries = try await array("/api/recycle-bin")
-    case .exportChat: entries = try await array("/api/export/saved")
+    case .assistant: entries = try await array("/api/export/saved")
     default: break
     }
   }

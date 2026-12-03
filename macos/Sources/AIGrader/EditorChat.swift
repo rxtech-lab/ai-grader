@@ -3,127 +3,222 @@ import GraderKit
 import SwiftUI
 
 extension EditorView {
-  // MARK: Assistant chat
+  var chatWindow: some View {
+    chat
+      .frame(minWidth: 480, idealWidth: 720, maxWidth: .infinity,
+             minHeight: 480, idealHeight: 760, maxHeight: .infinity)
+      .navigationTitle(editor.rawValue)
+      .overlay(alignment: .top) {
+        Group {
+          if exporting {
+            StatusOverlay(text: "Saving export…")
+          } else if busy && !progress.isEmpty && progress != "Working…" {
+            StatusOverlay(text: progress)
+          } else if let savedExport {
+            SavedOverlay(url: savedExport)
+          }
+        }
+        .padding(.top, 14).padding(.horizontal, 20)
+      }
+      .animation(.smooth(duration: 0.2), value: savedExport)
+      .task(id: savedExport) {
+        guard savedExport != nil, (try? await Task.sleep(for: .seconds(5))) != nil else { return }
+        savedExport = nil
+      }
+      .task {
+        currentPath = model.activeRoute
+        currentBook = model.book
+        currentCourse = model.course
+        composing = true
+        do { try await load() } catch { self.error = error.localizedDescription }
+      }
+      .sheet(item: $openTable) { table in MarksSheet(table: table) { savedExport = $0 } }
+      .alert(
+        "Save Export Recipe",
+        isPresented: Binding(get: { recipe != nil }, set: { if !$0 { recipe = nil } }),
+        presenting: recipe
+      ) { table in
+        TextField("Recipe name", text: $name)
+        Button("Cancel", role: .cancel) {}
+        Button("Save") { saveRecipe(table) }
+          .disabled(name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+      } message: { _ in
+        Text("Reuse this selection later from Saved Exports.")
+      }
+  }
 
   var chat: some View {
     VStack(spacing: 0) {
-      ScrollViewReader { proxy in
-        ScrollView {
-          LazyVStack(alignment: .leading, spacing: 12) {
-            if messages.isEmpty {
-              ContentUnavailableView(
-                editor == .exportChat ? "Describe a Report" : "Ask the Assistant",
-                systemImage: editor == .exportChat ? "tablecells" : "sparkles",
-                description: Text(
-                  editor == .exportChat
-                    ? "Tell the assistant which classes, homework, and columns to export."
-                    : "Ask about the open homework, rubric, or grades.")
-              )
-              .padding(.top, 60)
-            }
-            ForEach(messages.indices, id: \.self) { index in
-              bubble(messages[index]).id(index)
-            }
-            if editor == .exportChat && !entries.isEmpty { savedExports }
-          }
-          .padding(20)
-        }
-        .onChange(of: messages.count) { _, count in
-          withAnimation { proxy.scrollTo(count - 1, anchor: .bottom) }
-        }
+      if messages.isEmpty { idle } else { transcript }
+      if !error.isEmpty {
+        FormError(message: error)
+          .frame(maxWidth: assistantColumn, alignment: .leading)
+          .padding(.horizontal, 20).padding(.top, 8)
       }
-      if !error.isEmpty { FormError(message: error).padding(.horizontal, 16).padding(.top, 8) }
-      if editor == .exportChat, plan != nil { planBar }
       composer
     }
   }
-  func bubble(_ entry: [String: String]) -> some View {
-    let user = entry["role"] == "user"
-    let text = entry["text"] ?? ""
-    return HStack {
-      if user { Spacer(minLength: 60) }
-      Group {
-        if text.isEmpty {
-          ProgressView().controlSize(.small).padding(4)
-        } else {
-          let options = AttributedString.MarkdownParsingOptions(
-            interpretedSyntax: .inlineOnlyPreservingWhitespace)
-          Text((try? AttributedString(markdown: text, options: options)) ?? AttributedString(text))
-            .textSelection(.enabled)
+
+  var courseName: String? {
+    let id = model.review.session?.homework.classId ?? model.course
+    return model.courses.first { $0.id == id }?.label
+  }
+
+  var idle: some View {
+    let homework = model.review.session?.homework.name
+    return AssistantIdleView(
+      homework: homework, course: courseName,
+      suggestions: Suggestion.list(homework: homework != nil, course: model.course != nil)
+    ) { prompt in
+      work { try await sendChat(prompt) }
+    }
+    .disabled(busy)
+  }
+
+  var transcript: some View {
+    ScrollViewReader { proxy in
+      ScrollView {
+        LazyVStack(alignment: .leading, spacing: 22) {
+          ForEach(messages) { messageRow($0).id($0.id) }
         }
+        .frame(maxWidth: assistantColumn, alignment: .leading)
+        .padding(20)
+        .frame(maxWidth: .infinity)
       }
-      .padding(.horizontal, 14).padding(.vertical, 9)
-      .foregroundStyle(user ? Color.white : Color.primary)
-      .background(
-        user ? AnyShapeStyle(Color.accentColor.gradient) : AnyShapeStyle(.quaternary),
-        in: RoundedRectangle(cornerRadius: 18, style: .continuous))
-      if !user { Spacer(minLength: 60) }
+      .onChange(of: messages.last?.text.count) { _, _ in scrollToEnd(proxy) }
+      .onChange(of: messages.last?.tables.count) { _, _ in scrollToEnd(proxy) }
+      .onChange(of: messages.count) { _, _ in scrollToEnd(proxy) }
     }
   }
-  var savedExports: some View {
+
+  func scrollToEnd(_ proxy: ScrollViewProxy) {
+    if let last = messages.last { proxy.scrollTo(last.id, anchor: .bottom) }
+  }
+
+  @ViewBuilder func messageRow(_ entry: ChatEntry) -> some View {
+    if entry.role == "user" {
+      UserBubble(text: entry.text)
+    } else {
+      reply(entry)
+    }
+  }
+
+  func reply(_ entry: ChatEntry) -> some View {
     VStack(alignment: .leading, spacing: 8) {
-      Text("Saved Exports").font(.headline)
-      ForEach(entries.indices, id: \.self) { index in
-        Button(entries[index]["name"] as? String ?? "Saved export", systemImage: "tablecells") {
-          plan = entries[index]["plan"] as? [String: Any]
+      Label("Assistant", systemImage: "sparkles")
+        .font(.callout.weight(.semibold)).foregroundStyle(.tint)
+      if !entry.text.isEmpty { MarkdownText(source: entry.text).equatable() }
+      if streaming && entry.id == messages.last?.id { StreamingDots().padding(.vertical, 4) }
+      ForEach(entry.tables) { table in
+        MarksCard(table: table) {
+          openTable = table
+        } export: { format in
+          exportMarks(table, format)
+        } saveRecipe: {
+          name = table.title
+          recipe = table
         }
-        .secondaryButtonStyle()
+        .padding(.top, 4)
       }
     }
-    .padding(.top, 8)
+    .font(.system(size: 14))
+    .lineSpacing(2)
+    .frame(maxWidth: .infinity, alignment: .leading)
   }
-  var planBar: some View {
-    HStack(spacing: 8) {
-      TextField("Export name", text: $name).textFieldStyle(.roundedBorder).frame(maxWidth: 200)
-      Button("Save Export") {
-        work {
-          try await model.action("/api/export/saved", values: ["name": name, "plan": plan ?? [:]])
-          try await load()
-        }
-      }
-      Spacer()
-      Button("Preview Report…") {
-        work {
-          let report = try await json("/api/export/report", ["plan": plan ?? [:]])
-          reportPreview = NativeReport(rows: report["rows"] as? [[String: Any]] ?? [])
-        }
-      }
-      Button("Export Report…") {
-        work {
-          if let url = await choosePath(save: true, name: "Report.xlsx") {
-            try await model.action(
-              "/api/export/write", values: ["path": url.path, "overwrite": true, "plan": plan ?? [:]])
-          }
-        }
-      }
-      .primaryButtonStyle()
+
+  func exportMarks(_ table: MarksTable, _ format: ExportFormat) {
+    savedExport = nil
+    Task {
+      defer { exporting = false }
+      do {
+        savedExport = try await table.save(format) { exporting = true }
+      } catch { self.error = error.localizedDescription }
     }
-    .padding(.horizontal, 16).padding(.top, 10)
   }
+
+  func saveRecipe(_ table: MarksTable) {
+    let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
+    work("Saving recipe…") {
+      try await model.action("/api/export/saved", values: ["name": name, "plan": table.plan])
+      try await load()
+    }
+  }
+
+  func marksTable(title: String, plan: [String: Any]) async throws -> MarksTable {
+    try MarksTable(title: title, plan: plan, data: await bytes("/api/export/preview", ["plan": plan]))
+  }
+
+  func openSaved(_ entry: [String: Any]) {
+    guard let saved = entry["plan"] as? [String: Any] else { return }
+    let title = entry["name"] as? String ?? "Saved export"
+    work("Opening saved export…") {
+      let table = try await marksTable(title: title, plan: saved)
+      messages.append(ChatEntry(role: "assistant", text: "Here is your saved export.", tables: [table]))
+      plan = saved
+    }
+  }
+
+  var canSend: Bool { !busy && !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+  func sendDraft() {
+    guard canSend else { return }
+    let text = draft
+    draft = ""
+    work { try await sendChat(text) }
+  }
+
   var composer: some View {
-    VStack(alignment: .leading, spacing: 8) {
-      TextField("Message", text: $draft, axis: .vertical)
+    let shape = RoundedRectangle(cornerRadius: 22, style: .continuous)
+    let subject = model.review.session?.homework.name ?? courseName ?? "your gradebook"
+    return VStack(alignment: .leading, spacing: 14) {
+      TextField("Message", text: $draft, prompt: Text("Ask about \(subject)…"), axis: .vertical)
         .textFieldStyle(.plain)
+        .font(.system(size: 15))
         .lineLimit(1...8)
-        .onSubmit { if !draft.isEmpty { work { try await sendChat() } } }
-        .padding(.horizontal, 6).padding(.top, 4)
-      HStack(spacing: 4) {
+        .focused($composing)
+        .onSubmit(sendDraft)
+        .padding(.horizontal, 4).padding(.top, 2)
+      HStack(spacing: 6) {
         agentMenu
         modelMenu
-        Spacer()
-        Button {
-          work { try await sendChat() }
-        } label: {
-          Label("Send", systemImage: "arrow.up").labelStyle(.iconOnly).fontWeight(.semibold)
+        if !entries.isEmpty { savedMenu }
+        Spacer(minLength: 8)
+        Button(action: sendDraft) {
+          Image(systemName: "arrow.up")
+            .font(.system(size: 14, weight: .bold))
+            .foregroundStyle(canSend ? AnyShapeStyle(.white) : AnyShapeStyle(.tertiary))
+            .frame(width: 30, height: 30)
+            .background(canSend ? AnyShapeStyle(.tint) : AnyShapeStyle(.primary.opacity(0.08)), in: Circle())
         }
-        .primaryButtonStyle()
-        .buttonBorderShape(.circle)
-        .disabled(draft.isEmpty || busy)
+        .buttonStyle(.plain)
+        .disabled(!canSend)
+        .help("Send")
+        .accessibilityLabel("Send")
       }
     }
-    .padding(10)
-    .glassSurface(cornerRadius: 20)
-    .padding(16)
+    .padding(12)
+    .contentShape(shape)
+    .onTapGesture { composing = true }
+    .glassSurface(cornerRadius: 22)
+    .overlay(
+      shape.strokeBorder(
+        composing ? AnyShapeStyle(.tint.opacity(0.6)) : AnyShapeStyle(.primary.opacity(0.12)), lineWidth: 1)
+        .allowsHitTesting(false)
+    )
+    .animation(.smooth(duration: 0.15), value: composing)
+    .frame(maxWidth: assistantColumn)
+    .padding(.horizontal, 20).padding(.top, 12).padding(.bottom, 20)
+  }
+  var savedMenu: some View {
+    Menu {
+      ForEach(entries.indices, id: \.self) { index in
+        Button(entries[index]["name"] as? String ?? "Export") { openSaved(entries[index]) }
+      }
+    } label: {
+      PillLabel(title: "Saved Exports", symbol: "bookmark")
+    }
+    .pillMenu()
+    .disabled(busy)
+    .help("Open a saved export")
   }
   static let agents = [("codex", "Codex"), ("claude", "Claude Code")]
   var agentMenu: some View {
@@ -134,10 +229,9 @@ extension EditorView {
       .pickerStyle(.inline)
       .labelsHidden()
     } label: {
-      Text(Self.agents.first { $0.0 == agent }?.1 ?? agent)
+      PillLabel(title: Self.agents.first { $0.0 == agent }?.1 ?? agent, symbol: "sparkles")
     }
-    .menuStyle(.borderlessButton)
-    .fixedSize()
+    .pillMenu()
     .help("Choose the agent")
     .onChange(of: agent) { _, _ in modelName = "" }
   }
@@ -162,10 +256,9 @@ extension EditorView {
         .disabled(catalogError.isEmpty)
       }
     } label: {
-      Text(models.label(for: modelName))
+      PillLabel(title: models.label(for: modelName, empty: "Default model"))
     }
-    .menuStyle(.borderlessButton)
-    .fixedSize()
+    .pillMenu()
     .help(catalogError.isEmpty ? "Choose the model" : catalogError)
     .task(id: agent) { await loadCatalog() }
   }
@@ -176,27 +269,67 @@ extension EditorView {
     }
   }
 
-  func sendChat() async throws {
-    messages.append(["role": "user", "text": draft])
-    draft = ""
-    var payload: [String: Any] = ["agent": agent, "model": modelName, "messages": messages]
-    if editor == .exportChat {
-      if let plan { payload["draft"] = plan }
-      let response = try await json("/api/export/chat", payload)
-      plan = response["plan"] as? [String: Any] ?? plan
-      messages.append(["role": "assistant", "text": response["message"] as? String ?? ""])
-    } else {
-      payload["context"] = model.review.session?.homework.name ?? ""
-      guard let client = model.client else { return }
-      messages.append(["role": "assistant", "text": ""])
-      try await client.chat(
-        body: JSONSerialization.data(withJSONObject: payload), generation: model.generation
-      ) { type, text in
-        await MainActor.run {
-          if type == "done" { messages[messages.count - 1]["text"] = text }
-          if type == "delta" { messages[messages.count - 1]["text", default: ""] += text }
+  func sendChat(_ text: String) async throws {
+    guard let client = model.client else { throw GraderError("Start the service.") }
+    messages.append(ChatEntry(role: "user", text: text))
+    var context: [String: Any] = [:]
+    if let course = model.course { context["classId"] = course }
+    if let homework = model.review.session?.homework {
+      context["classId"] = homework.classId
+      context["homeworkId"] = homework.id
+    }
+    if let plan { context["exportDraft"] = plan }
+    let payload: [String: Any] = [
+      "agent": agent, "model": modelName, "nativeExports": true,
+      "messages": messages.map { ["role": $0.role, "text": $0.text] },
+      "context": String(data: try JSONSerialization.data(withJSONObject: context), encoding: .utf8) ?? ""
+    ]
+    let body = try JSONSerialization.data(withJSONObject: payload)
+    let index = messages.count
+    messages.append(ChatEntry(role: "assistant", text: ""))
+    streaming = true
+    defer {
+      streaming = false
+      if messages[index].text.isEmpty && messages[index].tables.isEmpty { messages.remove(at: index) }
+    }
+    var shown: [[String: Any]] = []
+    try await client.chat(body: body, generation: model.generation) { type, text in
+      await MainActor.run {
+        switch type {
+        case "done": messages[index].text = text
+        case "delta": messages[index].text += text
+        case "marks":
+          if let table = (try? JSONSerialization.jsonObject(with: Data(text.utf8))) as? [String: Any] {
+            shown.append(table)
+          }
+        default: break
         }
       }
     }
+    for item in shown {
+      guard let selection = item["plan"] as? [String: Any] else { continue }
+      let table = try await marksTable(title: item["title"] as? String ?? "", plan: selection)
+      messages[index].tables.append(table)
+      plan = selection
+    }
+  }
+}
+
+private struct StreamingDots: View {
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+  var body: some View {
+    TimelineView(.animation(minimumInterval: 0.25, paused: reduceMotion)) { timeline in
+      let active = Int(timeline.date.timeIntervalSinceReferenceDate * 4) % 3
+      HStack(spacing: 4) {
+        ForEach(0..<3) { dot in
+          Circle().frame(width: 5, height: 5)
+            .opacity(reduceMotion || dot == active ? 1 : 0.35)
+        }
+      }
+    }
+    .foregroundStyle(.secondary)
+    .accessibilityElement(children: .ignore)
+    .accessibilityLabel("Assistant is responding")
   }
 }
