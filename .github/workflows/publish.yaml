@@ -62,7 +62,7 @@ jobs:
           retention-days: 7
   stage-app:
     needs: prepare
-    runs-on: macos-15
+    runs-on: macos-26
     permissions:
       contents: write
       pages: read
@@ -87,6 +87,11 @@ jobs:
       - uses: actions/setup-python@v6
         with:
           python-version: '3.13'
+      - name: Show Xcode and macOS SDK versions
+        if: needs.prepare.outputs.mode == 'stage'
+        run: |
+          xcodebuild -version
+          xcrun --sdk macosx --show-sdk-version
       - name: Fetch pinned Sparkle distribution
         if: needs.prepare.outputs.mode == 'stage'
         run: scripts/release/fetch-sparkle.sh "$RUNNER_TEMP/sparkle"
