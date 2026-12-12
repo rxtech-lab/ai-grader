@@ -1,13 +1,30 @@
 import AppKit
 import GraderKit
 import SwiftUI
+import UniformTypeIdentifiers
 
 extension EditorView {
+  private var session: AssistantSession { model.assistant }
+  private var messages: [ChatEntry] { session.messages }
+  private var chatBusy: Bool { busy || session.streaming }
+
   var chatWindow: some View {
     chat
       .frame(minWidth: 480, idealWidth: 720, maxWidth: .infinity,
              minHeight: 480, idealHeight: 760, maxHeight: .infinity)
       .navigationTitle(editor.rawValue)
+      .toolbar {
+        if #available(macOS 26, *) {
+          ToolbarItem(placement: .primaryAction) {
+            newChatButton
+          }
+          .sharedBackgroundVisibility(.hidden)
+        } else {
+          ToolbarItem(placement: .primaryAction) {
+            newChatButton
+          }
+        }
+      }
       .overlay(alignment: .top) {
         Group {
           if exporting {
@@ -30,7 +47,11 @@ extension EditorView {
         currentBook = model.book
         currentCourse = model.course
         composing = true
-        do { try await load() } catch { self.error = error.localizedDescription }
+        await model.refreshAgentCatalog()
+        do {
+          try session.restore(book: currentBook, support: model.supportDirectory)
+          try await load()
+        } catch { self.error = error.localizedDescription }
       }
       .sheet(item: $openTable) { table in MarksSheet(table: table) { savedExport = $0 } }
       .alert(
@@ -45,6 +66,24 @@ extension EditorView {
       } message: { _ in
         Text("Reuse this selection later from Saved Exports.")
       }
+  }
+
+  var newChatButton: some View {
+    Button {
+      do {
+        try session.newChat()
+        savedExport = nil
+        error = ""
+        composing = true
+      } catch { self.error = error.localizedDescription }
+    } label: {
+      Label("New Chat", systemImage: "square.and.pencil")
+        .labelStyle(.titleAndIcon)
+    }
+    .secondaryButtonStyle()
+    .buttonBorderShape(.capsule)
+    .help("New Chat")
+    .disabled(chatBusy || exporting || (messages.isEmpty && session.draft.isEmpty && session.attachments.isEmpty))
   }
 
   var chat: some View {
@@ -72,7 +111,7 @@ extension EditorView {
     ) { prompt in
       work { try await sendChat(prompt) }
     }
-    .disabled(busy)
+    .disabled(chatBusy)
   }
 
   var transcript: some View {
@@ -87,7 +126,8 @@ extension EditorView {
       }
       .onChange(of: messages.last?.text.count) { _, _ in scrollToEnd(proxy) }
       .onChange(of: messages.last?.tables.count) { _, _ in scrollToEnd(proxy) }
-      .onChange(of: messages.count) { _, _ in scrollToEnd(proxy) }
+      .onChange(of: messages.last?.tools.count) { _, _ in scrollToEnd(proxy) }
+      .onChange(of: messages.count, initial: true) { _, _ in scrollToEnd(proxy) }
     }
   }
 
@@ -97,7 +137,7 @@ extension EditorView {
 
   @ViewBuilder func messageRow(_ entry: ChatEntry) -> some View {
     if entry.role == "user" {
-      UserBubble(text: entry.text)
+      UserBubble(text: entry.text, fileNames: entry.fileNames ?? [])
     } else {
       reply(entry)
     }
@@ -107,8 +147,9 @@ extension EditorView {
     VStack(alignment: .leading, spacing: 8) {
       Label("Assistant", systemImage: "sparkles")
         .font(.callout.weight(.semibold)).foregroundStyle(.tint)
+      ForEach(entry.tools) { ToolCallCard(call: $0) }
       if !entry.text.isEmpty { MarkdownText(source: entry.text).equatable() }
-      if streaming && entry.id == messages.last?.id { StreamingDots().padding(.vertical, 4) }
+      if session.streaming && entry.id == messages.last?.id { StreamingDots().padding(.vertical, 4) }
       ForEach(entry.tables) { table in
         MarksCard(table: table) {
           openTable = table
@@ -151,33 +192,64 @@ extension EditorView {
   func openSaved(_ entry: [String: Any]) {
     guard let saved = entry["plan"] as? [String: Any] else { return }
     let title = entry["name"] as? String ?? "Saved export"
+    let session = session
     work("Opening saved export…") {
       let table = try await marksTable(title: title, plan: saved)
-      messages.append(ChatEntry(role: "assistant", text: "Here is your saved export.", tables: [table]))
-      plan = saved
+      guard model.assistant === session else { return }
+      session.messages.append(ChatEntry(role: "assistant", text: "Here is your saved export.", tables: [table]))
+      try session.save()
     }
   }
 
-  var canSend: Bool { !busy && !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+  var canSend: Bool {
+    let hasText = !session.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    return !chatBusy && (hasText || !session.attachments.isEmpty)
+  }
   func sendDraft() {
     guard canSend else { return }
-    let text = draft
-    draft = ""
-    work { try await sendChat(text) }
+    let text = session.draft.trimmingCharacters(in: .whitespacesAndNewlines)
+    session.draft = ""
+    work { try await sendChat(text.isEmpty ? "Describe the attached files." : text) }
   }
 
   var composer: some View {
+    @Bindable var session = session
     let shape = RoundedRectangle(cornerRadius: 22, style: .continuous)
     let subject = model.review.session?.homework.name ?? courseName ?? "your gradebook"
     return VStack(alignment: .leading, spacing: 14) {
-      TextField("Message", text: $draft, prompt: Text("Ask about \(subject)…"), axis: .vertical)
-        .textFieldStyle(.plain)
-        .font(.system(size: 15))
-        .lineLimit(1...8)
-        .focused($composing)
-        .onSubmit(sendDraft)
-        .padding(.horizontal, 4).padding(.top, 2)
+      if !session.attachments.isEmpty {
+        ScrollView(.horizontal, showsIndicators: false) {
+          HStack(spacing: 6) {
+            ForEach(session.attachments) { file in
+              HStack(spacing: 6) {
+                Label(file.name, systemImage: "doc").lineLimit(1).truncationMode(.middle)
+                  .frame(maxWidth: 190)
+                Button {
+                  session.attachments.removeAll { $0.id == file.id }
+                } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary) }
+                  .buttonStyle(.plain).accessibilityLabel("Remove " + file.name)
+              }
+              .pill().help(file.name)
+            }
+          }
+        }
+      }
+      ComposerTextView(
+        text: $session.draft,
+        placeholder: "Ask about \(subject)…",
+        isFocused: $composing,
+        onSend: sendDraft
+      )
+      .padding(.horizontal, 4).padding(.top, 2)
       HStack(spacing: 6) {
+        ChatFilePicker { result in
+          let chat = model.assistant
+          work("Reading attachments…") {
+            chat.attachments = try await ChatAttachment.adding(result.get(), to: chat.attachments)
+            composing = true
+          }
+        }
+        .disabled(chatBusy)
         agentMenu
         modelMenu
         if !entries.isEmpty { savedMenu }
@@ -217,28 +289,39 @@ extension EditorView {
       PillLabel(title: "Saved Exports", symbol: "bookmark")
     }
     .pillMenu()
-    .disabled(busy)
+    .disabled(chatBusy)
     .help("Open a saved export")
   }
-  static let agents = [("codex", "Codex"), ("claude", "Claude Code")]
+  var availableAgents: [(String, String)] {
+    var list: [(String, String)] = [("codex", "Codex"), ("claude", "Claude Code")]
+    for client in model.acpClients {
+      list.append((client.agentKey, client.name))
+    }
+    return list
+  }
   var agentMenu: some View {
-    Menu {
-      Picker("Agent", selection: $agent) {
-        ForEach(Self.agents, id: \.0) { Text($0.1).tag($0.0) }
+    @Bindable var session = session
+    let agent = session.agent
+    let list = availableAgents
+    return Menu {
+      Picker("Agent", selection: $session.agent) {
+        ForEach(list, id: \.0) { Text($0.1).tag($0.0) }
       }
       .pickerStyle(.inline)
       .labelsHidden()
     } label: {
-      PillLabel(title: Self.agents.first { $0.0 == agent }?.1 ?? agent, symbol: "sparkles")
+      PillLabel(title: list.first { $0.0 == agent }?.1 ?? agent, symbol: "sparkles")
     }
     .pillMenu()
     .help("Choose the agent")
-    .onChange(of: agent) { _, _ in modelName = "" }
   }
   var modelMenu: some View {
+    @Bindable var session = session
+    let agent = session.agent
+    let modelName = session.modelName
     let models = model.modelCatalog[agent] ?? []
     return Menu {
-      Picker("Model", selection: $modelName) {
+      Picker("Model", selection: $session.modelName) {
         Text("Default").tag("")
         if !models.isEmpty { Divider() }
         ForEach(models) { Text($0.label).tag($0.id) }
@@ -264,53 +347,64 @@ extension EditorView {
   }
   func loadCatalog(reload: Bool = false) async {
     catalogError = ""
-    do { try await model.loadModels(agent, reload: reload) } catch {
+    do { try await model.loadModels(session.agent, reload: reload) } catch {
       catalogError = error.localizedDescription
     }
   }
 
-  func sendChat(_ text: String) async throws {
-    guard let client = model.client else { throw GraderError("Start the service.") }
-    messages.append(ChatEntry(role: "user", text: text))
+  private var chatContext: [String: Any] {
     var context: [String: Any] = [:]
     if let course = model.course { context["classId"] = course }
     if let homework = model.review.session?.homework {
       context["classId"] = homework.classId
       context["homeworkId"] = homework.id
+      if let row = model.review.current { context["studentId"] = row.id }
     }
-    if let plan { context["exportDraft"] = plan }
+    if let plan = session.plan { context["exportDraft"] = plan }
+    return context
+  }
+
+  func sendChat(_ text: String) async throws {
+    guard let client = model.client else { throw GraderError("Start the service.") }
+    let session = session
+    guard !session.streaming else { return }
+    let files = session.attachments
+    var message = ChatEntry(role: "user", text: text)
+    message.fileNames = files.map(\.name)
+    session.messages.append(message)
+    session.attachments = []
+    try session.save()
     let payload: [String: Any] = [
-      "agent": agent, "model": modelName, "nativeExports": true,
-      "messages": messages.map { ["role": $0.role, "text": $0.text] },
-      "context": String(data: try JSONSerialization.data(withJSONObject: context), encoding: .utf8) ?? ""
+      "agent": session.agent, "model": session.modelName, "nativeExports": true,
+      "attachments": files.map(\.payload),
+      "messages": session.messages.filter { !$0.text.isEmpty }.map { ["role": $0.role, "text": $0.text] },
+      "context": String(data: try JSONSerialization.data(withJSONObject: chatContext), encoding: .utf8) ?? ""
     ]
-    let body = try JSONSerialization.data(withJSONObject: payload)
-    let index = messages.count
-    messages.append(ChatEntry(role: "assistant", text: ""))
-    streaming = true
+    let body = try JSONSerialization.data(withJSONObject: payload, options: .withoutEscapingSlashes)
+    let index = session.messages.count
+    session.messages.append(ChatEntry(role: "assistant", text: ""))
+    session.streaming = true
     defer {
-      streaming = false
-      if messages[index].text.isEmpty && messages[index].tables.isEmpty { messages.remove(at: index) }
+      session.finishReply(at: index)
+      if model.assistant === session {
+        do { try session.save() } catch { self.error = error.localizedDescription }
+      }
     }
     var shown: [[String: Any]] = []
-    try await client.chat(body: body, generation: model.generation) { type, text in
+    try await client.chat(body: body, generation: model.generation) { event in
       await MainActor.run {
-        switch type {
-        case "done": messages[index].text = text
-        case "delta": messages[index].text += text
-        case "marks":
-          if let table = (try? JSONSerialization.jsonObject(with: Data(text.utf8))) as? [String: Any] {
-            shown.append(table)
-          }
-        default: break
+        if event.type == "marks", let text = event.text,
+          let table = (try? JSONSerialization.jsonObject(with: Data(text.utf8))) as? [String: Any] {
+          shown.append(table)
+        } else {
+          session.messages[index].receive(event)
         }
       }
     }
     for item in shown {
-      guard let selection = item["plan"] as? [String: Any] else { continue }
+      guard model.assistant === session, let selection = item["plan"] as? [String: Any] else { continue }
       let table = try await marksTable(title: item["title"] as? String ?? "", plan: selection)
-      messages[index].tables.append(table)
-      plan = selection
+      session.messages[index].tables.append(table)
     }
   }
 }
@@ -331,5 +425,22 @@ private struct StreamingDots: View {
     .foregroundStyle(.secondary)
     .accessibilityElement(children: .ignore)
     .accessibilityLabel("Assistant is responding")
+  }
+}
+
+private struct ChatFilePicker: View {
+  let picked: (Result<[URL], Error>) -> Void
+  @State private var choosing = false
+
+  var body: some View {
+    Button { choosing = true } label: {
+      Label("Add Local File", systemImage: "paperclip")
+        .labelStyle(.iconOnly).frame(width: 28, height: 28)
+        .background(.primary.opacity(0.07), in: Circle())
+    }
+    .buttonStyle(.plain)
+    .help("Add Local File")
+    .fileImporter(
+      isPresented: $choosing, allowedContentTypes: [.data], allowsMultipleSelection: true, onCompletion: picked)
   }
 }

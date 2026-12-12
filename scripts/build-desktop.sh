@@ -61,7 +61,10 @@ for arch in $arches; do
         -Xlinker -rpath -Xlinker @executable_path/../Frameworks)
     swift build "${swift_flags[@]}"
     bin=$(swift build "${swift_flags[@]}" --show-bin-path)
-    cp "$bin/AIGrader" "$work/desktop-$arch"
+    # SwiftPM stamps the deployment target as the SDK version. macOS then runs the app with the
+    # legacy design, so record the real SDK to opt into Liquid Glass while keeping macOS 14 support.
+    vtool -set-build-version macos 14.0 "$(xcrun --sdk macosx --show-sdk-version)" -replace \
+        -output "$work/desktop-$arch" "$bin/AIGrader"
     services+=("$work/grader-$arch")
     launchers+=("$work/desktop-$arch")
 done

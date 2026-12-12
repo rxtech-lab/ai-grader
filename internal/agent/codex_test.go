@@ -40,14 +40,26 @@ else
   case "$line" in *'regrade instructions'*) echo 'unexpected regrade instructions' >&2; exit 1;; esac
 fi
 if [ "$CASE" = group ]; then require 'shared group submission'; require 'contribution evidence'; fi
+if [ "$CASE" = identify ]; then
+  require 'Identify the members'; require 'Do not grade'
+  case "$line" in *dynamicTools*) echo 'unexpected tools' >&2; exit 1;; esac
+fi
 if [ "$CASE" = live ]; then require '"name":"record_question_grade"'; else case "$line" in *record_question_grade*) echo 'unexpected grade tool' >&2; exit 1;; esac; fi
 echo '{"id":3,"result":{"thread":{"id":"th"},"model":"fixture-model"}}'
+if [ "$CASE" = identify ]; then
+  read_line; require '"method":"turn/start"'; require 'Authors: Ada and Blair'; require 'Instructor group reference'; require '7,0042,Ada'; require 'classRoster'; require '"evidence"'; require '"unresolved"'
+  case "$line" in *example.test*|*Superseded*|*'"grades"'*) echo 'unexpected fields' >&2; exit 1;; esac
+  echo '{"id":4,"result":{"turn":{"id":"tu"}}}'
+  printf '%s\n' '{"method":"item/agentMessage/delta","params":{"threadId":"th","turnId":"tu","itemId":"m2","delta":"{\"members\":"}}'
+  printf '%s\n' '{"method":"turn/completed","params":{"threadId":"th","turn":{"id":"tu","status":"completed","items":[{"type":"agentMessage","text":"{\"groupName\":\"Group 7\",\"unresolved\":\"\",\"members\":[{\"student\":{\"name\":\"Ada\",\"studentId\":\"0042\"},\"evidence\":\"teams.csv row 2\"},{\"student\":{\"name\":\"Blair\",\"studentId\":\"\"},\"evidence\":\"Group7.md byline\"}]}"}]}}}'
+  exit
+fi
 if [ "$CASE" = group ]; then
   read_line; require '"method":"turn/start"'; require 'Team Indigo.zip/report.md'; require 'Team Indigo wrote the report'; require 'Instructor group reference'; require 'teams.csv'; require 'Indigo,0042,Ada'; require 'classRoster'; require 'Blair'; require '"members"'; require '"unresolved"'
   case "$line" in *example.test*) echo 'unexpected roster email' >&2; exit 1;; esac
   echo '{"id":4,"result":{"turn":{"id":"tu"}}}'
   echo '{"method":"thread/tokenUsage/updated","params":{"threadId":"th","turnId":"tu","tokenUsage":{"total":{"inputTokens":17,"outputTokens":5}}}}'
-  printf '%s\n' '{"method":"turn/completed","params":{"threadId":"th","turn":{"id":"tu","status":"completed","items":[{"type":"agentMessage","text":"{\"unresolved\":\"\",\"members\":[{\"student\":{\"name\":\"Ada\",\"studentId\":\"0042\"},\"evidence\":\"teams.csv row 2\",\"feedback\":\"Full contribution\",\"grades\":[{\"index\":0,\"score\":5,\"feedback\":\"Complete\"}]},{\"student\":{\"name\":\"Blair\",\"studentId\":\"\"},\"evidence\":\"report.md section 2\",\"feedback\":\"Partial contribution\",\"grades\":[{\"index\":0,\"score\":3,\"feedback\":\"Partial evidence\"}]}]}"}]}}}'
+  printf '%s\n' '{"method":"turn/completed","params":{"threadId":"th","turn":{"id":"tu","status":"completed","items":[{"type":"agentMessage","text":"{\"groupName\":\"Team Indigo\",\"unresolved\":\"\",\"members\":[{\"student\":{\"name\":\"Ada\",\"studentId\":\"0042\"},\"evidence\":\"teams.csv row 2\",\"feedback\":\"Full contribution\",\"grades\":[{\"index\":0,\"score\":5,\"feedback\":\"Complete\"}]},{\"student\":{\"name\":\"Blair\",\"studentId\":\"\"},\"evidence\":\"report.md section 2\",\"feedback\":\"Partial contribution\",\"grades\":[{\"index\":0,\"score\":3,\"feedback\":\"Partial evidence\"}]}]}"}]}}}'
   exit
 fi
 if [ "$CASE" = name ]; then
@@ -230,7 +242,7 @@ func TestCodexGroupSubmission(t *testing.T) {
 		ClassMembers: []grader.Student{{Name: "Ada", ID: "0042", Email: "ada@example.test"}, {Name: "Blair"}},
 	}
 	r, err := (Codex{Binary: bin}).Grade(context.Background(), req, nil)
-	if err != nil || len(r.Members) != 2 || r.Members[0].Student.ID != "0042" || r.Members[1].Grades[0].Score != 3 || r.Members[1].Evidence != "report.md section 2" || r.Usage.InputTokens != 17 {
+	if err != nil || r.GroupName != "Team Indigo" || len(r.Members) != 2 || r.Members[0].Student.ID != "0042" || r.Members[1].Grades[0].Score != 3 || r.Members[1].Evidence != "report.md section 2" || r.Usage.InputTokens != 17 {
 		t.Fatalf("group report %+v, %v", r, err)
 	}
 	member := `{"student":{"name":"Ada","studentId":"0042"},"evidence":"p. 1","grades":[{"index":0,"score":0,"feedback":"Incomplete"}],"feedback":"Overall"}`

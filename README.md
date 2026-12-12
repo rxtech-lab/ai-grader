@@ -110,7 +110,19 @@ The image includes Git, Python, Go, Node.js, TypeScript, Bun, C, C++, solc, ethe
 
 ## Group homework
 
-Turn on **Group work** in the rubric editor, or set `groupWork: true` in YAML. In **Choose submissions**, optionally add a group membership reference: a file or HTTPS download such as a team CSV. Codex reads the shared hand-in and reference in one turn, and each identified member receives their own scores and feedback, including members who never uploaded. The grade panel shows the membership evidence. If the group is unclear, the error explains what needs clarification; change the reference and grade again.
+Turn on **Group work** in the rubric editor, or set `groupWork: true` in YAML. In **Choose submissions** on the web or **Submission Files** on Mac, select the reports. You can add a team roster such as a CSV or spreadsheet, or a direct HTTPS download. Keep it separate from the class roster, which the agent uses to match identities.
+
+Grader counts identical uploads once, even if teammates used different filenames. When several reports are queued for grading, it checks membership before combining distinct files. Only an exact team match joins the uploads. The agent reads the contribution evidence and returns separate scores and feedback for each student.
+
+The database class roster supplies official names and IDs. A report may use a campus ID while the roster uses a Canvas ID. A unique full name can resolve an unfamiliar ID. Conflicting known IDs, ambiguous names and overlapping teams require review. A missing team number alone does not block grading.
+
+**Grading Questions** opens when the agent needs help. Select the report, add roster names or explain the contribution evidence, then choose **Send and Retry**. To return later, use **Homework → Grading Questions** on Mac or the question count on the web. An identification question pauses scoring for its batch until the teams are resolved. Questions and answers belong to the current session.
+
+To check a report before grading, select it and click **Identify Group Members** in the Grades panel. Use the same action in the **Homework** menu to check all reports that still need members. The agent checks each report against the optional team roster without assigning scores. Reports with known members or jobs already in progress are skipped.
+
+You can also turn on **Identify groups with agent** when loading the reports. This can refresh an existing team if nobody has been scored. It skips hand-ins with any saved marks, including partial and zero scores.
+
+Expand a group to select a student, view the shared report, and enter or edit individual question scores. This includes teammates who did not upload. Search by group, filename, student name or ID. **Unassigned** holds roster entries and records without a team. Grading pending work fills only missing scores. Explicitly regrading the shared hand-in replaces scores and feedback for the whole team. Exports still contain a row for each student.
 
 ## Classes and students
 
@@ -121,6 +133,9 @@ Open a class and use the menu to **Edit class**, **Import roster CSV**, or **Del
 - **Export** in a homework writes one row per student with a column for each question, as CSV or Excel. **Export grades** in a class writes its full grade report. The **Grades** tab previews it.
 - **Export** in the navigation rail opens export chat. Ask for, say, the `2027 Fall MSBD5016` grades with `HW2` normalized to a maximum of `10`, refine the draft, preview every row, then export or save the recipe. The agent only sees class and homework metadata. [Exporting grades](docs/guides/exporting-grades.md)
 - The floating **Open assistant** button in the lower-right corner opens chat over the current page. In a class or homework, the assistant uses that offering as context for gradebook lookups. Drag the resize handle in the chat’s upper-left corner to adjust the window. Choose the agent and model inside the message field in Assistant or Export.
+- Ask the assistant to update an existing rubric to save changes, or ask for a draft to review first. The assistant can revise grading criteria without changing recorded marks. It cannot edit the rubric while grading is queued or running, or save changes that would invalidate existing grades.
+- For group homework, select a report and ask the Assistant to create or update its team. For example, “Use Teams.csv to add the missing students to Group 7.” The Assistant checks identities against the class roster and leaves scores intact. It cannot remove a student with saved marks or move someone from another group.
+- Use the paperclip in Assistant to attach local files, including CSV, Excel, documents, PDFs and images. You can attach up to 10 files totaling 4 MiB per message. The selected agent receives the files for that turn. Chat history keeps filenames and replies. Attach the file again if a later request needs the original content.
 - **Model usage** in a homework's menu shows token counts and cost per student.
 - Homework recorded before classes existed appears under **Legacy homework** on **Classes**.
 

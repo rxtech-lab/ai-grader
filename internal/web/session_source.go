@@ -15,8 +15,9 @@ import (
 )
 
 type sourceInput struct {
-	Path      string `json:"path"`
-	Reference string `json:"reference"`
+	IdentifyGroups bool   `json:"identifyGroups"`
+	Path           string `json:"path"`
+	Reference      string `json:"reference"`
 }
 
 func (s *Server) setSource(r *http.Request, in sourceInput) (any, error) {
@@ -47,6 +48,9 @@ func (s *Server) setSource(r *http.Request, in sourceInput) (any, error) {
 	sess.mu.Lock()
 	hw, class := sess.hw, sess.class
 	sess.mu.Unlock()
+	if in.IdentifyGroups && !hw.GroupWork {
+		return nil, errors.New("enable group work in the rubric before identifying teams")
+	}
 	path, err = s.homeworkSource(r.Context(), hw, path)
 	if err != nil {
 		return nil, err
@@ -58,7 +62,7 @@ func (s *Server) setSource(r *http.Request, in sourceInput) (any, error) {
 	sess.mu.Lock()
 	hidden := sess.hiddenStudents
 	sess.mu.Unlock()
-	m := &pendingMatch{submissions: subs, source: path, reference: reference, roster: append([]grader.Student{}, class.Members...)}
+	m := &pendingMatch{identifyGroups: in.IdentifyGroups, submissions: subs, source: path, reference: reference, roster: append([]grader.Student{}, class.Members...)}
 	if class.ID != 0 {
 		previous, err := s.db.BatchSubmissionStudents(r.Context(), storage.Batch{Homework: hw, ClassID: class.ID, Submissions: subs})
 		if err != nil {
@@ -190,6 +194,9 @@ func (sess *session) apply(ctx context.Context, m *pendingMatch) error {
 		}
 	} else {
 		sess.srv.prefs.SetSource(sess.key, m.source, m.reference)
+	}
+	if m.identifyGroups && hw.GroupWork {
+		sess.identifyGroups()
 	}
 	return nil
 }

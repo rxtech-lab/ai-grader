@@ -132,6 +132,7 @@ internal sealed partial class MainWindow
         }
         Primary("Students", Symbol.People, () => ShowStudents(false));
         Primary("Grades", Symbol.Edit, ToggleGrades);
+        Command(bar, "Grading Questions…", GradingQuestions);
         Command(bar, "Grade / Regrade", () => Grade(false));
         Command(bar, "Grade Selected Submissions…", BatchGrade);
         Command(bar, "Grade All Pending", () => Grade(true));
@@ -567,6 +568,8 @@ internal sealed partial class MainWindow
         if (job != null)
         {
             activity.Children.Add(Label(job.Error ?? job.Status));
+            if (job.Issue != null)
+                activity.Children.Add(Button("Answer Question…", GradingQuestions));
             foreach (var l in job.Log ?? [])
                 activity.Children.Add(Label(l.Text));
         }

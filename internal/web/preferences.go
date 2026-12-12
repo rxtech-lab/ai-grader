@@ -13,10 +13,11 @@ type preferences struct {
 	path string
 	mu   sync.Mutex
 	data struct {
-		Model       string            `json:"model,omitempty"`
-		Concurrency int               `json:"concurrency,omitempty"`
-		Sources     map[string]string `json:"sources,omitempty"` // Gradebook ID to submissions path.
-		References  map[string]string `json:"references,omitempty"`
+		GradingAgent string            `json:"gradingAgent,omitempty"`
+		Model        string            `json:"model,omitempty"`
+		Concurrency  int               `json:"concurrency,omitempty"`
+		Sources      map[string]string `json:"sources,omitempty"` // Gradebook ID to submissions path.
+		References   map[string]string `json:"references,omitempty"`
 	}
 }
 
@@ -47,6 +48,15 @@ func (p *preferences) save() {
 	}
 }
 
+func (p *preferences) GradingAgent() string {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.data.GradingAgent == "" {
+		return "codex"
+	}
+	return p.data.GradingAgent
+}
+
 func (p *preferences) Model() string {
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -62,10 +72,13 @@ func (p *preferences) Concurrency() int {
 	return p.data.Concurrency
 }
 
-func (p *preferences) SetGrading(model string, concurrency int) {
+func (p *preferences) SetGrading(gradingAgent, model string, concurrency int) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	p.data.Model, p.data.Concurrency = model, concurrency
+	if gradingAgent == "" {
+		gradingAgent = "codex"
+	}
+	p.data.GradingAgent, p.data.Model, p.data.Concurrency = gradingAgent, model, concurrency
 	p.save()
 }
 

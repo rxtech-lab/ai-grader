@@ -3,6 +3,7 @@ package agent
 
 import (
 	"context"
+	"errors"
 
 	"github.com/sirily11/ai-grader/internal/grader"
 	"github.com/sirily11/ai-grader/internal/runner"
@@ -16,12 +17,22 @@ type Request struct {
 	Submission         grader.Submission
 	Model              string
 	ClassMembers       []grader.Student // Official identities, never a list of people to credit.
+	Clarification      string           // Instructor answers to questions about this hand-in.
 	GroupReference     string           // Optional instructor-selected file or HTTPS URL.
+	GroupMembers       []grader.Student // Previously identified members of this hand-in, if known.
+	IdentifyOnly       bool             // Identify members without grading or running tools.
 	RegradeInstruction string           // Optional instructor guidance for this run.
 	// Events optionally receives streamed agent output and per-question grades
 	// while the turn runs. It is called synchronously from the grading goroutine.
 	// An error for an EventGrade is reported back to the agent as a failed tool call.
 	Events func(Event) error
+}
+
+func (r Request) validate() error {
+	if r.IdentifyOnly && !r.Homework.GroupWork {
+		return errors.New("identifying members requires a group homework")
+	}
+	return r.Homework.Validate()
 }
 
 // EventKind identifies the type of update emitted during grading.
@@ -54,8 +65,8 @@ type Event struct {
 	Grade      grader.Grade
 }
 
-// Provider returns a complete grade or an error. Implementations honor the
-// context and may report progress synchronously while grading.
+// Provider returns an assessment or, for IdentifyOnly, evidenced group membership.
+// Implementations honor the context and may report progress synchronously.
 type Provider interface {
 	Grade(context.Context, Request, func(string)) (grader.Result, error)
 }

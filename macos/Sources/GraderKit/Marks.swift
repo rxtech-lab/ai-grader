@@ -1,25 +1,14 @@
 import Foundation
 
 /// Student marks or a roster returned by `POST /api/export/preview`.
-package struct MarksReport: Decodable {
-  package struct Entry: Decodable, Identifiable {
-    package struct Student: Decodable {
-      package let studentId, name, displayId: String
-      package let email: String?
-    }
-    package struct Assignment: Decodable {
-      package let id, title: String
-    }
+package struct MarksReport: Codable {
+  package struct Entry: Codable, Identifiable {
     package let course: Course
     package let student: Student
     package let homework: Assignment?
     package let score: Double?
     package let max: Double
     package let complete: Bool
-    private enum CodingKeys: String, CodingKey {
-      case course = "class"
-      case student, homework, score, max, complete
-    }
 
     package var id: String { "\(course.id)/\(homework?.id ?? "")/\(student.studentId)" }
     package var name: String { student.name }
@@ -80,6 +69,20 @@ package struct MarksReport: Decodable {
   private func unique(_ values: [String]) -> [String] {
     var seen = Set<String>()
     return values.filter { seen.insert($0).inserted }
+  }
+}
+
+extension MarksReport.Entry {
+  package struct Student: Codable {
+    package let studentId, name, displayId: String
+    package let email: String?
+  }
+  package struct Assignment: Codable {
+    package let id, title: String
+  }
+  private enum CodingKeys: String, CodingKey {
+    case course = "class"
+    case student, homework, score, max, complete
   }
 }
 

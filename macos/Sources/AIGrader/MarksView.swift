@@ -2,27 +2,7 @@ import AppKit
 import GraderKit
 import SwiftUI
 
-/// Student marks shown by the assistant, with the files that export exactly these rows.
-struct MarksTable: Identifiable {
-  let id = UUID()
-  let title: String
-  let plan: [String: Any]
-  let report: MarksReport
-  private let files: [String: Data]
-
-  private struct Response: Decodable {
-    let report: MarksReport
-    let files: [String: Data]
-  }
-
-  init(title: String, plan: [String: Any], data: Data) throws {
-    let response = try JSONDecoder().decode(Response.self, from: data)
-    self.title = title.isEmpty ? "Student marks" : title
-    self.plan = plan
-    report = response.report
-    files = response.files
-  }
-
+extension MarksTable {
   /// Asks for a destination and writes the file. Returns nil when the user cancels.
   @MainActor func save(_ format: ExportFormat, started: () -> Void) async throws -> URL? {
     let name = title.components(separatedBy: CharacterSet(charactersIn: "/:\\")).joined(separator: "-")
@@ -85,7 +65,9 @@ private struct MarkMeter: View {
         }
         .frame(width: 84, height: 6)
         .accessibilityHidden(true)
-        Text("\(Text(score.markText).fontWeight(.semibold))\(Text(" / " + row.max.markText).foregroundStyle(.secondary))")
+        let points = Text(score.markText).fontWeight(.semibold)
+        let maximum = Text(" / " + row.max.markText).foregroundStyle(.secondary)
+        Text("\(points)\(maximum)")
           .monospacedDigit()
           .lineLimit(1)
           .frame(width: 96, alignment: .trailing)

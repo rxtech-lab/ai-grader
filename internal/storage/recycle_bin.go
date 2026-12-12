@@ -2,8 +2,11 @@ package storage
 
 import (
 	"context"
+	"crypto/rand"
 	"database/sql"
 	"errors"
+
+	"github.com/sirily11/ai-grader/internal/grader"
 )
 
 // RecycledItem identifies a deleted item that can be restored.
@@ -27,6 +30,9 @@ func (s *Store) RecycleBin(ctx context.Context) (items []RecycledItem, err error
 		FROM homeworks h `+homeworkClassJoins+` WHERE h.is_deleted=1 AND substr(h.id,1,length(?))<>?
 		UNION ALL
 		SELECT 'student',student_id,name,student_id,deleted_at FROM deleted_students
+		UNION ALL
+		SELECT 'submission',d.id,d.name,coalesce(h.display_title,h.title) || ' · ' || d.student_id,d.deleted_at
+		FROM deleted_submissions d JOIN homeworks h ON h.id=d.homework_id
 		UNION ALL
 		SELECT 'annotation',a.id,coalesce(nullif(`+s.queries().json("a.annotation")+`->>'note',''),'Mark'),
 			coalesce(h.display_title,h.title,a.homework_id) || ' · ' || coalesce(s.name,a.student_id),a.deleted_at
@@ -67,6 +73,8 @@ func (s *Store) Restore(ctx context.Context, kind, id string) error {
 			}
 			result, err = tx.ExecContext(ctx, `UPDATE homeworks SET is_deleted=0,deleted_at=NULL
 				WHERE id=? AND is_deleted=1 AND substr(id,1,length(?))<>?`, id, canvasLateArchivePrefix, canvasLateArchivePrefix)
+		case "submission":
+			result, err = tx.ExecContext(ctx, "DELETE FROM deleted_submissions WHERE id=?", id)
 		case "annotation":
 			result, err = restoreAnnotation(ctx, tx, id)
 		case "student":
@@ -85,14 +93,31 @@ func (s *Store) Restore(ctx context.Context, kind, id string) error {
 	})
 }
 
+// DeleteSubmission keeps the raw ID scoped to one assignment, including uploads
+// rediscovered from disk before a persistent student record exists.
+func (s *Store) DeleteSubmission(ctx context.Context, hw grader.Homework, id, name string) error {
+	return s.transaction(ctx, func(tx *queries) error {
+		if err := checkCurrentHomework(ctx, tx, hw); err != nil {
+			return err
+		}
+		if err := checkStudentDeletion(ctx, tx, hw.GradebookID(), id); err != nil {
+			return err
+		}
+		_, err := tx.ExecContext(ctx, `INSERT INTO deleted_submissions(id,homework_id,student_id,name,deleted_at)
+			VALUES(?,?,?,?,unixepoch())`, rand.Text(), hw.GradebookID(), id, name)
+		return err
+	})
+}
+
 // Resolve the raw submission ID in its homework before checking the directory tombstone.
 // An ID matched to another student in this homework belongs to that student.
 func studentInBin(homework, student string) string {
-	return `EXISTS (SELECT 1 FROM deleted_students d WHERE d.student_id=coalesce(
+	return `(EXISTS (SELECT 1 FROM deleted_submissions ds WHERE ds.homework_id=` + homework + ` AND ds.student_id=` + student + `)
+		OR EXISTS (SELECT 1 FROM deleted_students d WHERE d.student_id=coalesce(
 		(SELECT nullif(m.student_id,'') FROM homework_roster_matches r
 		JOIN class_members m ON m.class_id=r.class_id AND m.position=r.position
 		WHERE r.homework_id=` + homework + ` AND r.student_id=` + student + `),
-		(SELECT r.student_id FROM student_id_redirects r WHERE r.previous_id=` + student + `),` + student + `))`
+		(SELECT r.student_id FROM student_id_redirects r WHERE r.previous_id=` + student + `),` + student + `)))`
 }
 
 func checkStudentDeletion(ctx context.Context, db reader, homework, student string) error {
@@ -109,6 +134,7 @@ func checkStudentDeletion(ctx context.Context, db reader, homework, student stri
 func hiddenGradebookStudents(ctx context.Context, db reader, homework string) (map[string]bool, error) {
 	rows, err := db.QueryContext(ctx, `WITH candidates AS (
 		SELECT student_id FROM deleted_students
+		UNION SELECT student_id FROM deleted_submissions WHERE homework_id=?1
 		UNION SELECT previous_id FROM student_id_redirects WHERE student_id IN (SELECT student_id FROM deleted_students)
 		UNION SELECT student_id FROM homework_roster_matches WHERE homework_id=?1
 	) SELECT student_id FROM candidates c WHERE `+studentInBin("?1", "c.student_id"), homework)

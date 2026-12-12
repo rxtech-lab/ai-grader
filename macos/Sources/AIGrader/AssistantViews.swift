@@ -1,13 +1,6 @@
+import AppKit
 import GraderKit
 import SwiftUI
-
-/// One turn of the assistant conversation and the tables shown with it.
-struct ChatEntry: Identifiable {
-  let id = UUID()
-  let role: String
-  var text: String
-  var tables: [MarksTable] = []
-}
 
 /// A question offered before the conversation starts.
 struct Suggestion: Identifiable {
@@ -183,8 +176,14 @@ struct PillLabel: View {
 /// The instructor's message, aligned to the trailing edge.
 struct UserBubble: View {
   let text: String
+  var fileNames: [String] = []
   var body: some View {
-    Text(text)
+    VStack(alignment: .leading, spacing: 6) {
+      ForEach(fileNames.indices, id: \.self) { index in
+        Label(fileNames[index], systemImage: "paperclip").font(.callout).lineLimit(1).truncationMode(.middle)
+      }
+      Text(text)
+    }
       .font(.system(size: 14))
       .lineSpacing(2)
       .foregroundStyle(.white)
@@ -193,7 +192,7 @@ struct UserBubble: View {
       .background(Color.accentColor.gradient, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
       .frame(maxWidth: .infinity, alignment: .trailing)
       .padding(.leading, 80)
-      .accessibilityLabel("You: \(text)")
+      .accessibilityLabel("You: \((fileNames + [text]).joined(separator: ", "))")
   }
 }
 
@@ -252,5 +251,206 @@ struct MarkdownText: View, Equatable {
         if row == 0 { Divider() }
       }
     }
+  }
+}
+
+struct ToolCallCard: View {
+  let call: ToolCall
+
+  var body: some View {
+    HStack(spacing: 10) {
+      Image(systemName: "wrench.and.screwdriver")
+        .foregroundStyle(.secondary)
+      Text(call.title).fontWeight(.medium)
+      Spacer(minLength: 8)
+      switch call.status {
+      case .running:
+        ProgressView().controlSize(.small)
+        Text("Running").foregroundStyle(.secondary)
+      case .succeeded:
+        Label("Completed", systemImage: "checkmark.circle.fill").foregroundStyle(.green)
+      case .failed:
+        Label("Failed", systemImage: "exclamationmark.circle.fill").foregroundStyle(.red)
+      case .interrupted:
+        Label("Interrupted", systemImage: "pause.circle").foregroundStyle(.secondary)
+      }
+    }
+    .font(.callout)
+    .padding(.horizontal, 14).padding(.vertical, 10)
+    .cardSurface()
+    .accessibilityElement(children: .combine)
+  }
+}
+
+/// Multi-line chat input where Return sends and Shift+Return inserts a newline.
+struct ComposerTextView: View {
+  @Binding var text: String
+  let placeholder: String
+  @Binding var isFocused: Bool
+  let onSend: () -> Void
+  @State private var height: CGFloat = 22
+
+  var body: some View {
+    ZStack(alignment: .topLeading) {
+      if text.isEmpty {
+        Text(placeholder)
+          .font(.system(size: 15))
+          .foregroundStyle(.tertiary)
+          .allowsHitTesting(false)
+      }
+      ComposerTextFieldRepresentable(
+        text: $text,
+        isFocused: $isFocused,
+        measuredHeight: $height,
+        onSend: onSend
+      )
+      .frame(height: height)
+    }
+    .accessibilityLabel("Message")
+  }
+}
+
+private struct ComposerTextFieldRepresentable: NSViewRepresentable {
+  @Binding var text: String
+  @Binding var isFocused: Bool
+  @Binding var measuredHeight: CGFloat
+  let onSend: () -> Void
+
+  func makeCoordinator() -> Coordinator {
+    Coordinator(parent: self)
+  }
+
+  func makeNSView(context: Context) -> NSScrollView {
+    let scrollView = NSScrollView()
+    scrollView.drawsBackground = false
+    scrollView.borderType = .noBorder
+    scrollView.hasHorizontalScroller = false
+    scrollView.hasVerticalScroller = false
+    scrollView.autohidesScrollers = true
+
+    let textView = ComposerNSTextView()
+    textView.delegate = context.coordinator
+    textView.onFocusChange = { focused in
+      DispatchQueue.main.async {
+        if context.coordinator.parent.isFocused != focused {
+          context.coordinator.parent.isFocused = focused
+        }
+      }
+    }
+    textView.onFrameChange = { [weak coordinator = context.coordinator] in
+      coordinator?.updateHeight()
+    }
+    textView.isRichText = false
+    textView.importsGraphics = false
+    textView.allowsUndo = true
+    textView.drawsBackground = false
+    textView.font = .systemFont(ofSize: 15)
+    textView.textColor = .labelColor
+    textView.insertionPointColor = .controlAccentColor
+    textView.isVerticallyResizable = true
+    textView.isHorizontallyResizable = false
+    textView.autoresizingMask = [.width]
+    textView.textContainerInset = .zero
+    textView.textContainer?.lineFragmentPadding = 0
+    textView.textContainer?.widthTracksTextView = true
+    textView.setAccessibilityLabel("Message")
+
+    scrollView.documentView = textView
+    context.coordinator.textView = textView
+    context.coordinator.scrollView = scrollView
+    return scrollView
+  }
+
+  func updateNSView(_ scrollView: NSScrollView, context: Context) {
+    context.coordinator.parent = self
+    guard let textView = context.coordinator.textView else { return }
+    if !textView.hasMarkedText(), textView.string != text {
+      textView.string = text
+    }
+    if isFocused, let window = textView.window, window.firstResponder !== textView {
+      DispatchQueue.main.async {
+        if let currentWindow = textView.window, currentWindow.firstResponder !== textView {
+          currentWindow.makeFirstResponder(textView)
+        }
+      }
+    }
+    context.coordinator.updateHeight()
+  }
+
+  final class Coordinator: NSObject, NSTextViewDelegate {
+    var parent: ComposerTextFieldRepresentable
+    weak var textView: ComposerNSTextView?
+    weak var scrollView: NSScrollView?
+
+    init(parent: ComposerTextFieldRepresentable) {
+      self.parent = parent
+    }
+
+    func textDidChange(_ notification: Notification) {
+      guard let textView else { return }
+      if parent.text != textView.string {
+        parent.text = textView.string
+      }
+      updateHeight()
+    }
+
+    func textView(_ textView: NSTextView, doCommandBy commandSelector: Selector) -> Bool {
+      if commandSelector == #selector(NSResponder.insertNewline(_:)) {
+        if textView.hasMarkedText() {
+          return false
+        }
+        let flags = NSApp.currentEvent?.modifierFlags.intersection(.deviceIndependentFlagsMask) ?? []
+        if flags.contains(.shift) || flags.contains(.option) {
+          textView.insertNewlineIgnoringFieldEditor(nil)
+          textView.scrollRangeToVisible(textView.selectedRange())
+          updateHeight()
+          return true
+        }
+        parent.onSend()
+        return true
+      }
+      return false
+    }
+
+    func updateHeight() {
+      guard let textView, let container = textView.textContainer, let layout = textView.layoutManager else {
+        return
+      }
+      layout.ensureLayout(for: container)
+      let used = layout.usedRect(for: container).height
+      let lineHeight = layout.defaultLineHeight(for: textView.font ?? .systemFont(ofSize: 15))
+      let minHeight = max(22, ceil(lineHeight))
+      let maxHeight = ceil(lineHeight * 8)
+      let clamped = min(max(ceil(used), minHeight), maxHeight)
+      scrollView?.hasVerticalScroller = used > maxHeight
+      if abs(parent.measuredHeight - clamped) > 0.5 {
+        DispatchQueue.main.async {
+          self.parent.measuredHeight = clamped
+        }
+      }
+    }
+  }
+}
+
+private final class ComposerNSTextView: NSTextView {
+  var onFocusChange: ((Bool) -> Void)?
+  var onFrameChange: (() -> Void)?
+
+  override func setFrameSize(_ newSize: NSSize) {
+    let widthChanged = abs(frame.width - newSize.width) > 0.5
+    super.setFrameSize(newSize)
+    if widthChanged { onFrameChange?() }
+  }
+
+  override func becomeFirstResponder() -> Bool {
+    let became = super.becomeFirstResponder()
+    if became { onFocusChange?(true) }
+    return became
+  }
+
+  override func resignFirstResponder() -> Bool {
+    let resigned = super.resignFirstResponder()
+    if resigned { onFocusChange?(false) }
+    return resigned
   }
 }

@@ -82,3 +82,55 @@ func TestReviewUsesHomeworkAndGradedUploadPaths(t *testing.T) {
 	write(filepath.Join(root, hw.ID, "Ada_001_later.txt"), "later")
 	review(names) // A restart must not attach later uploads to the recorded grade.
 }
+
+func TestDeletedSubmissionStaysHiddenOnRediscovery(t *testing.T) {
+	ctx := t.Context()
+	db, err := storage.Open(ctx, ":memory:", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	root := t.TempDir()
+	path := filepath.Join(root, "Ada_001_answer.txt")
+	if err := os.WriteFile(path, []byte("answer"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	hw := grader.Homework{ID: "hw1", Title: "Homework", TotalPoints: 2, Questions: []grader.Question{{Title: "Answer", TotalPoints: 2}}}
+	second := hw
+	second.ID = "hw2"
+	for _, assignment := range []grader.Homework{hw, second} {
+		if err := db.Prepare(ctx, assignment, nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	check := func(assignment grader.Homework, visible bool) {
+		t.Helper()
+		app := New(ctx, Options{DB: db, Workspace: root})
+		defer app.Close()
+		app.prefs.SetSource(assignment.GradebookID(), root, "")
+		req := httptest.NewRequest("GET", "/", nil)
+		req.SetPathValue("cid", "0")
+		req.SetPathValue("hid", assignment.ID)
+		sess, err := app.session(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(sess.queue) != 1 || (len(sess.rows) == 1) != visible || sess.hiddenFiles(0) == visible {
+			t.Fatalf("unexpected visibility for %s: %+v, hidden %v", assignment.ID, sess.rows, sess.hiddenStudents)
+		}
+	}
+	check(hw, true)
+	if err := db.DeleteSubmission(ctx, hw, "001", "Ada"); err != nil {
+		t.Fatal(err)
+	}
+	check(hw, false)
+	check(second, true)
+	items, err := db.RecycleBin(ctx)
+	if err != nil || len(items) != 1 {
+		t.Fatalf("bin: %+v, %v", items, err)
+	}
+	if err := db.Restore(ctx, "submission", items[0].ID); err != nil {
+		t.Fatal(err)
+	}
+	check(hw, true)
+}

@@ -84,14 +84,20 @@ package struct Record: Decodable {
   package let feedback: String
   package let memberEvidence, groupFile: String?
 }
-package struct LogLine: Decodable { package let kind, text: String }
+package struct LogLine: Decodable {
+  package let kind, text: String
+  /// Tool lines only: running, succeeded, failed, or canceled.
+  package var status: String?
+}
 package struct Job: Decodable {
+  package var issue: String?
   package let index: Int
   package let status: String
   package let error: String?
   package let grades: [Grade]?
   package let log: [LogLine]?
   package let drawings: [String: [Mark]]?
+  package var identifyOnly: Bool?
   package var question: Int?
   package var startedAt: Double?
   package var finishedAt: Double?
@@ -140,6 +146,8 @@ package struct Snapshot: Decodable {
   package let source, reference, notice: String
   package let prepared: Bool
   package var submissions: [Handin]?
+  package var groups: [SubmissionGroup]?
+  package var groupRoster: [RosterIdentity]?
 }
 
 package enum QueueFilter: String, CaseIterable {
@@ -190,6 +198,7 @@ package struct ReviewScores {
 
 package struct Review {
   package private(set) var session: Snapshot?
+  private(set) var groupQueue: GroupQueue?
   package var jobs: [Int: Job] = [:]
   package var selected: String?
   package var search = ""
@@ -197,9 +206,22 @@ package struct Review {
   package init() {}
   package mutating func apply(_ next: Snapshot, reconnect: Bool = false) {
     if reconnect || session?.generation != next.generation || next.jobs != nil { jobs.removeAll() }
+    if let groups = next.groups {
+      let visible = Set(groups.map(\.queue))
+      jobs = jobs.filter { visible.contains($0.key) }
+    }
     for job in next.jobs ?? [] { jobs[job.index] = job }
+    let previousGroup = group(containing: selected)?.id
     session = next
-    if current == nil { selected = visible.first?.id }
+    groupQueue = next.groupQueue
+    if current == nil {
+      if let queue = visibleGroups {
+        let successor = queue.groups.first { $0.id == previousGroup } ?? queue.groups.first
+        selected = successor?.rows.first?.id
+      } else {
+        selected = visible.first?.id
+      }
+    }
   }
   package var current: Row? { session?.rows.first { $0.id == selected } }
   /// True while any submission in the open homework is queued or grading.
@@ -211,6 +233,9 @@ package struct Review {
   package func cancellable(_ row: Row) -> Bool {
     guard row.queue >= 0, let job = jobs[row.queue] else { return false }
     return job.active || job.status == "queued"
+  }
+  package func canEdit(_ row: Row) -> Bool {
+    row.record >= 0 && !cancellable(row)
   }
   package func record(_ row: Row) -> Record? {
     guard let records = session?.records, records.indices.contains(row.record) else { return nil }
@@ -231,7 +256,7 @@ package struct Review {
     _ row: Row, grades: [Int: Grade], homework: Homework, book: String, drafts: [EditKey: Draft]
   ) -> [Int: Double] {
     var scores = grades.mapValues(\.score)
-    guard row.record >= 0, jobs[row.queue]?.active != true else { return scores }
+    guard canEdit(row) else { return scores }
     for (key, draft) in drafts where key.book == book && key.route == homework.route
       && key.row == row.id && draft.error == nil && homework.questions.indices.contains(key.criterion) {
       if let score = draft.score(upTo: homework.questions[key.criterion].totalPoints) {
@@ -251,7 +276,8 @@ package struct Review {
     }
   }
   package var visible: [Row] {
-    (session?.rows ?? []).filter { row in
+    if let visibleGroups { return visibleGroups.rows }
+    return (session?.rows ?? []).filter { row in
       row.id == selected
         || (matches(row)
           && (search.isEmpty

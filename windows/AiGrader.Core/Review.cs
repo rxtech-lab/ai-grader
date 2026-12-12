@@ -61,7 +61,9 @@ public sealed record Job(
     string? Error,
     Grade[]? Grades,
     LogLine[]? Log,
-    Dictionary<int, Mark[]>? Drawings
+    Dictionary<int, Mark[]>? Drawings,
+    string? Issue = null,
+    bool IdentifyOnly = false
 );
 
 public sealed record SubmissionAttempt(int Index, int Number, long ModifiedAt, bool Late);
@@ -117,6 +119,12 @@ public sealed class Review
     {
         if (reconnect || Session?.Generation != next.Generation || next.Jobs != null)
             Jobs.Clear();
+        if (next.Homework.GroupWork && next.Submissions is { } submissions)
+        {
+            var visible = submissions.Select(s => s.Index).ToHashSet();
+            foreach (var index in Jobs.Keys.Where(i => !visible.Contains(i)).ToArray())
+                Jobs.Remove(index);
+        }
         foreach (var job in next.Jobs ?? [])
             Jobs[job.Index] = job;
         Session = next;

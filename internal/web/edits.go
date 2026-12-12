@@ -31,6 +31,34 @@ func writeEvent(w io.Writer, event string, payload any) error {
 	return err
 }
 
+func (s *Server) updateRubric(ctx context.Context, previous, revised grader.Homework) error {
+	return s.applyRubric(ctx, previous, revised, false)
+}
+
+func (s *Server) applyRubric(ctx context.Context, previous, revised grader.Homework, replace bool) error {
+	sess := s.existingSession(previous.GradebookID())
+	if sess != nil {
+		sess.op.Lock()
+		defer sess.op.Unlock()
+		if sess.busy() {
+			return httpError(http.StatusConflict, "finish or cancel grading before changing the rubric")
+		}
+	}
+	save := s.db.UpdateHomework
+	if replace {
+		save = s.db.ReplaceHomework
+	}
+	if err := save(ctx, previous, revised); err != nil {
+		return err
+	}
+	if sess != nil {
+		if err := sess.reload(ctx); err != nil {
+			return fmt.Errorf("rubric saved but the open session could not refresh: %w", err)
+		}
+	}
+	return nil
+}
+
 // editable finds a student's saved grade and refuses edits while their
 // hand-in is being graded. Callers hold mu.
 func (sess *session) editable(studentID string, index int, needGrade bool) (row, *grader.Grade, error) {
@@ -42,8 +70,8 @@ func (sess *session) editable(studentID string, index int, needGrade bool) (row,
 			continue
 		}
 		if rw.Queue >= 0 && rw.Queue < len(sess.jobs) {
-			if st := sess.jobs[rw.Queue].status; st == jobGrading || st == jobCanceling {
-				return rw, nil, httpError(http.StatusConflict, "this submission is being graded; edit it after the turn ends")
+			if st := sess.jobs[rw.Queue].status; st == jobGrading || st == jobCanceling || (sess.hw.GroupWork && st == jobQueued) {
+				return rw, nil, httpError(http.StatusConflict, "this submission has pending work; edit it after the turn ends")
 			}
 		}
 		for i := range sess.records[rw.Record].Grades {
@@ -289,15 +317,33 @@ func (s *Server) chatBackend(selection chatSelection) (any, string, error) {
 	case "", "codex":
 		model := selection.Model
 		if model == "" {
-			model, _ = s.gradingSettings()
+			if gradingAgent, gradingModel, _ := s.gradingSettingsAll(); gradingAgent == "codex" {
+				model = gradingModel
+			}
 		}
 		return s.provider, model, nil
 	case "claude":
-		if s.claude == nil {
+		claude := s.claudeBackend()
+		if claude == nil {
 			return nil, "", errors.New("Claude Code is unavailable")
 		}
-		return s.claude, selection.Model, nil
+		return claude, selection.Model, nil
 	default:
+		if id, ok := agent.ParseACPAgent(selection.Agent); ok {
+			if s.runtimes == nil || s.runtimes.ACP == nil {
+				return nil, "", errors.New("ACP clients are unavailable")
+			}
+			if _, err := s.runtimes.ACP.ResolveLaunch(id); err != nil {
+				return nil, "", err
+			}
+			model := selection.Model
+			if model == "" {
+				if gradingAgent, gradingModel, _ := s.gradingSettingsAll(); gradingAgent == agent.ACPAgentKey(id) {
+					model = gradingModel
+				}
+			}
+			return s.runtimes.ACP.Provider(id), model, nil
+		}
 		return nil, "", fmt.Errorf("unknown chat agent %q", selection.Agent)
 	}
 }
@@ -343,9 +389,10 @@ func (s *Server) exportChat(r *http.Request, in struct {
 func (s *Server) chat(w http.ResponseWriter, r *http.Request) {
 	var in struct {
 		chatSelection
-		Messages      []agent.ExportMessage `json:"messages"`
-		Context       string                `json:"context"`
-		NativeExports bool                  `json:"nativeExports"`
+		Messages      []agent.ExportMessage  `json:"messages"`
+		Context       string                 `json:"context"`
+		Attachments   []agent.ChatAttachment `json:"attachments"`
+		NativeExports bool                   `json:"nativeExports"`
 	}
 	if err := decode(r, &in); err != nil {
 		respond(w, nil, err)
@@ -366,7 +413,7 @@ func (s *Server) chat(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "streaming unavailable", http.StatusInternalServerError)
 		return
 	}
-	tools, closeTools, err := gradebookmcp.ChatTools(r.Context(), s.db, s.workspace)
+	tools, closeTools, err := gradebookmcp.ChatToolsWithUpdater(r.Context(), s.db, s.workspace, s.updateRubric)
 	if err != nil {
 		respond(w, nil, err)
 		return
@@ -374,12 +421,18 @@ func (s *Server) chat(w http.ResponseWriter, r *http.Request) {
 	defer closeTools()
 	ctx, cancel := context.WithCancel(r.Context())
 	defer cancel()
+	var scope chatSelectionScope
+	if err := json.Unmarshal([]byte(in.Context), &scope); err != nil {
+		scope = chatSelectionScope{}
+	}
+	groups, err := s.chatGroupTools(scope)
+	if err != nil {
+		respond(w, nil, err)
+		return
+	}
+	tools = append(tools, groups...)
 	var finishCode func(error) error
 	if s.sandboxes != nil && s.sandboxes.Settings().Enabled {
-		var scope chatSelectionScope
-		if err := json.Unmarshal([]byte(in.Context), &scope); err != nil {
-			scope = chatSelectionScope{}
-		}
 		var tool agent.ChatTool
 		tool, finishCode = s.chatCodeTool(ctx, cancel, scope)
 		tools = append(tools, tool)
@@ -406,7 +459,7 @@ func (s *Server) chat(w http.ResponseWriter, r *http.Request) {
 		enc.Encode(v)
 		flusher.Flush()
 	}
-	reply, err := chatter.Chat(ctx, agent.ChatRequest{Model: model, Context: in.Context, Messages: in.Messages, Tools: tools,
+	reply, err := chatter.Chat(ctx, agent.ChatRequest{Model: model, Context: in.Context, Messages: in.Messages, Attachments: in.Attachments, Tools: tools,
 		Events: func(e agent.Event) error {
 			kind := map[agent.EventKind]string{agent.EventMessage: "delta", agent.EventReasoning: "reasoning", agent.EventTool: "tool", agent.EventCommentary: "commentary"}[e.Kind]
 			if kind != "" {

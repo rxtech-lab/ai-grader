@@ -123,12 +123,16 @@ export interface Row {
 export type JobStatus = "idle" | "queued" | "grading" | "canceling" | "done" | "error" | "canceled";
 
 export interface LogLine {
-  kind: "status" | "summary" | "message" | "question" | "mark" | "grade" | "deduction";
+  kind: "status" | "tool" | "summary" | "message" | "question" | "mark" | "grade" | "deduction";
   text: string;
+  /** Tool lines only. */
+  status?: "running" | "succeeded" | "failed" | "canceled";
 }
 
 export interface Job {
+  issue?: string;
   attemptId?: string;
+  identifyOnly?: boolean;
   index: number;
   status: JobStatus;
   error?: string;
@@ -146,6 +150,14 @@ export interface MatchState {
   matches: Record<string, number> | null;
 }
 
+export interface SubmissionGroup {
+  id: string;
+  name: string;
+  file: string;
+  queue: number;
+  rowIds: string[];
+}
+
 export interface HomeworkSession {
   homework: Homework;
   class: ClassInfo | null;
@@ -157,6 +169,8 @@ export interface HomeworkSession {
   submissions: { index: number; student: Student; files: string[]; attempts: SubmissionAttempt[] }[];
   files: SubmissionFile[];
   rows: Row[];
+  groups?: SubmissionGroup[];
+  groupRoster?: Pick<Student, "name" | "studentId">[];
   running: number;
   queued: number;
   concurrency: number;
@@ -166,7 +180,80 @@ export interface HomeworkSession {
   jobs?: Job[];
 }
 
+export interface ACPAuthMethod {
+  id: string;
+  name: string;
+  description?: string;
+  kind?: "oauth" | "api_key" | "terminal" | "adc" | "agent" | string;
+  envVar?: string;
+}
+
+export interface ACPClientSummary {
+  id: string;
+  agentKey: string;
+  name: string;
+  firstClass?: boolean;
+  version?: string;
+  authenticated?: boolean;
+}
+
+export interface ACPClientInfo {
+  id: string;
+  agentKey: string;
+  name: string;
+  description: string;
+  repository?: string;
+  website?: string;
+  icon?: string;
+  firstClass: boolean;
+  featured: boolean;
+  installed: boolean;
+  installable: boolean;
+  installMethod?: string;
+  installedVersion?: string;
+  latestVersion?: string;
+  updateAvailable: boolean;
+  canUpdate: boolean;
+  canUninstall: boolean;
+  binaryPath?: string;
+  authenticated?: boolean;
+  authStatus?: string;
+  authDetail?: string;
+  authMethods?: ACPAuthMethod[];
+  detail?: string;
+}
+
+export interface ACPClientsSnapshot {
+  registryError?: string;
+  clients: ACPClientInfo[];
+}
+
+export interface AgentRuntimeStatus {
+  id: string;
+  name: string;
+  kind: "codex" | "claude" | "acp";
+  firstClass?: boolean;
+  installed: boolean;
+  binary?: string;
+  version?: string;
+  latestVersion?: string;
+  updateAvailable: boolean;
+  installMethod?: string;
+  canInstall: boolean;
+  canUpdate: boolean;
+  authenticated?: boolean;
+  authDetail?: string;
+  detail?: string;
+}
+
+export interface RuntimeUpdateResult {
+  runtime: AgentRuntimeStatus;
+  message: string;
+  output?: string;
+}
+
 export interface Settings {
+  gradingAgent: string;
   model: string;
   concurrency: number;
   runCode: boolean;
@@ -177,6 +264,7 @@ export interface Settings {
   claudeChat: boolean;
   exportChat: boolean;
   claudeExportChat: boolean;
+  acpClients: ACPClientSummary[];
   mcp: { enabled: boolean; port: number; url: string; error?: string } | null;
 }
 
@@ -233,7 +321,7 @@ export interface ChatMessage {
   text: string;
 }
 
-export type ChatAgent = "codex" | "claude";
+export type ChatAgent = string;
 
 export interface ChatSelection {
   agent: ChatAgent;
@@ -241,7 +329,7 @@ export interface ChatSelection {
 }
 
 export interface RecycledItem {
-  kind: "class" | "homework" | "student" | "annotation";
+  kind: "class" | "homework" | "student" | "submission" | "annotation";
   id: string;
   name: string;
   parent?: string;

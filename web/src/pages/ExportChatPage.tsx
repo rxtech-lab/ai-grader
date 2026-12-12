@@ -14,7 +14,7 @@ import type { ChatMessage, ExportPlan, Report, SavedExport } from "../api/types"
 import { Page } from "../components/AppShell";
 import { Bubble, Composer, TypingDots } from "../components/ChatParts";
 import { useFeedback } from "../components/Feedback";
-import { agentNames, useChatSelection } from "../components/ChatModelPicker";
+import { useChatSelection } from "../components/ChatModelPicker";
 import { PromptDialog, ReportTable, slug, today } from "../components/common";
 
 const examples = [
@@ -107,7 +107,7 @@ export function ExportChatPage() {
           borderRight: { md: 1 }, borderColor: "divider",
         }}>
           <Box sx={{ flex: "1 0 auto", px: 3, py: 1 }}>
-            {picker.ready && !picker.available && <Alert severity="warning">{agentNames[picker.selection.agent]} is unavailable for export chat.</Alert>}
+            {picker.ready && !picker.available && <Alert severity="warning">{picker.displayName(picker.selection.agent)} is unavailable for export chat.</Alert>}
             {messages.length === 0 && (
               <Box sx={{ textAlign: "center", py: 6 }}>
                 <Typography color="text.secondary" sx={{ mb: 2 }}>Try one of these</Typography>

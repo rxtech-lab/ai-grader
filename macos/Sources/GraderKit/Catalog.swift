@@ -33,6 +33,84 @@ package struct ContainerImage: Decodable, Identifiable, Hashable {
   package let created: String?
 }
 
+/// An authentication method advertised by an ACP client.
+package struct ACPAuthMethod: Decodable, Identifiable, Hashable {
+  package let id: String
+  package let name: String
+  package let description: String?
+  package let kind: String?
+  package let envVar: String?
+}
+
+/// Lightweight installed ACP client info exposed in `GET /api/settings`.
+package struct ACPClientSummary: Decodable, Identifiable, Hashable {
+  package let id: String
+  package let agentKey: String
+  package let name: String
+  package let firstClass: Bool?
+  package let version: String?
+  package let authenticated: Bool?
+}
+
+/// Full ACP client status reported by `GET /api/acp/clients`.
+package struct ACPClientInfo: Decodable, Identifiable, Hashable {
+  package let id: String
+  package let agentKey: String
+  package let name: String
+  package let description: String
+  package let repository: String?
+  package let website: String?
+  package let icon: String?
+  package let firstClass: Bool
+  package let featured: Bool
+  package let installed: Bool
+  package let installable: Bool
+  package let installMethod: String?
+  package let installedVersion: String?
+  package let latestVersion: String?
+  package let updateAvailable: Bool
+  package let canUpdate: Bool
+  package let canUninstall: Bool
+  package let binaryPath: String?
+  package let authenticated: Bool?
+  package let authStatus: String?
+  package let authDetail: String?
+  package let authMethods: [ACPAuthMethod]?
+  package let detail: String?
+}
+
+/// Snapshot returned by `GET /api/acp/clients`.
+package struct ACPClientsSnapshot: Decodable {
+  package let registryError: String?
+  package let clients: [ACPClientInfo]
+}
+
+/// Runtime version and update status returned by `GET /api/agents/runtimes`.
+package struct AgentRuntimeInfo: Decodable, Identifiable, Hashable {
+  package let id: String
+  package let name: String
+  package let kind: String
+  package let firstClass: Bool?
+  package let installed: Bool
+  package let binary: String?
+  package let version: String?
+  package let latestVersion: String?
+  package let updateAvailable: Bool
+  package let installMethod: String?
+  package let canInstall: Bool
+  package let canUpdate: Bool
+  package let authenticated: Bool?
+  package let authDetail: String?
+  package let detail: String?
+}
+
+/// Result returned by `POST /api/agents/runtimes/{id}/update` or `/install`.
+package struct RuntimeUpdateResult: Decodable {
+  package let runtime: AgentRuntimeInfo
+  package let message: String
+  package let output: String?
+}
+
 extension Array where Element == ModelOption {
   /// The display name for a model ID, falling back to the ID or the default label.
   package func label(for id: String, empty: String = "Default") -> String {

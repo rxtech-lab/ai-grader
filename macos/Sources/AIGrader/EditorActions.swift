@@ -187,7 +187,12 @@ extension EditorView {
       values: ["indices": indices, "regradeInstruction": draft, "homeworkGeneration": generation])
   }
   private func prepareSource(path: String, reference: String) async throws -> Bool {
-    let result = try await json(currentPath + "/source", ["path": path, "reference": reference])
+    var values: [String: Any] = ["path": path, "reference": reference]
+    if editor == .source && group && identifyGroups {
+      values["identifyGroups"] = true
+      progress = "Queuing group identification…"
+    }
+    let result = try await json(currentPath + "/source", values)
     guard result["needsMatch"] as? Bool == true else { return true }
     guard let pending = try await json(currentPath)["match"] as? [String: Any] else {
       throw GraderError("The submissions changed. Reopen the grading sheet.")

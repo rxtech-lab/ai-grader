@@ -4,13 +4,14 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"slices"
 	"strings"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
 // MCPTools exposes the private server's tools to one local agent turn.
-func MCPTools(ctx context.Context, server *mcp.Server, excludeDestructive bool) (tools []ChatTool, close func(), err error) {
+func MCPTools(ctx context.Context, server *mcp.Server, excludeDestructive bool, allowedDestructive ...string) (tools []ChatTool, close func(), err error) {
 	clientTransport, serverTransport := mcp.NewInMemoryTransports()
 	serverSession, err := server.Connect(ctx, serverTransport, nil)
 	if err != nil {
@@ -32,7 +33,8 @@ func MCPTools(ctx context.Context, server *mcp.Server, excludeDestructive bool) 
 		return nil, nil, err
 	}
 	for _, tool := range list.Tools {
-		if excludeDestructive && tool.Annotations != nil && tool.Annotations.DestructiveHint != nil && *tool.Annotations.DestructiveHint {
+		if excludeDestructive && tool.Annotations != nil && tool.Annotations.DestructiveHint != nil &&
+			*tool.Annotations.DestructiveHint && !slices.Contains(allowedDestructive, tool.Name) {
 			continue
 		}
 		schema, err := json.Marshal(tool.InputSchema)

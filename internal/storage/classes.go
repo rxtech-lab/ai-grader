@@ -379,7 +379,7 @@ func (s *Store) SubmissionStudents(ctx context.Context, hwID string) (result []g
 	defer s.redact(&err)
 	rows, err := s.queries().QueryContext(ctx, `SELECT student_id,name FROM students WHERE student_id IN (`+homeworkStudents+`)
 		AND EXISTS (SELECT 1 FROM homeworks h `+homeworkClassJoins+` WHERE h.id=? AND `+activeHomework+`)
-		AND NOT (`+studentInBin("?", "students.student_id")+`) ORDER BY student_id`, hwID, hwID, hwID, hwID, hwID)
+		AND NOT (`+studentInBin("?", "students.student_id")+`) ORDER BY student_id`, hwID, hwID, hwID, hwID, hwID, hwID)
 	if err != nil {
 		return nil, err
 	}

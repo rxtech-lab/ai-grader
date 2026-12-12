@@ -57,6 +57,9 @@ func (s *Server) routes(mux *http.ServeMux) {
 	mux.HandleFunc("DELETE "+hw, handle(s.deleteHomework))
 	mux.HandleFunc("POST "+hw+"/source", handle(s.setSource))
 	mux.HandleFunc("POST "+hw+"/source/confirm", handle(s.confirmSource))
+	mux.HandleFunc("POST "+hw+"/answer-group-question", handle(s.answerGroupQuestion))
+	mux.HandleFunc("POST "+hw+"/identify-groups", handle(s.identifyGroups))
+	mux.HandleFunc("POST "+hw+"/submissions/{sid}/delete", handle(s.deleteSubmission))
 	mux.HandleFunc("POST "+hw+"/grade", handle(s.grade))
 	mux.HandleFunc("POST "+hw+"/cancel", handle(s.cancel))
 	mux.HandleFunc("POST "+hw+"/score", handle(s.saveScore))
@@ -79,16 +82,18 @@ func (s *Server) routes(mux *http.ServeMux) {
 // --- settings ---
 
 type settingsDTO struct {
-	Model            string `json:"model"`
-	Concurrency      int    `json:"concurrency"`
-	RunCode          bool   `json:"runCode"`
-	Workspace        string `json:"workspace"`
-	Home             string `json:"home"`
-	Separator        string `json:"separator"`
-	Chat             bool   `json:"chat"`
-	ClaudeChat       bool   `json:"claudeChat"`
-	ExportChat       bool   `json:"exportChat"`
-	ClaudeExportChat bool   `json:"claudeExportChat"`
+	GradingAgent     string                   `json:"gradingAgent"`
+	Model            string                   `json:"model"`
+	Concurrency      int                      `json:"concurrency"`
+	RunCode          bool                     `json:"runCode"`
+	Workspace        string                   `json:"workspace"`
+	Home             string                   `json:"home"`
+	Separator        string                   `json:"separator"`
+	Chat             bool                     `json:"chat"`
+	ClaudeChat       bool                     `json:"claudeChat"`
+	ExportChat       bool                     `json:"exportChat"`
+	ClaudeExportChat bool                     `json:"claudeExportChat"`
+	ACPClients       []agent.ACPClientSummary `json:"acpClients"`
 	MCP              *struct {
 		Enabled bool   `json:"enabled"`
 		Port    int    `json:"port"`
@@ -98,16 +103,30 @@ type settingsDTO struct {
 }
 
 func (s *Server) getSettings(*http.Request, none) (any, error) {
-	model, concurrency := s.gradingSettings()
-	out := settingsDTO{Model: model, Concurrency: concurrency, RunCode: s.runCode, Workspace: s.workspace, Separator: string(os.PathSeparator)}
+	gradingAgent, model, concurrency := s.gradingSettingsAll()
+	out := settingsDTO{
+		GradingAgent: gradingAgent,
+		Model:        model,
+		Concurrency:  concurrency,
+		RunCode:      s.runCode,
+		Workspace:    s.workspace,
+		Separator:    string(os.PathSeparator),
+		ACPClients:   []agent.ACPClientSummary{},
+	}
 	if s.sandboxes != nil {
 		out.RunCode = s.sandboxes.Settings().Enabled
 	}
 	out.Home, _ = os.UserHomeDir()
 	_, out.Chat = s.provider.(agent.Chatter)
-	out.ClaudeChat = s.claude != nil
+	claude := s.claudeBackend()
+	out.ClaudeChat = claude != nil
 	_, out.ExportChat = s.provider.(agent.ExportPlanner)
-	_, out.ClaudeExportChat = s.claude.(agent.ExportPlanner)
+	_, out.ClaudeExportChat = claude.(agent.ExportPlanner)
+	if s.runtimes != nil && s.runtimes.ACP != nil {
+		if list := s.runtimes.ACP.InstalledSummaries(); len(list) > 0 {
+			out.ACPClients = list
+		}
+	}
 	if s.mcp != nil {
 		settings := s.mcp.Settings()
 		out.MCP = &struct {
@@ -124,14 +143,35 @@ func (s *Server) getSettings(*http.Request, none) (any, error) {
 }
 
 func (s *Server) putSettings(r *http.Request, in struct {
-	Model       string `json:"model"`
-	Concurrency int    `json:"concurrency"`
+	GradingAgent string `json:"gradingAgent"`
+	Model        string `json:"model"`
+	Concurrency  int    `json:"concurrency"`
 }) (any, error) {
 	if in.Concurrency < 1 || in.Concurrency > maxConcurrency {
 		return nil, fmt.Errorf("choose between 1 and %d parallel submissions", maxConcurrency)
 	}
+	selectedAgent := strings.TrimSpace(in.GradingAgent)
+	if selectedAgent != "" && selectedAgent != "codex" {
+		id, ok := agent.ParseACPAgent(selectedAgent)
+		if !ok {
+			return nil, fmt.Errorf("unsupported grading agent %q", selectedAgent)
+		}
+		if s.runtimes == nil || s.runtimes.ACP == nil {
+			return nil, errors.New("ACP clients are unavailable")
+		}
+		if _, err := s.runtimes.ACP.ResolveLaunch(id); err != nil {
+			return nil, err
+		}
+		selectedAgent = agent.ACPAgentKey(id)
+	}
 	s.settingsMu.Lock()
-	s.model, s.concurrency = in.Model, in.Concurrency
+	if selectedAgent == "" {
+		selectedAgent = s.gradingAgent
+		if selectedAgent == "" {
+			selectedAgent = "codex"
+		}
+	}
+	s.gradingAgent, s.model, s.concurrency = selectedAgent, in.Model, in.Concurrency
 	s.settingsMu.Unlock()
 	s.mu.Lock()
 	sessions := make([]*session, 0, len(s.sessions))
@@ -139,7 +179,7 @@ func (s *Server) putSettings(r *http.Request, in struct {
 		sessions = append(sessions, sess)
 	}
 	s.mu.Unlock()
-	s.prefs.SetGrading(in.Model, in.Concurrency)
+	s.prefs.SetGrading(selectedAgent, in.Model, in.Concurrency)
 	for _, sess := range sessions {
 		sess.pump()
 	}
@@ -147,13 +187,26 @@ func (s *Server) putSettings(r *http.Request, in struct {
 }
 
 func (s *Server) gradingSettings() (string, int) {
+	_, model, concurrency := s.gradingSettingsAll()
+	return model, concurrency
+}
+
+func (s *Server) gradingSettingsAll() (string, string, int) {
 	s.settingsMu.Lock()
 	defer s.settingsMu.Unlock()
-	return s.model, s.concurrency
+	selected := s.gradingAgent
+	if selected == "" {
+		selected = "codex"
+	}
+	return selected, s.model, s.concurrency
 }
 
 func (s *Server) getModels(r *http.Request, _ none) (any, error) {
-	backend, _, err := s.chatBackend(chatSelection{Agent: r.URL.Query().Get("agent")})
+	selected := r.URL.Query().Get("agent")
+	if selected == "" {
+		selected, _, _ = s.gradingSettingsAll()
+	}
+	backend, _, err := s.chatBackend(chatSelection{Agent: selected})
 	if err != nil {
 		return nil, err
 	}
@@ -444,7 +497,7 @@ func (s *Server) previewRoster(r *http.Request, in struct {
 		base := filepath.Base(in.Path)
 		name = strings.NewReplacer("_", " ", "-", " ").Replace(strings.TrimSuffix(base, filepath.Ext(base)))
 	}
-	_, canSuggest := s.provider.(agent.ClassNamer)
+	_, canSuggest := s.gradingProvider().(agent.ClassNamer)
 	return map[string]any{"members": studentsOf(csv.Members), "name": name, "courseNumber": csv.CourseNumber,
 		"term": string(csv.Term), "year": csv.Year, "canSuggest": canSuggest}, nil
 }
@@ -452,7 +505,7 @@ func (s *Server) previewRoster(r *http.Request, in struct {
 func (s *Server) suggestClassName(r *http.Request, in struct {
 	Path string `json:"path"`
 }) (any, error) {
-	namer, ok := s.provider.(agent.ClassNamer)
+	namer, ok := s.gradingProvider().(agent.ClassNamer)
 	if !ok {
 		return nil, errors.New("the provider cannot suggest class names")
 	}
@@ -625,24 +678,13 @@ func (s *Server) saveRubric(r *http.Request, in struct {
 		return s.addHomework(r.Context(), previous.ClassID, revised)
 	}
 	revised.ID = previous.ID
-	sess := s.existingSession(previous.GradebookID())
-	if sess != nil && sess.busy() {
-		return nil, httpError(http.StatusConflict, "finish or cancel grading before changing the rubric")
-	}
-	if in.Mode == "replace" {
-		err = s.db.ReplaceHomework(r.Context(), previous, revised)
-	} else {
-		err = s.db.UpdateHomework(r.Context(), previous, revised)
-	}
+	err = s.applyRubric(r.Context(), previous, revised, in.Mode == "replace")
 	var conflict *storage.GradedQuestionConflict
 	if errors.As(err, &conflict) {
 		return nil, &statusError{http.StatusConflict, err}
 	}
 	if err != nil {
 		return nil, err
-	}
-	if sess != nil {
-		sess.reload(r.Context())
 	}
 	saved, err := s.db.Homework(r.Context(), previous.ClassID, previous.ID)
 	return homeworkOf(saved), err
@@ -715,7 +757,7 @@ func (s *Server) restoreRecycledItem(r *http.Request, in struct {
 	if err := s.db.Restore(r.Context(), in.Kind, in.ID); err != nil {
 		return nil, err
 	}
-	if in.Kind == "student" || in.Kind == "annotation" {
+	if in.Kind == "student" || in.Kind == "submission" || in.Kind == "annotation" {
 		s.refreshStudentSessions(r.Context())
 	}
 	return nil, nil

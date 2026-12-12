@@ -1,21 +1,33 @@
 import { useEffect, useRef, useState, type HTMLAttributes, type ReactNode } from "react";
 import { Alert, Box, Button, Chip, Collapse, IconButton, Stack, Tooltip, Typography } from "@mui/material";
 import RestartAltRounded from "@mui/icons-material/RestartAltRounded";
+import AttachFileRounded from "@mui/icons-material/AttachFileRounded";
+import { useFeedback } from "./Feedback";
 import PsychologyRounded from "@mui/icons-material/PsychologyRounded";
 import AutoAwesomeRounded from "@mui/icons-material/AutoAwesomeRounded";
 import CloseRounded from "@mui/icons-material/CloseRounded";
 import { errorText, streamChat } from "../api/client";
 import type { ChatAgent, ChatMessage } from "../api/types";
 import { Composer, MessageMarkdown, TypingDots } from "./ChatParts";
-import { agentNames, useChatSelection } from "./ChatModelPicker";
+import { useChatSelection } from "./ChatModelPicker";
 import { ChatToolActivity, type ChatToolCall } from "./ChatToolActivity";
 
 interface Turn extends ChatMessage {
+  fileNames?: string[];
   agent?: ChatAgent;
   tools?: ChatToolCall[];
   commentary?: string;
   reasoning?: string;
   error?: boolean;
+}
+
+function readAttachment(file: File) {
+  return new Promise<{ name: string; data: string }>((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve({ name: file.name, data: String(reader.result).split(",")[1] });
+    reader.onerror = () => reject(reader.error);
+    reader.readAsDataURL(file);
+  });
 }
 
 const examples = [
@@ -43,6 +55,18 @@ export function AssistantChat({ historyKey, context, scopeLabel, placeholder = "
     });
   });
   const [input, setInput] = useState("");
+  const [files, setFiles] = useState<File[]>([]);
+  const fileInput = useRef<HTMLInputElement>(null);
+  const feedback = useFeedback();
+  const reset = () => { setTurns([]); setInput(""); setFiles([]); };
+  const addFiles = (added: File[]) => {
+    const next = [...files, ...added];
+    if (next.length > 10 || next.reduce((total, file) => total + file.size, 0) > 4 * 1024 * 1024) {
+      feedback.toast("Attach up to 10 files totaling at most 4 MiB.", "error");
+    } else if (next.some(file => !file.size)) {
+      feedback.toast("Choose a nonempty file.", "error");
+    } else setFiles(next);
+  };
   const [busy, setBusy] = useState(false);
   const [showReasoning, setShowReasoning] = useState<number | null>(null);
   const abort = useRef<AbortController | null>(null);
@@ -52,10 +76,11 @@ export function AssistantChat({ historyKey, context, scopeLabel, placeholder = "
   useEffect(() => () => abort.current?.abort(), []);
 
   const send = async (text = input) => {
-    if (!text.trim() || busy || !picker.available) return;
-    const history: Turn[] = [...turns, { role: "user", text: text.trim() }];
+    if ((!text.trim() && !files.length) || busy || !picker.available) return;
+    const history: Turn[] = [...turns, { role: "user", text: text.trim() || "Describe the attached files.", fileNames: files.map(f => f.name) }];
     setTurns([...history, { role: "assistant", text: "", tools: [], agent: picker.selection.agent }]);
     setInput("");
+    setFiles([]);
     setBusy(true);
     const controller = new AbortController();
     abort.current = controller;
@@ -78,7 +103,7 @@ export function AssistantChat({ historyKey, context, scopeLabel, placeholder = "
         });
         else if (e.type === "done") patch((t) => ({ ...t, text: e.text || t.text }));
         else if (e.type === "error") patch((t) => ({ ...t, text: (t.text ? t.text + "\n\n" : "") + "⚠️ " + e.error, error: !t.text }));
-      }, controller.signal);
+      }, controller.signal, await Promise.all(files.map(readAttachment)));
     } catch (err) {
       if (!controller.signal.aborted) patch((t) => ({ ...t, text: "⚠️ " + errorText(err), error: true }));
       else patch((t) => ({ ...t, text: t.text || "_Stopped._" }));
@@ -100,14 +125,14 @@ export function AssistantChat({ historyKey, context, scopeLabel, placeholder = "
           <Typography variant="body2" color="text.secondary" noWrap title={scopeLabel}>{scopeLabel || "Ask about classes, rubrics, and grades."}</Typography>
         </Box>
         {onClose ? <>
-          <Tooltip title="New chat"><span><IconButton aria-label="New chat" disabled={busy || turns.length === 0} onClick={() => setTurns([])}><RestartAltRounded /></IconButton></span></Tooltip>
+          <Tooltip title="New chat"><span><IconButton aria-label="New chat" disabled={busy || (!turns.length && !files.length && !input)} onClick={reset}><RestartAltRounded /></IconButton></span></Tooltip>
           <Tooltip title="Close assistant"><IconButton aria-label="Close assistant" onClick={onClose}><CloseRounded /></IconButton></Tooltip>
         </> : (
-          <Button startIcon={<RestartAltRounded />} disabled={busy || turns.length === 0} onClick={() => setTurns([])}>New chat</Button>
+          <Button startIcon={<RestartAltRounded />} disabled={busy || (!turns.length && !files.length && !input)} onClick={reset}>New chat</Button>
         )}
       </Stack>
       <Box ref={scroller} sx={{ flex: 1, minHeight: 0, overflow: "auto", px: onClose ? 2 : 3, py: 1 }}>
-        {picker.ready && !picker.available && <Alert severity="warning">{agentNames[picker.selection.agent]} is unavailable.</Alert>}
+        {picker.ready && !picker.available && <Alert severity="warning">{picker.displayName(picker.selection.agent)} is unavailable.</Alert>}
         {turns.length === 0 && (
           <Box sx={{ textAlign: "center", py: onClose ? 4 : 8 }}>
             <AutoAwesomeRounded color="primary" sx={{ fontSize: onClose ? 32 : 48, mb: 1 }} />
@@ -122,8 +147,9 @@ export function AssistantChat({ historyKey, context, scopeLabel, placeholder = "
           {turns.map((t, i) => (
             <Box component="article" key={i} sx={{ py: 1.75, "& + article": { borderTop: 1, borderColor: "divider" } }}>
               <Typography component="h3" variant="caption" color="text.secondary" sx={{ mb: 0.5, fontWeight: 700 }}>
-                {t.role === "user" ? "You" : agentNames[t.agent ?? "codex"]}
+                {t.role === "user" ? "You" : picker.displayName(t.agent ?? "codex")}
               </Typography>
+              {t.fileNames?.map((name, index) => <Chip key={index} size="small" icon={<AttachFileRounded />} label={name} sx={{ maxWidth: "100%", mr: 1, mb: 0.5 }} />)}
               {t.role === "user" ? (
                 <Typography sx={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere", fontSize: 15 }}>{t.text}</Typography>
               ) : <>
@@ -148,7 +174,17 @@ export function AssistantChat({ historyKey, context, scopeLabel, placeholder = "
       </Box>
       <Box sx={{ p: 2, pt: 1 }}>
         {context && onClearContext && <Chip size="small" label={`Context: ${context}`} onDelete={onClearContext} sx={{ mb: 1, maxWidth: "100%" }} />}
+        <input ref={fileInput} type="file" hidden multiple onChange={e => {
+          addFiles(Array.from(e.target.files ?? []));
+          e.target.value = "";
+        }} />
         <Composer value={input} onChange={setInput} onSend={() => send()} onStop={() => abort.current?.abort()} busy={busy} picker={picker}
+          attachButton={<Tooltip title="Add local file"><IconButton aria-label="Add local file" size="small" disabled={busy}
+            onClick={() => fileInput.current?.click()}><AttachFileRounded fontSize="small" /></IconButton></Tooltip>}
+          attachments={files.length > 0 && <Box sx={{ display: "flex", gap: 0.75, overflowX: "auto", p: 0.5 }}>
+            {files.map((file, index) => <Chip key={index} label={file.name} title={file.name} size="small" sx={{ maxWidth: 210 }}
+              onDelete={() => setFiles(current => current.filter((_, i) => i !== index))} />)}
+          </Box>}
           placeholder={placeholder} />
       </Box>
     </Box>

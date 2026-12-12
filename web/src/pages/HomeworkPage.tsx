@@ -5,6 +5,7 @@ import {
 } from "@mui/material";
 import ArrowBackRounded from "@mui/icons-material/ArrowBackRounded";
 import FolderOpenRounded from "@mui/icons-material/FolderOpenRounded";
+import GroupOutlined from "@mui/icons-material/GroupOutlined";
 import PlayArrowRounded from "@mui/icons-material/PlayArrowRounded";
 import StopRounded from "@mui/icons-material/StopRounded";
 import IosShareRounded from "@mui/icons-material/IosShareRounded";
@@ -27,11 +28,13 @@ import { useSettingsContext } from "../components/SettingsContext";
 import { fmt, slug, today, useExportFlow } from "../components/common";
 import { ActivityLog, GradePanel } from "../review/GradePanel";
 import { AnnotationDialog, ExportScopeDialog, MatchDialog, RegradeDialog, ScoreDialog, SourceDialog, UsageDialog, type AnnotationTarget } from "../review/ReviewDialogs";
+import { GroupQuestions } from "../review/GroupQuestions";
 import { QuestionDialog } from "../review/QuestionDialog";
 import { StudentQueue } from "../review/StudentQueue";
 import { StudentSubmissionsDialog } from "../review/SubmissionDialog";
 import { SubmissionViewer, type Focus } from "../review/SubmissionViewer";
 import { ACTIVE, useHomeworkSession, viewRow } from "../review/useHomeworkSession";
+import { gradedCount, selectedRow } from "../review/groups";
 
 export function HomeworkPage() {
   const { cid, hid } = useParams();
@@ -45,13 +48,16 @@ export function HomeworkPage() {
   const exportFlow = useExportFlow(pick);
   const { settings, setSettings } = useSettingsContext();
   const { session, jobs, error } = useHomeworkSession(classId, id);
-  // The selected student lives in the URL (?student=…) so each homework link reopens the same student.
+  // Keep the stable group ID in the link when a placeholder is replaced by student IDs.
   const selected = searchParams.get("student");
+  const linkedGroup = searchParams.get("group");
   const setSelected = useCallback((student: string | null) => setSearchParams((prev) => {
     const next = new URLSearchParams(prev);
     if (student) next.set("student", student); else next.delete("student");
+    const group = session?.groups?.find(g => student && g.rowIds.includes(student));
+    if (group) next.set("group", group.id); else next.delete("group");
     return next;
-  }, { replace: true }), [setSearchParams]);
+  }, { replace: true }), [setSearchParams, session?.groups]);
   const [sidebarWidth, setSidebarWidth, resetSidebar] = usePaneWidth("sidebar", 300, 220, 520);
   const [inspectorWidth, setInspectorWidth, resetInspector] = usePaneWidth("inspector", 400, 300, 720);
   const [previewStudent, setPreviewStudent] = useState<string | null>(null);
@@ -73,10 +79,14 @@ export function HomeworkPage() {
   const afterSource = useRef<null | (() => void)>(null);
   const afterMatch = useRef<null | (() => void)>(null);
   const [dismissedMatch, setDismissedMatch] = useState("");
-
+  const selectedGroup = session?.groups?.find(g => selected && g.rowIds.includes(selected));
   useEffect(() => {
-    if (session?.rows.length && (!selected || !session.rows.some((r) => r.id === selected))) setSelected(session.rows[0].id);
-  }, [session, selected, setSelected]);
+    if (!session) return;
+    const next = selectedRow(session, selected, linkedGroup ?? undefined);
+    if (next && (next !== selected || (selectedGroup && !linkedGroup))) setSelected(next);
+  }, [session, selected, linkedGroup, selectedGroup, setSelected]);
+  useEffect(() => { setScoreQ(null); setMarkTarget(null); }, [selected]);
+  useEffect(() => { setChecked(new Set()); }, [session?.generation]);
 
   const view = useMemo(() => {
     const row = session?.rows.find((r) => r.id === selected);
@@ -86,16 +96,14 @@ export function HomeworkPage() {
   const stats = useMemo(() => {
     if (!session) return null;
     const total = session.submissions.length;
-    let done = 0, active = 0, queued = 0, failed = 0;
-    for (const r of session.rows) {
-      if (r.queue < 0) continue;
-      const j = jobs[r.queue];
-      if (j && ACTIVE.has(j.status)) active++;
+    let active = 0, identifying = 0, queued = 0, failed = 0;
+    for (const sub of session.submissions) {
+      const j = jobs[sub.index];
+      if (j && ACTIVE.has(j.status)) { active++; if (j.identifyOnly) identifying++; }
       else if (j?.status === "queued") queued++;
-      else if (j?.status === "error") failed++;
+      else if (j?.status === "error" && !j.issue) failed++;
     }
-    for (const r of session.records) if (r.complete) done++;
-    return { total, done, active, queued, failed };
+    return { total, done: gradedCount(session), active, identifying, queued, failed };
   }, [session, jobs]);
 
   useEffect(() => {
@@ -108,21 +116,8 @@ export function HomeworkPage() {
     setRegrade({ indices: [], title: "Regrade every submission" });
   }, [session, stats, searchParams, setSearchParams, feedback]);
 
-  // Keyboard navigation between students.
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (!session || e.defaultPrevented || (e.target as HTMLElement).closest("input, textarea, [role=dialog], [role=menu]")) return;
-      if (e.key !== "ArrowDown" && e.key !== "ArrowUp" && e.key !== "j" && e.key !== "k") return;
-      const i = session.rows.findIndex((r) => r.id === selected);
-      const next = session.rows[i + (e.key === "ArrowDown" || e.key === "j" ? 1 : -1)];
-      if (next) { e.preventDefault(); setSelected(next.id); }
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [session, selected, setSelected]);
-
-  const prepare = useCallback(async (path: string, reference: string, then?: () => void) => {
-    const result = await feedback.run("Loading submissions…", () => api.setSource(classId, id, path, reference));
+  const prepare = useCallback(async (path: string, reference: string, then?: () => void, identifyGroups = false) => {
+    const result = await feedback.run("Loading submissions…", () => api.setSource(classId, id, path, reference, identifyGroups));
     if (!result) return;
     if (result.needsMatch) {
       afterMatch.current = then ?? null;
@@ -169,9 +164,17 @@ export function HomeworkPage() {
   if (error) return <Page><Alert severity="error">{error}</Alert></Page>;
   if (!session || !stats) return <Box sx={{ height: "100%", display: "grid", placeItems: "center" }}><CircularProgress /></Box>;
   const hw = session.homework;
-  const canEdit = !!view && !view.grading && !!view.record;
+  const canEdit = !!view && !view.grading && view.job?.status !== "queued" && !!view.record;
   const busy = stats.active + stats.queued > 0;
-  const selectionIncludesGraded = session.rows.some((r) => checked.has(r.queue) && session.records[r.record]?.complete);
+  const unidentified = session.rows.filter(r => r.kind === "group" && r.queue >= 0 &&
+    !ACTIVE.has(jobs[r.queue]?.status) && jobs[r.queue]?.status !== "queued");
+  const identify = async (rowIds: string[]) => {
+    const result = await feedback.run("Queuing group identification…", () =>
+      api.identifyGroups(classId, id, session.generation, rowIds));
+    if (result?.queued === 0) feedback.toast("No reports need identification.", "info");
+  };
+  const selectionIncludesGraded = session.rows.some((r) => checked.has(r.queue) &&
+    (session.records[r.record]?.complete || (hw.groupWork && session.records[r.record]?.grades.length)));
   const pagedFiles = view ? session.files.filter((f) => f.submission === view.row.submission && (f.kind === "pdf" || f.kind === "document")) : [];
   const previewRow = previewStudent ? session.rows.find((r) => r.id === previewStudent) : undefined;
   const scores = new Map((view?.grades ?? []).map((g) => [g.index, g.score]));
@@ -224,9 +227,11 @@ export function HomeworkPage() {
           <Chip icon={<FolderOpenRounded />} label={sourceName ? `${sourceName} · ${stats.total} hand-ins` : "Choose submissions"} onClick={() => setSourceOpen(true)}
             color={session.source ? "default" : "primary"} variant={session.source ? "outlined" : "filled"} disabled={busy} />
         </Tooltip>
-        <Chip size="small" label={`${stats.done} graded`} color="success" variant="outlined" />
-        {stats.active > 0 && <Chip size="small" icon={<CircularProgress size={12} color="inherit" />} label={`${stats.active} grading`} color="primary" />}
+        <Chip size="small" label={`${stats.done} ${hw.groupWork ? (stats.done === 1 ? "group " : "groups ") : ""}graded`} color="success" variant="outlined" />
+        {stats.identifying > 0 && <Chip size="small" icon={<CircularProgress size={12} color="inherit" />} label={`${stats.identifying} identifying`} color="primary" />}
+        {stats.active > stats.identifying && <Chip size="small" icon={<CircularProgress size={12} color="inherit" />} label={`${stats.active - stats.identifying} grading`} color="primary" />}
         {stats.queued > 0 && <Chip size="small" label={`${stats.queued} queued`} />}
+        {hw.groupWork && <GroupQuestions key={session.generation} session={session} jobs={jobs} />}
         {stats.failed > 0 && <Chip size="small" label={`${stats.failed} failed`} color="error" />}
         <Box sx={{ flex: 1 }} />
         <Tooltip title="Submissions graded in parallel">
@@ -252,6 +257,15 @@ export function HomeworkPage() {
         {[1, 2, 3, 4, 6, 8, 12, 16].map((n) => <MenuItem key={n} selected={n === session.concurrency} onClick={() => setParallel(n)}>{n} at a time</MenuItem>)}
       </Menu>
       <Menu anchorEl={menu} open={!!menu} onClose={() => setMenu(null)}>
+        {hw.groupWork && <MenuItem disabled={!unidentified.length} onClick={() => {
+          setMenu(null);
+          identify(unidentified.map(r => r.id));
+        }}>
+          <ListItemIcon><GroupOutlined fontSize="small" /></ListItemIcon>Identify group members ({unidentified.length})
+        </MenuItem>}
+        {hw.groupWork && <MenuItem aria-haspopup="dialog" disabled={busy} onClick={() => { setMenu(null); setSourceOpen(true); }}>
+          <ListItemIcon><FolderOpenRounded fontSize="small" /></ListItemIcon>Group submissions and membership…
+        </MenuItem>}
         <MenuItem aria-haspopup="dialog" onClick={() => { setMenu(null); setRegrade({ indices: [], title: "Regrade every submission" }); }} disabled={busy}>
           <ListItemIcon><ReplayRounded fontSize="small" /></ListItemIcon>Regrade every submission
         </MenuItem>
@@ -262,7 +276,7 @@ export function HomeworkPage() {
       </Menu>
       {session.source && !session.prepared && stats.total > 0 && (
         <Alert severity="info" sx={{ borderRadius: 0 }} action={<Button color="inherit" size="small" onClick={() => prepare(session.source, session.reference)}>Confirm submissions</Button>}>
-          Showing files from {sourceName}. Confirm the submissions to match them to the roster before grading.
+          Showing files from {sourceName}. Confirm the submissions before grading.
         </Alert>
       )}
       <Box sx={{ flex: 1, minHeight: 0, display: "grid", gridTemplateColumns: `${sidebarWidth}px minmax(0, 1fr) ${inspectorWidth}px` }}>
@@ -272,9 +286,9 @@ export function HomeworkPage() {
             onViewGrades={(student) => { setSelected(student); setPane(0); }}
             onViewSubmission={setPreviewStudent}
             onCheck={(q, on) => setChecked((s) => { const n = new Set(s); if (on) n.add(q); else n.delete(q); return n; })}
-            onGrade={({ row, record }) => {
-              if (record?.complete) {
-                setRegrade({ indices: [row.queue], title: `Regrade ${row.name || row.displayId || "submission"}`,
+            onGrade={({ row, record, grades }, groupName) => {
+              if (record?.complete || (groupName && grades.length)) {
+                setRegrade({ indices: [row.queue], title: `Regrade ${groupName || row.name || row.displayId || "submission"}`,
                   description: hw.groupWork ? "This will regrade the shared submission for all group members." : undefined });
               } else grade([row.queue], false);
             }} onCancel={(q) => cancel([q])} />
@@ -288,7 +302,7 @@ export function HomeworkPage() {
             <Box sx={{ height: "100%", display: "grid", placeItems: "center", color: "text.secondary", textAlign: "center", p: 4 }}>
               <Box>
                 <FolderOpenRounded sx={{ fontSize: 56, opacity: 0.5 }} />
-                <Typography variant="h6" color="text.primary">No students yet</Typography>
+                <Typography variant="h6" color="text.primary">{hw.groupWork ? "No groups yet" : "No students yet"}</Typography>
                 <Typography sx={{ mt: 1 }}>Choose the submissions folder to start grading.</Typography>
                 <Button variant="contained" sx={{ mt: 2 }} onClick={() => setSourceOpen(true)}>Choose submissions…</Button>
               </Box>
@@ -305,10 +319,13 @@ export function HomeworkPage() {
             {view && pane === 0 && (
               <>
                 <Box sx={{ px: 2.5, pt: 2 }}>
-                  <Typography variant="h6" noWrap>{view.row.name}</Typography>
-                  <Typography variant="caption" color="text.secondary">{view.row.displayId}</Typography>
+                  <Typography variant="h6" noWrap>{view.row.kind === "group" ? selectedGroup?.name ?? view.row.name : view.row.name}</Typography>
+                  <Typography variant="caption" color="text.secondary" sx={{ overflowWrap: "anywhere" }}>
+                    {view.row.kind === "group" ? selectedGroup?.file : [selectedGroup?.name, view.row.displayId].filter(Boolean).join(" · ")}
+                  </Typography>
                 </Box>
                 <GradePanel session={session} view={view} canEdit={canEdit} onEditScore={setScoreQ} onViewQuestion={(index) => setQuestionView({ index })} onJump={jump} onEditMark={editMark}
+                  onIdentify={() => identify([view.row.id])} onChooseSource={() => setSourceOpen(true)}
                   onAddMark={(q) => setMarkTarget({ question: q, position: -1, original: null, file: pagedFiles[0]?.key ?? "", page: 1 })} />
               </>
             )}
@@ -317,12 +334,12 @@ export function HomeworkPage() {
         </Box>
       </Box>
 
-      <SourceDialog open={sourceOpen} session={session} onClose={() => { afterSource.current = null; setSourceOpen(false); }}
-        onSubmit={(path, reference) => {
+      <SourceDialog open={sourceOpen} session={session} grading={!!afterSource.current} onClose={() => { afterSource.current = null; setSourceOpen(false); }}
+        onSubmit={(path, reference, identify) => {
           const then = afterSource.current;
           afterSource.current = null;
           setSourceOpen(false);
-          prepare(path, reference, then ?? undefined);
+          prepare(path, reference, then ?? undefined, identify);
         }} />
       {session.match && JSON.stringify(session.match.unresolved) !== dismissedMatch && (
         <MatchDialog session={session} onClose={() => { afterMatch.current = null; setDismissedMatch(JSON.stringify(session.match!.unresolved)); }}
@@ -333,7 +350,7 @@ export function HomeworkPage() {
       )}
       {view && scoreQ !== null && (
         <ScoreDialog open title={`Q${scoreQ + 1} · ${hw.questions[scoreQ].title}`} subtitle={view.row.name}
-          score={scores.get(scoreQ) ?? 0} max={hw.questions[scoreQ].totalPoints} onClose={() => setScoreQ(null)} onSave={saveScore} />
+          score={scores.get(scoreQ)} max={hw.questions[scoreQ].totalPoints} onClose={() => setScoreQ(null)} onSave={saveScore} />
       )}
       {markTarget && <AnnotationDialog target={markTarget} session={session} pagedFiles={pagedFiles} scores={scores} onClose={() => setMarkTarget(null)}
         onSave={(q, a, adjust) => saveMark(q, a, adjust)} onDelete={(adjust) => saveMark(markTarget.question!, null, adjust)} />}

@@ -47,18 +47,18 @@ func (g *generation) close() {
 
 // App manages database activation, authentication, and routing for the local service.
 type App struct {
-	desktopToken   string
-	relaunch       bool
-	ctx            context.Context
-	opts           web.Options
-	dir, origin    string
-	auth           *passkey.Broker
-	ui, containers http.Handler
-	access         sync.RWMutex // Every web or MCP write takes a read lease.
-	active         *generation
-	mcp            *gradebookmcp.Service
-	mu             sync.RWMutex // Status remains readable during a slow activation.
-	state          State
+	desktopToken           string
+	relaunch               bool
+	ctx                    context.Context
+	opts                   web.Options
+	dir, origin            string
+	auth                   *passkey.Broker
+	ui, containers, agents http.Handler
+	access                 sync.RWMutex // Every web or MCP write takes a read lease.
+	active                 *generation
+	mcp                    *gradebookmcp.Service
+	mu                     sync.RWMutex // Status remains readable during a slow activation.
+	state                  State
 }
 
 // State is the database status exposed to clients.
@@ -89,6 +89,7 @@ func New(ctx context.Context, opts web.Options, dir, origin, desktopToken string
 	}
 	a := &App{desktopToken: desktopToken, ctx: ctx, opts: opts, dir: dir, origin: origin, auth: b, ui: web.UIHandler(opts.UI)}
 	a.containers = web.ContainerHandler(opts.Sandboxes, func() bool { return a.snapshot().State == "Ready" })
+	a.agents = web.AgentHandler(opts.Runtimes)
 	a.state.State = "Setup required"
 	a.state.Generation = rand.Text()
 	if locked, _, err := b.Status(); locked || err != nil {
@@ -203,6 +204,12 @@ func (a *App) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		a.containers.ServeHTTP(w, r)
+	case p == "/api/agents" || strings.HasPrefix(p, "/api/agents/") || p == "/api/acp" || strings.HasPrefix(p, "/api/acp/"):
+		if !a.auth.Valid(r) {
+			failure(w, 403, "open a local administrative session")
+			return
+		}
+		a.agents.ServeHTTP(w, r)
 	case p == "/api/database" || strings.HasPrefix(p, "/api/database/"):
 		if !a.auth.Valid(r) {
 			failure(w, 403, "open a local administrative session")

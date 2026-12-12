@@ -27,6 +27,8 @@ export function useHomeworkSession(classId: number, id: string) {
       if (generation.current !== next.generation) {
         generation.current = next.generation;
         setJobs({});
+      } else if (next.groups) {
+        setJobs(prev => Object.fromEntries(next.submissions.filter(s => prev[s.index]).map(s => [s.index, prev[s.index]])));
       }
       setSession(next);
       setError("");

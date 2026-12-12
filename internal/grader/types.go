@@ -10,6 +10,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
 )
 
 // Homework defines the rubric and gradebook identity of an assignment.
@@ -92,7 +94,8 @@ type Submission struct {
 	Student         Student
 	Path            string // First upload, also used by single-file callers.
 	AdditionalPaths []string
-	CanvasLate      bool // The current submission has a Canvas late upload.
+	ContentIDs      map[string]string `json:"-"` // Fingerprints of locally discovered group uploads.
+	CanvasLate      bool              // The current submission has a Canvas late upload.
 	AttemptNumber   int
 	ModifiedAt      time.Time
 	EarlierAttempts []SubmissionAttempt
@@ -257,10 +260,11 @@ type Usage struct {
 
 // Result contains the grades and feedback returned for a submission.
 type Result struct {
-	Grades   []Grade        `json:"grades"`
-	Feedback string         `json:"feedback"`
-	Usage    Usage          `json:"usage"`
-	Members  []MemberResult `json:"members,omitempty"`
+	Grades    []Grade        `json:"grades"`
+	Feedback  string         `json:"feedback"`
+	Usage     Usage          `json:"usage"`
+	GroupName string         `json:"groupName,omitempty"` // Optional evidenced team name or number.
+	Members   []MemberResult `json:"members,omitempty"`
 }
 
 // MemberResult contains the grading details specific to one group member.
@@ -282,6 +286,7 @@ type Record struct {
 	Complete        bool
 	GroupKey        string // Shared submission that supplied this grade.
 	GroupFile       string
+	GroupName       string
 	MemberEvidence  string
 }
 
@@ -342,13 +347,34 @@ func (r Result) Validate(hw Homework) error {
 		}
 		return validateGrades(hw, r.Grades)
 	}
-	if len(r.Members) == 0 || len(r.Grades) != 0 {
+	if err := r.ValidateMembership(); err != nil {
+		return err
+	}
+	for _, member := range r.Members {
+		if err := validateGrades(hw, member.Grades); err != nil {
+			return fmt.Errorf("group member %s %s: %w", member.Student.Name, member.Student.ID, err)
+		}
+	}
+	return nil
+}
+
+// ValidateMembership checks the evidence and identities shared by membership
+// discovery and group grading. Only a graded result also requires scores.
+func (r Result) ValidateMembership() error {
+	if utf8.RuneCountInString(r.GroupName) > 120 || strings.ContainsFunc(r.GroupName, unicode.IsControl) {
+		return fmt.Errorf("group name must be a single line of at most 120 characters")
+	}
+	if len(r.Members) == 0 {
+		return &GroupQuestion{Reason: "Who belongs to this team? Include the students’ full names or roster IDs."}
+	}
+	if len(r.Grades) != 0 {
 		return fmt.Errorf("group homework requires an individual result for each identified member")
 	}
 	ids := map[string]bool{}
 	for _, member := range r.Members {
 		s := member.Student
-		if strings.TrimSpace(s.Name) == "" && strings.TrimSpace(s.ID) == "" {
+		s.ID = strings.TrimSpace(s.ID)
+		if strings.TrimSpace(s.Name) == "" && s.ID == "" {
 			return fmt.Errorf("group member needs an evidenced name or student ID")
 		}
 		if s.ID != s.DisplayID() || (s.ID != "" && ids[s.ID]) {
@@ -357,9 +383,6 @@ func (r Result) Validate(hw Homework) error {
 		ids[s.ID] = true
 		if strings.TrimSpace(member.Evidence) == "" {
 			return fmt.Errorf("missing membership evidence for %s %s", s.Name, s.ID)
-		}
-		if err := validateGrades(hw, member.Grades); err != nil {
-			return fmt.Errorf("group member %s %s: %w", s.Name, s.ID, err)
 		}
 	}
 	return nil
@@ -380,4 +403,11 @@ func validateGrades(hw Homework, grades []Grade) error {
 		seen[g.Index] = true
 	}
 	return nil
+}
+
+// GroupQuestion is an actionable request for instructor input.
+type GroupQuestion struct{ Reason string }
+
+func (q *GroupQuestion) Error() string {
+	return q.Reason
 }

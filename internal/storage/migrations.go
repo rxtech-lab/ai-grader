@@ -13,7 +13,7 @@ import (
 	"github.com/sirily11/ai-grader/internal/vault"
 )
 
-const currentVersion = 4
+const currentVersion = 6
 const probeTimeout = 8 * time.Second
 
 // ProbeResult describes the database schema and any migrations needed for activation.
@@ -46,8 +46,9 @@ var legacyColumns = map[string]string{
 	"usage":             "id homework_id student_id input_tokens output_tokens cache_read_tokens cache_creation_tokens total_cost_usd model created_at",
 }
 var managedColumns = map[string]string{
-	"submission_files":   "homework_id student_id paths",
-	"gradebook_identity": "singleton id", "annotation_receipts": "operation_id fingerprint result",
+	"deleted_submissions": "id homework_id student_id name deleted_at",
+	"submission_files":    "homework_id student_id paths",
+	"gradebook_identity":  "singleton id", "annotation_receipts": "operation_id fingerprint result",
 	"workspace_specs": "workspace homework_id", "classes": "id name",
 	"class_offerings":  "class_id course_number term year display_name",
 	"student_profiles": "student_id name first_name last_name email", "deleted_students": "student_id name deleted_at",
@@ -157,7 +158,8 @@ func classify(ctx context.Context, q *queries, c catalog) (ProbeResult, error) {
 					return out, errors.New("gradebook schema is incomplete")
 				}
 			}
-			if !c.has("homeworks", "display_title is_deleted deleted_at") || !c.has("classes", "deleted_at") || !c.has("graded_questions", "pdf_annotation") {
+			if !c.has("homeworks", "display_title is_deleted deleted_at") || !c.has("classes", "deleted_at") || !c.has("graded_questions", "pdf_annotation") ||
+				!c.has("group_submission_members", "group_name") {
 				return out, errors.New("gradebook schema is incomplete")
 			}
 		}
@@ -484,6 +486,13 @@ func (s *Store) migrateOnce(ctx context.Context, create bool) (versions []int, e
 				homework_id TEXT NOT NULL REFERENCES homeworks(id) ON DELETE CASCADE,
 				student_id TEXT NOT NULL REFERENCES students(student_id) ON DELETE CASCADE,
 				paths TEXT NOT NULL, PRIMARY KEY (homework_id,student_id))`}}
+		case 5:
+			statements = []migrationStatement{{sql: `CREATE TABLE deleted_submissions (
+				id TEXT PRIMARY KEY, homework_id TEXT NOT NULL REFERENCES homeworks(id) ON DELETE CASCADE,
+				student_id TEXT NOT NULL, name TEXT NOT NULL, deleted_at BIGINT NOT NULL,
+				UNIQUE(homework_id,student_id))`}}
+		case 6:
+			statements = []migrationStatement{{sql: `ALTER TABLE group_submission_members ADD COLUMN group_name TEXT NOT NULL DEFAULT ''`}}
 		}
 		statements = append(statements, migrationStatement{
 			sql:  "INSERT INTO grader_migrations(version,applied_at) VALUES(?,?)",

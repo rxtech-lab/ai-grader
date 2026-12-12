@@ -180,7 +180,7 @@ func (s *Service) serve(w http.ResponseWriter, r *http.Request) {
 }
 
 func handler(db *storage.Store, workspace string) http.Handler {
-	server := newServer(db, workspace)
+	server := newServer(db, workspace, db.UpdateHomework)
 	transport := mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return server }, &mcp.StreamableHTTPOptions{
 		JSONResponse: true, SessionTimeout: 10 * time.Minute,
 	})

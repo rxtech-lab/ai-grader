@@ -29,6 +29,9 @@ final class Workspace: ObservableObject {
   @Published var sheet: Editor?
   /// Models each agent offers, keyed by agent ("" is the grading provider).
   @Published var modelCatalog: [String: [ModelOption]] = [:]
+  /// Installed ACP clients available for grading and assistant chat.
+  @Published var acpClients: [ACPClientSummary] = []
+  private(set) var assistant = AssistantSession()
   private var service: Service?
   private var startup: Task<Void, Never>?
   private var subscription: Task<Void, Never>?
@@ -42,13 +45,6 @@ final class Workspace: ObservableObject {
   var generation: String { state?.generation ?? "" }
   var displayKey: HomeworkDisplayKey { HomeworkDisplayKey(book: book, route: activeRoute) }
   var displayTotal: Double? { displayTotals[displayKey] }
-  var journal: Journal {
-    let url =
-      options.directory.map { URL(fileURLWithPath: $0) }
-      ?? FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-      .appendingPathComponent("AI Grader")
-    return Journal(support: url)
-  }
   weak var window: NSWindow?
   var openWorkspace: (() -> Void)?
   private func showWorkspace() {
@@ -66,6 +62,7 @@ final class Workspace: ObservableObject {
     if !window.isVisible { openWorkspace?() }
   }
   func stop() {
+    assistant = AssistantSession()
     startup?.cancel()
     cancelUnlock()
     leaveHomework()
@@ -74,6 +71,7 @@ final class Workspace: ObservableObject {
     let old = client
     client = nil
     modelCatalog = [:]
+    acpClients = []
     Task { await old?.close() }
   }
   func start() {
@@ -124,6 +122,7 @@ final class Workspace: ObservableObject {
     guard let client else { return }
     let next: DatabaseState = try await client.get("/api/database")
     if next.generation != generation {
+      assistant = AssistantSession()
       leaveHomework()
       courses = []
       course = nil
@@ -141,6 +140,16 @@ final class Workspace: ObservableObject {
             "Pending annotation for \(pending.edit.studentId): \(error.localizedDescription)"
         }
       }
+      await refreshAgentCatalog()
+    }
+  }
+  func refreshAgentCatalog() async {
+    guard let client, state?.state == "Ready" else { return }
+    struct SettingsAgents: Decodable {
+      let acpClients: [ACPClientSummary]?
+    }
+    if let payload: SettingsAgents = try? await client.get("/api/settings", generation: generation) {
+      acpClients = payload.acpClients ?? []
     }
   }
   func selectCourse(_ id: Int?) {
@@ -198,6 +207,9 @@ final class Workspace: ObservableObject {
     )
     try await refreshDatabase()
   }
+}
+
+extension Workspace {
   func action(
     _ path: String, values: [String: Any] = [:], method: String = "POST", delete: Bool = false
   ) async throws {
@@ -243,10 +255,22 @@ final class Workspace: ObservableObject {
   func loadModels(_ agent: String, reload: Bool = false) async throws -> [ModelOption] {
     if !reload, let cached = modelCatalog[agent], !cached.isEmpty { return cached }
     guard let client else { throw GraderError("Start the service.") }
-    let query = agent.isEmpty ? "" : "?agent=\(agent)"
+    let encoded = agent.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? agent
+    let query = agent.isEmpty ? "" : "?agent=\(encoded)"
     let models: [ModelOption] = try await client.get("/api/models" + query, generation: generation)
     modelCatalog[agent] = models
     return models
+  }
+  func identifyGroupMembers(_ reports: [Row]) {
+    guard let snapshot = review.session, !reports.isEmpty else { return }
+    let route = activeRoute
+    let gen = generation
+    perform("Queuing group identification…") { [self] in
+      guard generation == gen, activeRoute == route else { return }
+      try await action(
+        route + "/identify-groups",
+        values: ["homeworkGeneration": snapshot.generation, "rowIds": reports.map(\.id)])
+    }
   }
   func grade() {
     guard let row = review.current, row.queue >= 0 else { return }
@@ -255,6 +279,12 @@ final class Workspace: ObservableObject {
 }
 
 extension Workspace {
+  var supportDirectory: URL {
+    options.directory.map { URL(fileURLWithPath: $0) }
+      ?? FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+      .appendingPathComponent("AI Grader")
+  }
+  var journal: Journal { Journal(support: supportDirectory) }
   func leaveHomework() {
     page = UUID()
     subscription?.cancel()

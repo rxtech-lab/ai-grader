@@ -3,7 +3,38 @@ import XCTest
 @testable import GraderKit
 
 final class AssistantTests: XCTestCase {
-  private func report(_ rows: [(name: String, score: String, max: Int)]) throws -> MarksReport {
+  @MainActor
+  func testLocalFilesAreSnapshotsAndOnlyNamesAreSaved() async throws {
+    let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: dir) }
+    let file = dir.appendingPathComponent("team.csv")
+    let data = Data("group,id\n7,0042".utf8)
+    try data.write(to: file)
+    let chat = AssistantSession()
+    try chat.restore(book: "test", support: dir)
+    chat.attachments = try await ChatAttachment.adding([file], to: [])
+    try Data("changed".utf8).write(to: file)
+    XCTAssertEqual(chat.attachments.first?.payload, ["name": "team.csv", "data": data.base64EncodedString()])
+    var entry = ChatEntry(role: "user", text: "Update group 7")
+    entry.fileNames = chat.attachments.map(\.name)
+    chat.messages = [entry]
+    try chat.save()
+    let restored = AssistantSession()
+    try restored.restore(book: "test", support: dir)
+    XCTAssertEqual(restored.messages.first?.fileNames, ["team.csv"])
+    XCTAssertTrue(restored.attachments.isEmpty)
+    try chat.newChat()
+    XCTAssertTrue(chat.attachments.isEmpty)
+  }
+
+  private struct ReportRow {
+    let name: String
+    let score: String
+    let max: Int
+  }
+
+  private func report(_ rows: [ReportRow]) throws -> MarksReport {
     let entries = rows.enumerated().map { index, row in
       """
       {"class":{"id":1,"name":"Spring","label":"Spring"},
@@ -17,25 +48,30 @@ final class AssistantTests: XCTestCase {
   }
 
   func testMarksSummaryIgnoresUngradedRows() throws {
-    let marks = try report([("Ada", "30", 30), ("Bo", "15", 30), ("Cy", "null", 30)])
+    let marks = try report([
+      .init(name: "Ada", score: "30", max: 30),
+      .init(name: "Bo", score: "15", max: 30),
+      .init(name: "Cy", score: "null", max: 30)
+    ])
     let summary = try XCTUnwrap(marks.summary)
     XCTAssertEqual(summary.scored, 2)
     XCTAssertEqual(summary.fullMarks, 1)
     XCTAssertEqual(summary.average, 22.5.markText)
     XCTAssertEqual(summary.lowest, "15")
     XCTAssertTrue(summary.varies)
-    XCTAssertEqual(try report([("Ada", "30", 30), ("Bo", "30", 30)]).summary?.varies, false)
+    let tied = try report([.init(name: "Ada", score: "30", max: 30), .init(name: "Bo", score: "30", max: 30)])
+    XCTAssertEqual(tied.summary?.varies, false)
     XCTAssertEqual(marks.rows[2].status, "Ungraded")
     XCTAssertLessThan(marks.rows[2].rank, 0)
     XCTAssertEqual(marks.matching(" ada ").map(\.name), ["Ada"])
   }
 
   func testMarksSummaryUsesPercentagesAcrossMaximums() throws {
-    let marks = try report([("Ada", "30", 30), ("Bo", "5", 10)])
+    let marks = try report([.init(name: "Ada", score: "30", max: 30), .init(name: "Bo", score: "5", max: 10)])
     XCTAssertEqual(marks.summary?.average, 0.75.formatted(.percent))
     XCTAssertEqual(marks.subtitle(), "2 students · 2 homework assignments")
     XCTAssertEqual(marks.subtitle(withCourse: true), "2 students · 2 homework assignments · Spring")
-    XCTAssertNil(try report([("Ada", "null", 30)]).summary)
+    XCTAssertNil(try report([.init(name: "Ada", score: "null", max: 30)]).summary)
   }
 
   func testMarkdownBlocks() {
@@ -75,5 +111,65 @@ final class AssistantTests: XCTestCase {
     let blocks = MarkdownBlock.parse("Here:\n\n```\na,b\nc")
     XCTAssertEqual(blocks.map(\.kind), [.paragraph, .code])
     XCTAssertEqual(String(blocks[1].text.characters), "a,b\nc")
+  }
+}
+
+extension AssistantTests {
+  func testOverlappingToolCallsUpdateInPlace() throws {
+    var reply = ChatEntry(role: "assistant", text: "")
+    func send(_ json: String) throws {
+      reply.receive(try JSONDecoder().decode(ChatEvent.self, from: Data(json.utf8)))
+    }
+    try send(#"{"type":"tool","itemId":"a","text":"Read marks","status":"running"}"#)
+    try send(#"{"type":"delta","text":"Found "}"#)
+    try send(#"{"type":"tool","itemId":"b","text":"Read marks","status":"running"}"#)
+    try send(#"{"type":"tool","itemId":"b","status":"failed"}"#)
+    try send(#"{"type":"tool","itemId":"a","status":"succeeded"}"#)
+    try send(#"{"type":"tool","itemId":"c","text":"Export","status":"running"}"#)
+    try send(#"{"type":"done","text":"Found two."}"#)
+    reply.finish()
+    XCTAssertEqual(reply.text, "Found two.")
+    XCTAssertEqual(reply.tools.map(\.id), ["a", "b", "c"])
+    XCTAssertEqual(reply.tools.map(\.status), [.succeeded, .failed, .interrupted])
+    XCTAssertEqual(reply.tools.first?.label, "Read marks")
+  }
+
+  @MainActor
+  func testRestoreAndNewChatAreScopedToGradebook() throws {
+    let support = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: support) }
+    let session = AssistantSession()
+    try session.restore(book: "one", support: support)
+    session.agent = "claude"
+    session.modelName = "custom"
+    let table = try MarksTable(
+      title: "Spring", plan: ["classIds": [1]],
+      data: Data(#"{"report":{"rows":[],"rosterOnly":true},"files":{"csv":"QQ=="}}"#.utf8))
+    var reply = ChatEntry(role: "assistant", text: "Here.", tables: [table])
+    reply.receive(ChatEvent(type: "tool", text: "Read marks", itemId: "a", status: "succeeded", error: nil))
+    session.messages = [ChatEntry(role: "user", text: "Marks?"), reply]
+    try session.save()
+    let other = AssistantSession()
+    try other.restore(book: "two", support: support)
+    XCTAssertTrue(other.messages.isEmpty)
+    let reopened = AssistantSession()
+    try reopened.restore(book: "one", support: support)
+    XCTAssertEqual(reopened.messages.map(\.text), ["Marks?", "Here."])
+    XCTAssertEqual(reopened.messages.last?.tools, reply.tools)
+    XCTAssertEqual(reopened.messages.last?.tables.first?.files["csv"], Data("A".utf8))
+    XCTAssertEqual(reopened.plan?["classIds"] as? [Int], [1])
+    XCTAssertEqual(reopened.agent, "claude")
+    XCTAssertEqual(reopened.modelName, "custom")
+    reopened.draft = "Next"
+    reopened.streaming = true
+    try reopened.newChat()
+    XCTAssertEqual(reopened.messages.count, 2)
+    reopened.streaming = false
+    try reopened.newChat()
+    XCTAssertTrue(reopened.draft.isEmpty)
+    XCTAssertNil(reopened.plan)
+    let fresh = AssistantSession()
+    try fresh.restore(book: "one", support: support)
+    XCTAssertTrue(fresh.messages.isEmpty)
   }
 }

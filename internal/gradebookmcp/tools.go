@@ -10,6 +10,7 @@ import (
 
 	"github.com/google/jsonschema-go/jsonschema"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
+	"github.com/sirily11/ai-grader/internal/agent"
 	"github.com/sirily11/ai-grader/internal/confirmation"
 	"github.com/sirily11/ai-grader/internal/grader"
 	"github.com/sirily11/ai-grader/internal/roster"
@@ -118,11 +119,11 @@ func rubricSchema[T any]() *jsonschema.Schema {
 	return root
 }
 
-func newServer(db *storage.Store, workspace string) *mcp.Server {
+func newServer(db *storage.Store, workspace string, update HomeworkUpdater) *mcp.Server {
 	s := mcp.NewServer(&mcp.Implementation{Name: "grader", Version: "1.0.0"}, nil)
 	tokens := new(confirmation.Deletions)
 	registerClasses(s, db, tokens)
-	registerHomeworks(s, db, workspace, tokens)
+	registerHomeworks(s, db, workspace, tokens, update)
 	type recycledItems struct {
 		Items []storage.RecycledItem `json:"items"`
 	}
@@ -214,7 +215,7 @@ func registerClasses(s *mcp.Server, db *storage.Store, tokens *confirmation.Dele
 		})
 }
 
-func registerHomeworks(s *mcp.Server, db *storage.Store, workspace string, tokens *confirmation.Deletions) {
+func registerHomeworks(s *mcp.Server, db *storage.Store, workspace string, tokens *confirmation.Deletions, update HomeworkUpdater) {
 	type listInput struct {
 		ClassID *int64 `json:"classId,omitempty" jsonschema:"Omit for all classes, use 0 for legacy homework"`
 	}
@@ -263,7 +264,7 @@ func registerHomeworks(s *mcp.Server, db *storage.Store, workspace string, token
 			}
 			return homeworkDetails(hw), db.CreateHomework(ctx, hw, workspace)
 		})
-	registerTool(s, &mcp.Tool{Name: "update_homework", Description: "Save a complete revised rubric. Changes to already-graded questions that would invalidate saved grades are rejected.", InputSchema: rubricSchema[updateInput]()}, false, true,
+	registerTool(s, &mcp.Tool{Name: agent.UpdateHomeworkToolName, Description: "Save a complete revised rubric from get_homework. Use question answer fields for grading criteria and deductions. Changes that would invalidate saved grades are rejected.", InputSchema: rubricSchema[updateInput]()}, false, true,
 		func(ctx context.Context, in updateInput) (homeworkInfo, error) {
 			current, err := db.Homework(ctx, in.ClassID, in.HomeworkID)
 			if err != nil {
@@ -275,7 +276,7 @@ func registerHomeworks(s *mcp.Server, db *storage.Store, workspace string, token
 			if err != nil {
 				return homeworkInfo{}, err
 			}
-			return homeworkDetails(revised), db.UpdateHomework(ctx, current, revised)
+			return homeworkDetails(revised), update(ctx, current, revised)
 		})
 	addTool(s, "rename_homework", "Change the display name of a homework in the gradebook.", false, true,
 		func(ctx context.Context, in renameInput) (homeworkInfo, error) {

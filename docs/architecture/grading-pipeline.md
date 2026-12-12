@@ -24,7 +24,22 @@ students and their top-level question rows in the database. For individual
 homework, uploads with the same student ID form one submission. For group
 homework, team-named files are independent hand-ins. Multiple files from
 the same recognized class account and filename prefix travel together. Group
-members enter the gradebook when the shared turn identifies them. The Codex adapter prepares every file
+members enter the gradebook when the shared turn identifies them. A group
+session returns one entry per submission key, each with the IDs of its
+selectable rows. An unresolved report has one placeholder until the agent
+identifies its members. Team names and filename labels are for display only.
+
+The homework endpoint `POST /identify-groups` accepts `homeworkGeneration`
+and a nonempty list of placeholder `rowIds`. It queues only unresolved
+reports without an active job and leaves the source and grading queue intact.
+Setting `identifyGroups: true` on import can also refresh ungraded teams.
+Both actions run a membership-only turn using the report and optional
+team reference, without grading tools or an execution container. The store
+creates ungraded question rows for the identified members. Both scheduling
+and saving check for existing marks so a membership refresh cannot remove
+a student's score. Later grading checks the saved team against the evidence.
+
+The Codex adapter prepares every file
 in that submission in a temporary directory before starting the grading turn.
 Each upload is labeled and the input limits apply across the group. Text and source become inline inputs.
 Images and ordered PDF page renders become image inputs. Supported archive

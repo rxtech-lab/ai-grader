@@ -500,7 +500,27 @@ internal sealed partial class MainWindow
             new ScrollViewer { Content = p }
         );
         JsonElement? preview = null;
-        var agent = Options(p, "Agent", ["codex", "claude"]);
+        var agentChoices = new List<string> { "codex", "claude" };
+        try
+        {
+            var cfg = await api!.SendAsync<JsonElement>("/api/settings", generation: gen);
+            if (
+                cfg.TryGetProperty("acpClients", out var acp)
+                && acp.ValueKind == JsonValueKind.Array
+            )
+            {
+                foreach (var c in acp.EnumerateArray())
+                {
+                    if (
+                        c.TryGetProperty("agentKey", out var k)
+                        && k.GetString() is { Length: > 0 } key
+                    )
+                        agentChoices.Add(key);
+                }
+            }
+        }
+        catch { }
+        var agent = Options(p, "Agent", [.. agentChoices]);
         var model = Field(p, "Model (optional)");
         var transcript = Label("");
         p.Children.Add(transcript);

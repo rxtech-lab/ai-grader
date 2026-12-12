@@ -25,7 +25,7 @@ An explicit `--db PATH` opens a local SQLite file for a CLI session. Tests can u
 | `homework_feedback` | `id`, `homework_id`, `student_id`, `feedback` | Overall feedback, unique per student and homework |
 | `contracts` | `id`, `graded_question_id`, `address`, `abi` | Contract records retained for compatibility with existing gradebooks |
 | `usage` | `id`, `homework_id`, `student_id`, token counts, `total_cost_usd`, `model` | Usage for the saved run, unique per student and homework |
-| `group_submission_members` | Homework ID, student ID, submission key, filename, evidence | Links each individual grade to its shared hand-in and records how the agent identified the member. One credited member holds usage for the shared turn. |
+| `group_submission_members` | Homework ID, student ID, submission key, filename, group name, evidence | Links each member to the shared hand-in before or after grading and records how the agent identified them. One credited member holds usage for the shared turn. |
 | `classes`, `class_members` | Class ID, member position, official name and optional student ID | Reusable CSV rosters in import order |
 | `class_offerings` | Class ID, course number, term, year | One roster per course number, term, and year |
 | `homework_classes`, `homework_roster_matches` | Homework ID, class ID, submission student ID, member position | Class selection and one-to-one matches for a homework. Grades keep their original student keys. |

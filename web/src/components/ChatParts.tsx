@@ -34,12 +34,14 @@ export function Bubble({ role, children, markdown, name }: { role: "user" | "ass
   );
 }
 
-export function Composer({ value, onChange, onSend, onStop, busy, picker, placeholder }: {
+export function Composer({ value, onChange, onSend, onStop, busy, picker, placeholder, attachButton, attachments }: {
+  attachButton?: ReactNode; attachments?: ReactNode;
   value: string; onChange: (v: string) => void; onSend: () => void; onStop?: () => void; busy: boolean;
   picker: ReturnType<typeof useChatSelection>; placeholder: string;
 }) {
   const ref = useRef<HTMLTextAreaElement>(null);
   const composer = useRef<HTMLDivElement>(null);
+  const canSend = !busy && picker.available && (!!value.trim() || !!attachments);
   useEffect(() => { ref.current?.focus({ preventScroll: true }); }, []);
   useEffect(() => {
     if (!busy && (document.activeElement === document.body || composer.current?.contains(document.activeElement))) {
@@ -49,15 +51,17 @@ export function Composer({ value, onChange, onSend, onStop, busy, picker, placeh
   return (
     <Paper ref={composer} variant="outlined" role="group" aria-label="Message composer" sx={{ p: 1, borderRadius: "20px",
       "&:focus-within": { borderColor: (t) => alpha(t.palette.primary.main, 0.65) } }}>
+      {attachments}
       <TextField inputRef={ref} fullWidth multiline maxRows={8} variant="standard" placeholder={placeholder} value={value} onChange={(e) => onChange(e.target.value)}
         slotProps={{ htmlInput: { "aria-label": placeholder }, input: { disableUnderline: true, sx: { px: 1, pt: 0.75, pb: 1, fontSize: 15 } } }}
-        onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); if (!busy && picker.available && value.trim()) onSend(); } }} />
+        onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); if (canSend) onSend(); } }} />
       <Box sx={{ display: "flex", gap: 0.75, alignItems: "center", justifyContent: "flex-end" }}>
+        {attachButton}
         <ChatModelPicker picker={picker} disabled={busy} />
         {busy && onStop ? (
           <IconButton size="small" aria-label="Stop response" color="error" onClick={onStop}><StopRounded /></IconButton>
         ) : (
-          <IconButton size="small" aria-label="Send message" disabled={busy || !picker.available || !value.trim()} onClick={onSend}
+          <IconButton size="small" aria-label="Send message" disabled={!canSend} onClick={onSend}
             sx={{ bgcolor: "primary.main", color: "primary.contrastText", "&:hover": { bgcolor: "primary.dark" }, "&.Mui-disabled": { bgcolor: "action.disabledBackground" } }}>
             <ArrowUpwardRounded />
           </IconButton>
