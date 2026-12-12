@@ -35,13 +35,20 @@ jobs:
           ref: refs/tags/${{ env.TAG }}
           fetch-depth: 0
           persist-credentials: false
-      - name: Check tagged private source, public Pages endpoint and current stable version
+      # A retry from main uses current preflight rules with the original tagged source.
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ github.workflow_sha }}
+          path: .release-workflow
+          persist-credentials: false
+      - name: Check tagged source, public Pages endpoint and current stable version
         id: metadata
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           python3 scripts/release/release.py record --tag "$TAG" --record "$RUNNER_TEMP/record.json"
-          mode=$(python3 scripts/release/release.py preflight --record "$RUNNER_TEMP/record.json")
+          mode=$(python3 .release-workflow/scripts/release/release.py preflight \
+            --record "$RUNNER_TEMP/record.json" --trust-key macos/SparklePublicKey.txt)
           {
             echo "mode=$mode"
             echo "image=ghcr.io/${GITHUB_REPOSITORY,,}/runner"
@@ -97,6 +104,12 @@ jobs:
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
           SPARKLE_KEY: ${{ secrets.SPARKLE_KEY }}
         run: scripts/release/sign-and-package.sh
+      - uses: actions/checkout@v6
+        if: needs.prepare.outputs.mode == 'stage'
+        with:
+          ref: ${{ github.workflow_sha }}
+          path: .release-workflow
+          persist-credentials: false
       - name: Upload exact-tag release assets
         if: needs.prepare.outputs.mode == 'stage'
         env:
@@ -104,7 +117,9 @@ jobs:
           BUILD_RECORD: ${{ runner.temp }}/record.json
           OUTPUT: ${{ runner.temp }}/dist
         run: |
-          test "$(python3 scripts/release/release.py preflight --record "$BUILD_RECORD")" = stage
+          mode=$(python3 .release-workflow/scripts/release/release.py preflight \
+            --record "$BUILD_RECORD" --trust-key macos/SparklePublicKey.txt)
+          test "$mode" = stage
           scripts/release/stage-assets.sh
   stage-image:
     needs: prepare
