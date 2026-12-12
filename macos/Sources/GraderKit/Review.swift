@@ -89,6 +89,7 @@ package struct LogLine: Decodable {
   package let kind, text: String
   /// Tool lines only: running, succeeded, failed, or canceled.
   package var status: String?
+  package var toolError: String?
 }
 package struct Job: Decodable {
   package var issue: String?

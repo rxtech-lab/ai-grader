@@ -131,11 +131,12 @@ func (s *session) reply(m rpcMessage) error {
 		}
 		output, err = tool.call(s.ctx, p.Arguments)
 		if live && s.ctx.Err() == nil {
-			status := "succeeded"
+			event := Event{Kind: EventTool, ItemID: id, Text: tool.label, ToolStatus: "succeeded"}
 			if err != nil {
-				status = "failed"
+				event.ToolStatus = "failed"
+				event.ToolError = err.Error()
 			}
-			s.emit(Event{Kind: EventTool, ItemID: id, Text: tool.label, ToolStatus: status})
+			s.emit(event)
 		}
 	}
 	if err != nil {

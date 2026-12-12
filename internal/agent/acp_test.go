@@ -353,6 +353,28 @@ func TestACPRegistryInstallAuthUpdateAndRun(t *testing.T) {
 	}
 }
 
+func TestACPFailedToolReportsTextFromUpdates(t *testing.T) {
+	var events []Event
+	conn := acpConn{activeTool: map[string]acpActivityTool{}, events: func(event Event) error {
+		events = append(events, event)
+		return nil
+	}}
+	for _, update := range []string{
+		`{"sessionUpdate":"tool_call","toolCallId":"x","title":"Reading repository","status":"in_progress"}`,
+		`{"sessionUpdate":"tool_call_update","toolCallId":"x","content":[{"type":"content","content":{"type":"text","text":"GitHub returned 403 Forbidden"}}]}`,
+		`{"sessionUpdate":"tool_call_update","toolCallId":"x","status":"failed"}`,
+	} {
+		if err := conn.handleUpdate([]byte(`{"update":` + update + `}`)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if len(events) != 3 || events[1].ToolStatus != "running" || events[1].ToolError != "" ||
+		events[2].ToolStatus != "failed" || events[2].ItemID != "x" ||
+		events[2].ToolError != "GitHub returned 403 Forbidden" {
+		t.Fatalf("tool events %+v", events)
+	}
+}
+
 func TestVersionAndPathHelpers(t *testing.T) {
 	if !isNewerVersion("1.0.0", "1.2.0") {
 		t.Fatal("expected 1.2.0 > 1.0.0")
