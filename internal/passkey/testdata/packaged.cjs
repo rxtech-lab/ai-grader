@@ -61,7 +61,7 @@ async function setQueueFilter(name) {
   }
   await until(()=>{
     if(accessibility("value","Queue filter")===name)return true;
-    if(accessibility("click-menu-item",name)!=="true")ax("Queue filter",true);
+    if(!ax(name,true))ax("Queue filter",true);
     return false;
   },"queue filter set to "+name);
 }

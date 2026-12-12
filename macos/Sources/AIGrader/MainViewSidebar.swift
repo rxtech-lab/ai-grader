@@ -198,10 +198,20 @@ extension MainView {
   private var queueFilterMenu: some View {
     let filter = model.review.filter
     return Menu {
-      Picker("Show", selection: $model.review.filter) {
-        ForEach(QueueFilter.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+      Section("Show") {
+        ForEach(QueueFilter.allCases, id: \.self) { option in
+          Button {
+            model.review.filter = option
+          } label: {
+            if option == filter {
+              Label(option.rawValue, systemImage: "checkmark")
+            } else {
+              Text(option.rawValue)
+            }
+          }
+          .accessibilityAddTraits(option == filter ? .isSelected : [])
+        }
       }
-      .pickerStyle(.inline)
     } label: {
       Label(
         "Filter",
