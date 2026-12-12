@@ -9,6 +9,8 @@ import ScheduleRounded from "@mui/icons-material/ScheduleRounded";
 import PlayArrowRounded from "@mui/icons-material/PlayArrowRounded";
 import ReplayRounded from "@mui/icons-material/ReplayRounded";
 import StopRounded from "@mui/icons-material/StopRounded";
+import EditRounded from "@mui/icons-material/EditRounded";
+import { EditStudentDialog, useDeleteStudent } from "../components/StudentDialogs";
 import MoreVertRounded from "@mui/icons-material/MoreVertRounded";
 import FactCheckOutlined from "@mui/icons-material/FactCheckOutlined";
 import VisibilityOutlined from "@mui/icons-material/VisibilityOutlined";
@@ -17,7 +19,8 @@ import ExpandMoreRounded from "@mui/icons-material/ExpandMoreRounded";
 import ChevronRightRounded from "@mui/icons-material/ChevronRightRounded";
 import CheckCircleRounded from "@mui/icons-material/CheckCircleRounded";
 import { AnimatePresence, motion } from "motion/react";
-import type { HomeworkSession, Job } from "../api/types";
+import { RenameGroupDialog } from "./RenameGroupDialog";
+import type { HomeworkSession, Job, Student, SubmissionGroup } from "../api/types";
 import { SearchField, fmt, scoreColor } from "../components/common";
 import { scoreOf, viewRow, type RowView } from "./useHomeworkSession";
 import { reviewQueue, type QueueEntry, type Filter } from "./groups";
@@ -29,6 +32,9 @@ export function StudentQueue({ session, jobs, selected, onSelect, onViewGrades, 
   onViewSubmission: (id: string) => void;
   checked: Set<number>; onCheck: (queue: number, on: boolean) => void; onGrade: (view: RowView, groupName?: string) => void; onCancel: (queue: number) => void;
 }) {
+  const removeStudent = useDeleteStudent(session.class?.id);
+  const [rename, setRename] = useState<{ group: SubmissionGroup; generation: number } | null>(null);
+  const [editing, setEditing] = useState<Student | null>(null);
   const [attempt, setAttempt] = useState<{ id: string; title: string } | null>(null);
   const [query, setQuery] = useState("");
   const [filter, setFilter] = useState<Filter>("all");
@@ -117,6 +123,9 @@ export function StudentQueue({ session, jobs, selected, onSelect, onViewGrades, 
         {shown.length === 0 && <Typography color="text.secondary" sx={{ p: 3, textAlign: "center" }}>{grouped ? "No groups." : "No students."}</Typography>}
       </Box>
       <ContainerLogDialog attempt={attempt} onClose={() => setAttempt(null)} />
+      {session.class && <EditStudentDialog classId={session.class.id} student={editing}
+        onClose={() => setEditing(null)} onSaved={() => setEditing(null)} />}
+      {rename && <RenameGroupDialog homework={session.homework} {...rename} onClose={() => setRename(null)} />}
       {target && (
         <Menu anchorEl={anchor} anchorReference={position ? "anchorPosition" : "anchorEl"} anchorPosition={position}
           open onClose={close} slotProps={{ list: { "aria-label": `Actions for ${targetGroup ? targetGroup.name : target.row.name}` } }}>
@@ -132,17 +141,35 @@ export function StudentQueue({ session, jobs, selected, onSelect, onViewGrades, 
               {regrade ? "Regrade" : "Grade"}{targetGroup && " group"}
             </MenuItem>
           ))}
+          {targetGroup && (
+            <MenuItem aria-haspopup="dialog" onClick={() => { close(); setRename({ group: targetGroup, generation: session.generation }); }}>
+              <ListItemIcon><EditRounded fontSize="small" /></ListItemIcon>Rename group
+            </MenuItem>
+          )}
           {targetGroup ? (
             <MenuItem onClick={() => { close(); onViewGrades(target.row.id); setExpanded({ ...expanded, [targetGroup.id]: true }); }}>
               <ListItemIcon><VisibilityOutlined fontSize="small" /></ListItemIcon>View shared submission
             </MenuItem>
           ) : [
+            session.class && target.row.rosterStudent && (
+              <MenuItem key="edit" aria-haspopup="dialog" onClick={() => { close(); setEditing(target.row.rosterStudent!); }}>
+                <ListItemIcon><EditRounded fontSize="small" /></ListItemIcon>Edit student
+              </MenuItem>
+            ),
             <MenuItem key="submissions" aria-haspopup="dialog" disabled={target.row.kind === "roster" || target.row.kind === "group"} onClick={() => { close(); onViewSubmission(target.row.id); }}>
               <ListItemIcon><VisibilityOutlined fontSize="small" /></ListItemIcon>View submissions
             </MenuItem>,
             <MenuItem key="grades" onClick={() => { close(); onViewGrades(target.row.id); }}>
               <ListItemIcon><FactCheckOutlined fontSize="small" /></ListItemIcon>View grades
             </MenuItem>,
+            session.class && target.row.rosterStudent && (
+              <MenuItem key="remove" aria-haspopup="dialog" sx={{ color: "error.main" }} onClick={() => {
+                close();
+                void removeStudent(target.row.rosterStudent!);
+              }}>
+                <ListItemIcon><PersonOffRounded color="error" fontSize="small" /></ListItemIcon>Remove student from class
+              </MenuItem>
+            ),
           ]}
         </Menu>
       )}

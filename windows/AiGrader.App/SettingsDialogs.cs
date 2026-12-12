@@ -10,7 +10,13 @@ internal sealed partial class MainWindow
         var items = await api!.SendAsync<JsonElement[]>("/api/recycle-bin", generation: Gen);
         var list = new ListView
         {
-            ItemsSource = items.Select(i => i.GetProperty("name").GetString()).ToArray(),
+            ItemsSource = items
+                .Select(i =>
+                    i.GetProperty("kind").GetString() == "enrollment"
+                        ? $"{i.GetProperty("name")} · Enrollment · {i.GetProperty("parent")}"
+                        : i.GetProperty("name").GetString()
+                )
+                .ToArray(),
         };
         var d = Dialog("Recycle Bin", list);
         d.PrimaryButtonText = "Restore";

@@ -153,7 +153,7 @@ extension EditorView {
         let person = filteredPeople[index]
         let display = person["name"] as? String ?? ""
         Button {
-          editingStudent = StudentEdit(values: person)
+          editingStudent = StudentEdit(values: person, classID: editor == .roster ? currentCourse : nil)
         } label: {
           HStack(spacing: 10) {
             Monogram(name: display, size: 28)
@@ -162,12 +162,25 @@ extension EditorView {
               Text(person["displayId"] as? String ?? "").font(.caption).foregroundStyle(.secondary)
             }
             Spacer()
-            Image(systemName: "chevron.right").font(.caption.weight(.semibold))
-              .foregroundStyle(.tertiary)
+            Image(systemName: "pencil").foregroundStyle(.secondary)
+              .help("Edit Student")
           }
           .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .disabled((person["displayId"] as? String ?? "").isEmpty)
+        .contextMenu {
+          Button("Edit Student…", systemImage: "pencil") {
+            editingStudent = StudentEdit(values: person, classID: editor == .roster ? currentCourse : nil)
+          }
+          if editor == .roster, let classID = currentCourse, let id = person["studentId"] as? String, !id.isEmpty {
+            Button("Remove Student from Class…", systemImage: "person.badge.minus", role: .destructive) {
+              enrollmentRemoval = EnrollmentRemoval(
+                classID: classID, studentID: id, name: display, generation: model.generation)
+            }
+          }
+        }
+        .accessibilityHint("Edit Student")
         .accessibilityLabel("\(display) · \(person["displayId"] as? String ?? "")")
       }
     } header: {
@@ -230,7 +243,7 @@ extension EditorView {
               Text(entries[index]["name"] as? String ?? "")
               Text((entries[index]["kind"] as? String ?? "").capitalized)
                 .font(.caption).foregroundStyle(.secondary)
-              if entries[index]["kind"] as? String == "submission",
+              if ["enrollment", "submission"].contains(entries[index]["kind"] as? String ?? ""),
                 let parent = entries[index]["parent"] as? String {
                 Text(parent).font(.caption).foregroundStyle(.secondary)
               }

@@ -359,64 +359,160 @@ internal sealed partial class MainWindow
 
     async Task RosterDialog()
     {
-        string path = $"/api/classes/{course}";
-        var people = await api!.SendAsync<JsonObject[]>(path + "/students", generation: Gen);
-        var p = Stack();
-        var list = new ListView
+        if (course is not long classId)
+            return;
+        string path = $"/api/classes/{classId}";
+        while (course == classId)
         {
-            ItemsSource = people.Select(s => s["name"] + " · " + s["displayId"]).ToArray(),
-        };
-        p.Children.Add(list);
-        var d = Dialog("Class Roster", p);
-        d.PrimaryButtonText = "Edit Student";
-        d.SecondaryButtonText = "Import CSV…";
-        var answer = await d.ShowAsync();
-        if (answer == ContentDialogResult.Secondary)
-        {
-            if (await Pick() is { } f)
-                await Action(path + "/roster", new { path = f });
-            await RosterDialog();
+            var people = await api!.SendAsync<JsonObject[]>(path + "/students", generation: Gen);
+            var list = new ListView
+            {
+                ItemsSource = people.Select(s => s["name"] + " · " + s["displayId"]).ToArray(),
+            };
+            var d = Dialog("Class Roster", list);
+            RosterStudent? removal = null;
+            list.ContainerContentChanging += (_, e) =>
+            {
+                e.ItemContainer.ContextFlyout = null;
+                if (e.InRecycleQueue || e.ItemIndex >= people.Length)
+                    return;
+                var person = people[e.ItemIndex];
+                if (string.IsNullOrEmpty(person["displayId"]?.ToString()))
+                    return;
+                var menu = new MenuFlyout();
+                var remove = new MenuFlyoutItem { Text = "Remove Student from Class…" };
+                remove.Click += (_, _) =>
+                {
+                    removal = new RosterStudent(
+                        person["studentId"]!.ToString(),
+                        person["name"]!.ToString()
+                    );
+                    d.Hide();
+                };
+                menu.Items.Add(remove);
+                e.ItemContainer.ContextFlyout = menu;
+            };
+            d.PrimaryButtonText = "Edit Student";
+            d.IsPrimaryButtonEnabled = false;
+            list.SelectionChanged += (_, _) =>
+                d.IsPrimaryButtonEnabled =
+                    list.SelectedIndex >= 0
+                    && !string.IsNullOrEmpty(people[list.SelectedIndex]["displayId"]?.ToString());
+            d.SecondaryButtonText = "Import CSV…";
+            var answer = await d.ShowAsync();
+            if (removal != null)
+                await RemoveClassStudent(classId, removal);
+            else if (answer == ContentDialogResult.Secondary)
+            {
+                if (await Pick() is { } f)
+                    await Action(path + "/roster", new { path = f });
+            }
+            else if (answer == ContentDialogResult.Primary && list.SelectedIndex >= 0)
+                await StudentDialog(people[list.SelectedIndex], classId);
+            else
+                return;
         }
-        else if (answer == ContentDialogResult.Primary && list.SelectedIndex >= 0)
-            await StudentDialog(people[list.SelectedIndex]);
     }
 
-    async Task StudentDialog(JsonObject original)
+    async Task RenameGroup(string rowId)
+    {
+        var snapshot = review.Session;
+        var group = snapshot?.Groups?.FirstOrDefault(g => g.RowIds.Contains(rowId));
+        if (group == null || snapshot == null)
+            return;
+        var path = route;
+        var generation = Gen;
+        var p = Stack();
+        var name = Field(p, "Group name", group.Name);
+        await Form(
+            "Rename Group",
+            p,
+            "Save",
+            async () =>
+            {
+                if (Gen != generation || path != route)
+                    throw new InvalidOperationException(
+                        "The homework changed. Reopen the group menu."
+                    );
+                await Action(
+                    path + "/group-name",
+                    new
+                    {
+                        homeworkGeneration = snapshot.Generation,
+                        groupId = group.Id,
+                        original = group.Name,
+                        name = name.Text.Trim(),
+                    },
+                    HttpMethod.Put
+                );
+            }
+        );
+    }
+
+    async Task RemoveClassStudent(long classId, RosterStudent student)
+    {
+        var generation = Gen;
+        if (
+            await Confirm(
+                "Remove Student from Class?",
+                $"Hide {student.Name}’s enrollment, submissions and grades in this class? Other classes are unaffected. Restore the enrollment from the Recycle Bin.",
+                "Remove from Class"
+            )
+            && generation == Gen
+        )
+            await Action(
+                $"/api/classes/{classId}/students/{Uri.EscapeDataString(student.StudentId)}/delete",
+                new { name = student.Name },
+                delete: true
+            );
+    }
+
+    async Task StudentDialog(JsonObject original, long? classId = null)
     {
         var p = Stack();
+        if (classId != null)
+            p.Children.Add(Label("Changes apply only to this class."));
         var fields = new Dictionary<string, TextBox>();
         foreach (
             var (key, label) in new[]
             {
                 ("studentId", "Student ID"),
-                ("name", "Name"),
+                ("name", "Display name"),
                 ("firstName", "First name"),
                 ("lastName", "Last name"),
                 ("email", "Email"),
             }
         )
             fields[key] = Field(p, label, original[key]?.ToString());
-        string path = "/api/students/" + Uri.EscapeDataString(original["studentId"]!.ToString());
+        fields["studentId"].IsReadOnly = classId != null;
+        string id = Uri.EscapeDataString(original["studentId"]!.ToString());
+        string path = "/api/students/" + id;
         var history = await api!.SendAsync<JsonElement[]>(path + "/history", generation: Gen);
         foreach (var row in history)
         {
             var hw = row.GetProperty("homework");
+            if (classId != null && hw.GetProperty("classId").GetInt64() != classId)
+                continue;
             p.Children.Add(
                 Label(
                     $"{hw.GetProperty("name")} · {row.GetProperty("record").GetProperty("final")} / {hw.GetProperty("totalPoints")}"
                 )
             );
         }
-        var d = Dialog("Edit Student", new ScrollViewer { Content = p }, "Cancel");
-        d.PrimaryButtonText = "Save";
-        d.SecondaryButtonText = "Delete…";
+        var d = PrepareForm(
+            "Edit Student",
+            p,
+            "Save",
+            () =>
+                Action(
+                    classId == null ? path : $"/api/classes/{classId}/students/{id}",
+                    new { original, student = fields.ToDictionary(k => k.Key, k => k.Value.Text) },
+                    HttpMethod.Put
+                )
+        );
+        if (classId == null)
+            d.SecondaryButtonText = "Delete…";
         var choice = await d.ShowAsync();
-        if (choice == ContentDialogResult.Primary)
-            await Action(
-                path,
-                new { original, student = fields.ToDictionary(k => k.Key, k => k.Value.Text) },
-                HttpMethod.Put
-            );
         if (choice == ContentDialogResult.Secondary)
         {
             var impact = await api!.SendAsync<JsonElement>(path + "/impact", generation: Gen);

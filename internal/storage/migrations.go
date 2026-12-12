@@ -13,7 +13,7 @@ import (
 	"github.com/sirily11/ai-grader/internal/vault"
 )
 
-const currentVersion = 6
+const currentVersion = 8
 const probeTimeout = 8 * time.Second
 
 // ProbeResult describes the database schema and any migrations needed for activation.
@@ -46,9 +46,12 @@ var legacyColumns = map[string]string{
 	"usage":             "id homework_id student_id input_tokens output_tokens cache_read_tokens cache_creation_tokens total_cost_usd model created_at",
 }
 var managedColumns = map[string]string{
-	"deleted_submissions": "id homework_id student_id name deleted_at",
-	"submission_files":    "homework_id student_id paths",
-	"gradebook_identity":  "singleton id", "annotation_receipts": "operation_id fingerprint result",
+	"deleted_enrollments":     "id class_id position deleted_at",
+	"group_display_names":     "homework_id submission_key name",
+	"class_student_overrides": "class_id position name first_name last_name email",
+	"deleted_submissions":     "id homework_id student_id name deleted_at",
+	"submission_files":        "homework_id student_id paths",
+	"gradebook_identity":      "singleton id", "annotation_receipts": "operation_id fingerprint result",
 	"workspace_specs": "workspace homework_id", "classes": "id name",
 	"class_offerings":  "class_id course_number term year display_name",
 	"student_profiles": "student_id name first_name last_name email", "deleted_students": "student_id name deleted_at",
@@ -493,6 +496,22 @@ func (s *Store) migrateOnce(ctx context.Context, create bool) (versions []int, e
 				UNIQUE(homework_id,student_id))`}}
 		case 6:
 			statements = []migrationStatement{{sql: `ALTER TABLE group_submission_members ADD COLUMN group_name TEXT NOT NULL DEFAULT ''`}}
+		case 7:
+			statements = []migrationStatement{{sql: `CREATE TABLE class_student_overrides (
+				class_id BIGINT NOT NULL, position BIGINT NOT NULL,
+				name TEXT, first_name TEXT, last_name TEXT, email TEXT,
+				PRIMARY KEY (class_id,position),
+				FOREIGN KEY (class_id,position) REFERENCES class_members(class_id,position) ON DELETE CASCADE)`}}
+		case 8:
+			statements = []migrationStatement{
+				{sql: `CREATE TABLE deleted_enrollments (
+					id TEXT PRIMARY KEY, class_id BIGINT NOT NULL, position BIGINT NOT NULL, deleted_at BIGINT NOT NULL,
+					UNIQUE(class_id,position),
+					FOREIGN KEY (class_id,position) REFERENCES class_members(class_id,position) ON DELETE CASCADE)`},
+				{sql: `CREATE TABLE group_display_names (
+					homework_id TEXT NOT NULL REFERENCES homeworks(id) ON DELETE CASCADE,
+					submission_key TEXT NOT NULL, name TEXT NOT NULL, PRIMARY KEY(homework_id,submission_key))`},
+			}
 		}
 		statements = append(statements, migrationStatement{
 			sql:  "INSERT INTO grader_migrations(version,applied_at) VALUES(?,?)",

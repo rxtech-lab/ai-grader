@@ -82,6 +82,13 @@ func (s *Store) storeGroup(ctx context.Context, hw grader.Homework, sub grader.S
 		}
 		key := sub.GroupKey()
 		groupName := strings.TrimSpace(result.GroupName)
+		if mode == editGroup && groupName != "" {
+			if err := setGroupName(ctx, tx, hwID, key, groupName); err != nil {
+				return err
+			}
+		} else if name := book.GroupNames[key]; name != "" && mode != attachGroupUpload {
+			groupName = name
+		}
 		members, matches, err := book.Class.ResolveGroup(hwID, key, result.Members, book.Records)
 		if err != nil {
 			return &grader.GroupQuestion{Reason: err.Error()}

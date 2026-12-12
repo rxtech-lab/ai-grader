@@ -79,14 +79,15 @@ type jobDTO struct {
 
 // row is one identity in the student list. Group hand-ins list each member.
 type row struct {
-	ID         string `json:"id"`
-	Name       string `json:"name"`
-	DisplayID  string `json:"displayId"`
-	Submission int    `json:"submission"` // Index into the viewable submissions, or -1.
-	Queue      int    `json:"queue"`      // Index of the gradable hand-in, or -1.
-	Record     int    `json:"record"`     // Index into records, or -1.
-	Kind       string `json:"kind"`       // student, group, record, roster
-	Late       bool   `json:"late,omitempty"`
+	RosterStudent *studentDTO `json:"rosterStudent,omitempty"`
+	ID            string      `json:"id"`
+	Name          string      `json:"name"`
+	DisplayID     string      `json:"displayId"`
+	Submission    int         `json:"submission"` // Index into the viewable submissions, or -1.
+	Queue         int         `json:"queue"`      // Index of the gradable hand-in, or -1.
+	Record        int         `json:"record"`     // Index into records, or -1.
+	Kind          string      `json:"kind"`       // student, group, record, roster
+	Late          bool        `json:"late,omitempty"`
 }
 
 type submissionAttempt struct {
@@ -128,6 +129,7 @@ type session struct {
 	hw             grader.Homework
 	class          roster.Class
 	records        []grader.Record
+	groupNames     map[string]string
 	hiddenStudents map[string]bool
 	source         string
 	reference      string
@@ -235,6 +237,12 @@ func (sess *session) close() {
 	sess.notify()
 }
 
+func (sess *session) belongsToClass(classID int64) bool {
+	sess.mu.Lock()
+	defer sess.mu.Unlock()
+	return sess.hw.ClassID == classID
+}
+
 func (sess *session) busy() bool {
 	sess.mu.Lock()
 	defer sess.mu.Unlock()
@@ -257,6 +265,7 @@ func (sess *session) useGradebook(book storage.Gradebook) {
 	if !slices.Equal(sess.class.Members, book.Class.Members) {
 		sess.match = nil
 	}
+	sess.groupNames = book.GroupNames
 	sess.class, sess.records, sess.hiddenStudents = book.Class, book.Records, book.HiddenStudents
 }
 
@@ -368,12 +377,27 @@ func (sess *session) rebuild() {
 			groups[r.GroupKey] = append(groups[r.GroupKey], i)
 		}
 	}
+	byOfficialID := make(map[string]int, len(sess.class.Members))
+	for i, member := range sess.class.Members {
+		if member.DisplayID() != "" {
+			byOfficialID[member.ID] = i
+		}
+	}
 	add := func(r row) {
+		index, ok := sess.class.Matches[r.ID]
+		if !ok {
+			index, ok = byOfficialID[r.ID]
+		}
+		if ok {
+			matched[index] = true
+			member := studentOf(sess.class.Members[index])
+			if member.DisplayID != "" {
+				r.RosterStudent = &member
+				r.Name = member.Name
+			}
+		}
 		rows = append(rows, r)
 		seen[r.ID] = true
-		if index, ok := sess.class.Matches[r.ID]; ok {
-			matched[index] = true
-		}
 	}
 	var extras [][]string
 	extraIndex := map[string]int{}
@@ -471,7 +495,12 @@ func (sess *session) rebuild() {
 	}
 	for i, member := range sess.class.Members {
 		if !matched[i] && !seen[member.ID] && !sess.hiddenStudents[member.ID] {
-			rows = append(rows, row{ID: fmt.Sprintf("\x1eroster/%d", i), Name: member.Name, DisplayID: member.DisplayID(), Submission: -1, Queue: -1, Record: -1, Kind: "roster"})
+			r := row{ID: fmt.Sprintf("\x1eroster/%d", i), Name: member.Name, DisplayID: member.DisplayID(), Submission: -1, Queue: -1, Record: -1, Kind: "roster"}
+			if member.DisplayID() != "" {
+				student := studentOf(member)
+				r.RosterStudent = &student
+			}
+			rows = append(rows, r)
 		}
 	}
 	sess.rows = rows

@@ -7,7 +7,7 @@ import type { RecycledItem } from "../api/types";
 import { EmptyState, Page, PageHeader } from "../components/AppShell";
 import { useFeedback } from "../components/Feedback";
 
-const labels = { class: "Class", homework: "Homework", student: "Student", submission: "Submission", annotation: "Annotation" };
+const labels = { enrollment: "Class enrollment", class: "Class", homework: "Homework", student: "Student", submission: "Submission", annotation: "Annotation" };
 
 export function RecycleBinPage() {
   const feedback = useFeedback();

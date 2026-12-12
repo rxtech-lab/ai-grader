@@ -77,9 +77,12 @@ struct MainView: View {
   @State var removal: String?
   @State var inspectorPane = GradesView.Pane.grades
   @State var submissionsStudent: Row?
+  @State var editingStudent: StudentEdit?
+  @State var enrollmentRemoval: EnrollmentRemoval?
   @State var submissionRemoval: SubmissionRemoval?
   @State var showGroupQuestions = false
   @State var groupQuestionStart: String?
+  @State var renamingGroup: GroupRename?
   @State var expandedGroups: Set<String> = []
   var ackKey: String {
     let version = Bundle.main.object(forInfoDictionaryKey: "GraderVersion") ?? "development"
@@ -141,6 +144,9 @@ struct MainView: View {
         groupQuestionStart = nil
         showGroupQuestions = true
       }
+    }
+    .sheet(item: $renamingGroup) { target in
+      RenameGroupSheet(model: model, target: target)
     }
     .sheet(isPresented: $showGroupQuestions) {
       GroupQuestionSheet(model: model, start: groupQuestionStart)

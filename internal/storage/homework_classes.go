@@ -105,8 +105,8 @@ func (s *Store) StudentHomeworks(ctx context.Context, studentID string) (result 
 			LEFT JOIN class_members member ON member.class_id=m.class_id AND member.position=m.position
 			LEFT JOIN student_id_redirects redirect ON redirect.previous_id=e.student_id
 			WHERE e.homework_id=h.id AND coalesce(nullif(member.student_id,''),redirect.student_id,e.student_id)=?
-			AND NOT EXISTS (SELECT 1 FROM deleted_students WHERE student_id=?)
-		) ORDER BY o.year DESC,o.term,lower(o.course_number),lower(coalesce(h.display_title,h.title)),h.id`, studentID, studentID)
+			AND NOT (`+studentInBin("h.id", "e.student_id")+`)
+		) ORDER BY o.year DESC,o.term,lower(o.course_number),lower(coalesce(h.display_title,h.title)),h.id`, studentID)
 }
 
 const homeworkColumns = `h.id,h.spec,coalesce(h.display_title,h.title),coalesce(c.class_id,0),

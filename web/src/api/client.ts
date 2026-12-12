@@ -83,8 +83,10 @@ export const api = {
   classReport: (id: number) => get<Report>(`/api/classes/${id}/report`),
 
   students: () => get<Student[]>("/api/students"),
-  updateStudent: (original: Student, student: Student) =>
-    put<Student>(`/api/students/${encodeURIComponent(original.studentId)}`, { original, student }),
+  updateStudent: (original: Student, student: Student, classId?: number) =>
+    put<Student>(`/api${classId === undefined ? "" : `/classes/${classId}`}/students/${encodeURIComponent(original.studentId)}`, { original, student }),
+  removeClassStudent: (classId: number, student: Student, confirmation: string) =>
+    request("POST", `/api/classes/${classId}/students/${encodeURIComponent(student.studentId)}/delete`, { name: student.name }, undefined, confirmation),
   studentImpact: (id: string) => get<{ classes: number; grades: number }>(`/api/students/${encodeURIComponent(id)}/impact`),
   deleteStudent: (id: string, impact: { classes: number; grades: number }, confirmation: string) =>
     request("POST", `/api/students/${encodeURIComponent(id)}/delete`, impact, undefined, confirmation),
@@ -106,6 +108,8 @@ export const api = {
     post(`${hwPath(classId, id)}/source/confirm`, { matches }),
   answerGroupQuestion: (classId: number, id: string, homeworkGeneration: number, index: number, issue: string, answer: string) =>
     post<{ queued: number }>(`${hwPath(classId, id)}/answer-group-question`, { homeworkGeneration, index, issue, answer }),
+  renameGroup: (hw: Homework, homeworkGeneration: number, groupId: string, original: string, name: string) =>
+    put(`${hwPath(hw.classId, hw.id)}/group-name`, { homeworkGeneration, groupId, original, name }),
   identifyGroups: (classId: number, id: string, homeworkGeneration: number, rowIds: string[]) =>
     post<{ queued: number }>(`${hwPath(classId, id)}/identify-groups`, { homeworkGeneration, rowIds }),
   grade: (classId: number, id: string, indices: number[], skipCompleted: boolean, regradeInstruction?: string) =>

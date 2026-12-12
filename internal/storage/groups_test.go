@@ -198,12 +198,12 @@ func TestGroupNameUpgradeKeepsExistingMembership(t *testing.T) {
 	if _, err := db.SaveGroup(ctx, hw, sub, 0, result); err != nil {
 		t.Fatal(err)
 	}
-	for _, stmt := range []string{"ALTER TABLE group_submission_members DROP COLUMN group_name", "DELETE FROM grader_migrations WHERE version=6"} {
+	for _, stmt := range []string{"DROP TABLE deleted_enrollments", "DROP TABLE group_display_names", "DROP TABLE class_student_overrides", "ALTER TABLE group_submission_members DROP COLUMN group_name", "DELETE FROM grader_migrations WHERE version>=6"} {
 		if _, err := db.db.ExecContext(ctx, stmt); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if versions, err := db.Migrate(ctx, false); err != nil || len(versions) != 1 || versions[0] != 6 {
+	if versions, err := db.Migrate(ctx, false); err != nil || len(versions) != 3 || versions[0] != 6 || versions[1] != 7 || versions[2] != 8 {
 		t.Fatalf("upgrade from v5: %v %v", versions, err)
 	}
 	records, err := db.Records(ctx, hw.ID)

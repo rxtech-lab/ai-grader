@@ -17,6 +17,7 @@ import (
 // A group links one hand-in to its selectable rows. Keep the original rows
 // for individual edits, exports and clients that predate the hierarchy.
 type reviewGroup struct {
+	key    string   // Internal submission key, never accepted from a client.
 	ID     string   `json:"id"`
 	Name   string   `json:"name"`
 	File   string   `json:"file"`
@@ -70,14 +71,14 @@ func (sess *session) reviewGroups() []reviewGroup {
 		if !ok {
 			i = len(groups)
 			byKey[key] = i
-			name := ""
-			if r.Record >= 0 {
+			name := sess.groupNames[key]
+			if name == "" && r.Record >= 0 {
 				name = sess.records[r.Record].GroupName
 			}
 			if name == "" {
 				name = groupTitle(file)
 			}
-			groups = append(groups, reviewGroup{ID: groupID(key), Name: name, File: file, Queue: r.Queue})
+			groups = append(groups, reviewGroup{key: key, ID: groupID(key), Name: name, File: file, Queue: r.Queue})
 		}
 		groups[i].RowIDs = append(groups[i].RowIDs, r.ID)
 	}
@@ -322,4 +323,46 @@ func (sess *session) checkConfirmedTeam(req agent.Request, result grader.Result)
 		return &grader.GroupQuestion{Reason: "The assessment and the confirmed team have different members. Which students should receive individual scores? Update the team first if the roster has changed."}
 	}
 	return nil
+}
+
+func (s *Server) renameGroup(r *http.Request, in struct {
+	HomeworkGeneration uint64 `json:"homeworkGeneration"`
+	GroupID            string `json:"groupId"`
+	Original           string `json:"original"`
+	Name               string `json:"name"`
+}) (any, error) {
+	sess, err := s.session(r)
+	if err != nil {
+		return nil, err
+	}
+	sess.op.Lock()
+	defer sess.op.Unlock()
+	sess.mu.Lock()
+	defer sess.mu.Unlock()
+	if !sess.closed && sess.hw.GroupWork && sess.generation == in.HomeworkGeneration {
+		for _, g := range sess.reviewGroups() {
+			if g.ID != in.GroupID || g.Name != in.Original {
+				continue
+			}
+			if g.Queue >= 0 {
+				switch sess.jobs[g.Queue].status {
+				case jobQueued, jobGrading, jobCanceling:
+					return nil, httpError(http.StatusConflict, "finish or cancel this group’s current job before renaming")
+				}
+			}
+			if err := s.db.RenameGroup(r.Context(), sess.hw, g.key, g.Name, in.Name); err != nil {
+				return nil, err
+			}
+			name := strings.TrimSpace(in.Name)
+			sess.groupNames[g.key] = name
+			for i, record := range sess.records {
+				if record.GroupKey == g.key {
+					sess.records[i].GroupName = name
+				}
+			}
+			sess.touch()
+			return nil, nil
+		}
+	}
+	return nil, httpError(http.StatusConflict, "the group changed; reopen the group menu")
 }

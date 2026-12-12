@@ -139,6 +139,24 @@ func TestRecycleBinLifecycle(t *testing.T) {
 		t.Fatalf("submission restore lost grade data: %+v", g)
 	}
 
+	enrollment := classPath + "/students/0042/delete"
+	call("POST", enrollment, "", student, nil, 428)
+	call("POST", enrollment, begin(studentDelete), student, nil, 428)
+	call("POST", enrollment, begin(enrollment), map[string]string{"name": "Old Name"}, nil, 400)
+	call("POST", enrollment, begin(enrollment), student, nil, 200)
+	call("GET", base, "", nil, &after, 200)
+	if len(after.Rows) != 0 || len(after.Records) != 0 {
+		t.Fatalf("removed enrollment visible: %+v", after)
+	}
+	items = bin()
+	if len(items) != 1 || items[0].Kind != "enrollment" || items[0].Name != student.Name {
+		t.Fatalf("recycled enrollment: %+v", items)
+	}
+	restore("enrollment", items[0].ID, 200)
+	if g := readGrade(); g.Score != 5 || len(g.Annotations) != 1 {
+		t.Fatalf("restoring enrollment lost grade data: %+v", g)
+	}
+
 	call("POST", studentDelete, begin(studentDelete), map[string]int{"classes": 1, "grades": 1}, nil, 200)
 	for _, path := range []string{"/api/students", classPath + "/students", "/api/students/0042/history"} {
 		var visible []json.RawMessage

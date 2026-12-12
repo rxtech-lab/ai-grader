@@ -52,6 +52,13 @@ async function control(action, name, ...values) {
     return false;
   },action+" "+name);
 }
+async function setQueueFilter(name) {
+  if(windows && !ax("Queue filter"))await control("press","Students");
+  if(!windows && accessibility("value","Queue filter")===name)return;
+  await control("press","Queue filter");
+  await control("press",name);
+  if(!windows)await until(()=>accessibility("value","Queue filter")===name,"queue filter set to "+name);
+}
 function display(action,value="") {
   return execFileSync("powershell.exe",["-NoProfile","-NonInteractive","-ExecutionPolicy","Bypass","-File",path.join(__dirname,"display.ps1"),action,String(appPID),value],{encoding:"utf8",timeout:25000}).trim();
 }
@@ -397,8 +404,7 @@ async function test(){
   if(windows && !ax("student-002"))await control("press","Students");
   await until(()=>ax("student-002"),"Bo in native queue");
   console.log("The native app opened the existing passkey vault, class 1, and student 002 through a system-browser handoff.");
-  if(windows)await control("press","Queue filter");
-  await control("press","To grade");
+  await setQueueFilter("To grade");
   if(!ax("score-001-0"))await control("select","student-001");
   await control("focus","score-001-0");
   await control("set","score-001-0","7");
@@ -407,8 +413,7 @@ async function test(){
   await until(async()=>(await request("GET",hw)).records.find(r=>r.student.studentId==="001").grades[0]?.score===7,"Ada's saved score");
   await until(()=>!ax("student-001"),"release Ada's row pin");
   console.log("Advancing from Ada's score field saved 7, skipped Bo and focused Cam's matching criterion.");
-  if(windows){if(!ax("Queue filter"))await control("press","Students");await control("press","Queue filter");}
-  await control("press","All");
+  await setQueueFilter("All");
   await control("focus","score-003-0");await control("set","score-003-0","5");
   await request("POST",hw+"/score",{studentId:"003",index:0,score:3});
   await sleep(300);assert.equal(accessibility("value","score-003-0"),"5","live update replaced a draft");
@@ -435,11 +440,7 @@ async function test(){
   }
   for(const stage of ["before","after"]){
     if(!["001","002","003"].some(id=>ax("score-"+id+"-0")))await control("press","homework-proof");
-    if(windows){
-      if(!ax("Queue filter"))await control("press","Students");
-      await control("press","Queue filter");
-    }
-    await control("press","All");
+    await setQueueFilter("All");
     if(windows)await control("select","student-002");
     else if(!ax("score-002-0")){
       const from=await until(()=>["001","003"].find(id=>ax("score-"+id+"-0")),"current score field");

@@ -35,7 +35,7 @@ internal sealed partial class MainWindow
     readonly ListView students = new()
     {
         SelectionMode = ListViewSelectionMode.Single,
-        DisplayMemberPath = "Name",
+        DisplayMemberPath = "Label",
     };
     readonly ComboBox filter = new()
     {
@@ -215,8 +215,46 @@ internal sealed partial class MainWindow
         };
         students.ContainerContentChanging += (_, e) =>
         {
-            if (!e.InRecycleQueue && e.Item is Row row)
-                AutomationProperties.SetAutomationId(e.ItemContainer, "student-" + row.Id);
+            e.ItemContainer.ContextFlyout = null;
+            if (e.InRecycleQueue || e.Item is not Row row)
+                return;
+            AutomationProperties.SetAutomationId(e.ItemContainer, "student-" + row.Id);
+            var menu = new MenuFlyout();
+            if (row.RosterStudent is { } student && review.Session is { } session)
+            {
+                var remove = new MenuFlyoutItem { Text = "Remove Student from Class…" };
+                remove.Click += async (_, _) =>
+                {
+                    try
+                    {
+                        if (CommitCurrent())
+                            await RemoveClassStudent(session.Homework.ClassId, student);
+                    }
+                    catch (Exception ex)
+                    {
+                        await Error(ex);
+                    }
+                };
+                menu.Items.Add(remove);
+            }
+            if (row.GroupName != null)
+            {
+                var rename = new MenuFlyoutItem { Text = "Rename Group…" };
+                rename.Click += async (_, _) =>
+                {
+                    try
+                    {
+                        await RenameGroup(row.Id);
+                    }
+                    catch (Exception ex)
+                    {
+                        await Error(ex);
+                    }
+                };
+                menu.Items.Add(rename);
+            }
+            if (menu.Items.Count > 0)
+                e.ItemContainer.ContextFlyout = menu;
         };
         root.SizeChanged += (_, e) =>
         {

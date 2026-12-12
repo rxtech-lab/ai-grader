@@ -150,6 +150,12 @@ extension MainView {
         The class roster and files stay intact. You can restore it later.
         """)
     }
+    .confirmEnrollmentRemoval($enrollmentRemoval) { target in
+      model.perform("Removing student…") { try await target.remove(from: model) }
+    }
+    .sheet(item: $editingStudent) { edit in
+      StudentSheet(model: model, original: edit.values, classID: edit.classID, onSave: {})
+    }
     .sheet(item: $submissionsStudent) { student in
       StudentSubmissionsSheet(model: model, student: student) { homework in
         submissionsStudent = nil
@@ -250,6 +256,14 @@ extension MainView {
       gradingMenu(row, shared: model.review.session?.homework.groupWork == true)
       Divider()
     }
+    if row.kind == "group", let team = model.review.group(containing: row.id) {
+      renameGroupButton(team.group)
+    }
+    if let student = row.rosterStudent, let classID = model.review.session?.homework.classId {
+      Button("Edit Student…", systemImage: "pencil") {
+        editingStudent = StudentEdit(values: student, classID: classID)
+      }
+    }
     Button("View Submissions…", systemImage: "doc.on.doc") { submissionsStudent = row }
       .disabled(row.kind == "roster" || row.kind == "group")
     Button("View Grades", systemImage: "checklist") {
@@ -261,6 +275,14 @@ extension MainView {
         submissionRemoval = SubmissionRemoval(
           student: row, homework: snapshot.homework, generation: model.generation,
           homeworkGeneration: snapshot.generation)
+      }
+      .disabled(model.review.cancellable(row))
+    }
+    if let student = row.rosterStudent, let id = student["studentId"],
+      let classID = model.review.session?.homework.classId {
+      Button("Remove Student from Class…", systemImage: "person.badge.minus", role: .destructive) {
+        enrollmentRemoval = EnrollmentRemoval(
+          classID: classID, studentID: id, name: row.name, generation: model.generation)
       }
       .disabled(model.review.cancellable(row))
     }

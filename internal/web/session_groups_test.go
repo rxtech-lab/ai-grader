@@ -176,6 +176,41 @@ func TestGroupReviewAndIndependentScores(t *testing.T) {
 	if snap.Records[0].Final != 5 || snap.Records[1].Final != 3.5 {
 		t.Fatalf("editing a teammate changed other scores: %+v", snap.Records)
 	}
+	rename := func(generation uint64, id, original, name string, want int) {
+		t.Helper()
+		body := map[string]any{"homeworkGeneration": generation, "groupId": id, "original": original, "name": name}
+		if code := c.do("PUT", base+"/group-name", body, nil); code != want {
+			t.Fatalf("rename group returned %d, want %d", code, want)
+		}
+	}
+	g := snap.Groups[0]
+	rename(snap.Generation+1, g.ID, g.Name, "New", 409)
+	rename(snap.Generation, "missing", g.Name, "New", 409)
+	rename(snap.Generation, g.ID, g.Name, "   ", 400)
+	rename(snap.Generation, g.ID, g.Name, "Team\nBlue", 400)
+	rename(snap.Generation, g.ID, g.Name, "  Team Indigo  ", 200)
+	rename(snap.Generation, g.ID, g.Name, "Stale edit", 409)
+	renamed := load()
+	if renamed.Groups[0].Name != "Team Indigo" || !slices.Equal(renamed.Groups[0].RowIDs, g.RowIDs) ||
+		renamed.Records[0].Final != 5 || renamed.Records[1].Final != 3.5 || renamed.Groups[0].File != file {
+		t.Fatalf("rename changed grades or membership: %+v", renamed)
+	}
+	// Removing one class enrollment must leave the rest of the group intact.
+	if err := db.RemoveClassStudent(ctx, 1, "0017", "Ada Lee"); err != nil {
+		t.Fatal(err)
+	}
+	remaining := load()
+	if len(remaining.Groups) != 1 || remaining.Groups[0].Name != "Team Indigo" ||
+		!slices.Equal(remaining.Groups[0].RowIDs, []string{"0042"}) || len(remaining.Records) != 1 || remaining.Records[0].Final != 3.5 {
+		t.Fatalf("removed teammate changed the shared submission: %+v", remaining)
+	}
+	items, err := db.RecycleBin(ctx)
+	if err != nil || len(items) != 1 {
+		t.Fatalf("removed teammate: %+v %v", items, err)
+	}
+	if err := db.Restore(ctx, "enrollment", items[0].ID); err != nil {
+		t.Fatal(err)
+	}
 	// Reopening without this machine's selected folder still links both records.
 	offline := New(ctx, Options{DB: db, Workspace: t.TempDir()})
 	defer offline.Close()
@@ -183,7 +218,7 @@ func TestGroupReviewAndIndependentScores(t *testing.T) {
 	defer local.Close()
 	var reopened snapshot
 	if code := (client{t, local.URL}).do("GET", base, nil, &reopened); code != 200 || len(reopened.Groups) != 1 ||
-		reopened.Groups[0].Name != "Team Azure" || reopened.Groups[0].Queue != -1 || reopened.Groups[0].ID != snap.Groups[0].ID || !slices.Equal(reopened.Groups[0].RowIDs, snap.Groups[0].RowIDs) {
+		reopened.Groups[0].Name != "Team Indigo" || reopened.Groups[0].Queue != -1 || reopened.Groups[0].ID != snap.Groups[0].ID || !slices.Equal(reopened.Groups[0].RowIDs, snap.Groups[0].RowIDs) {
 		t.Fatalf("offline review: %+v", reopened)
 	}
 }

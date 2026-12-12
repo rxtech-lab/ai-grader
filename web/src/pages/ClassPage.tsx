@@ -146,7 +146,7 @@ export function ClassPage() {
           )}
         </>
       )}
-      {tab === 1 && (students ? <StudentTable students={students} onChanged={() => { loadStudents(); load(); }} /> : <Skeleton variant="rounded" height={320} />)}
+      {tab === 1 && (students ? <StudentTable key={classId} classId={classId} students={students} onChanged={() => { loadStudents(); load(); }} /> : <Skeleton variant="rounded" height={320} />)}
       {tab === 2 && (report ? (
         <>
           <Stack direction="row" sx={{ justifyContent: "flex-end", mb: -6 }}>

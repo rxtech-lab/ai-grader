@@ -54,6 +54,7 @@ struct EditorView: View {
   @State var savedExport: URL?
   @State var error = ""
   @State var editingStudent: StudentEdit?
+  @State var enrollmentRemoval: EnrollmentRemoval?
   @State var match: MatchDraft?
   @State var columns: [CriterionDraft] = []
   @State var editingCriterion: CriterionDraft?
@@ -149,8 +150,14 @@ struct EditorView: View {
     } message: {
       Text("This removes the encrypted connection vault. Your database files remain on disk.")
     }
+    .confirmEnrollmentRemoval($enrollmentRemoval) { target in
+      work("Removing student…") {
+        try await target.remove(from: model)
+        try await load()
+      }
+    }
     .sheet(item: $editingStudent) {
-      StudentSheet(model: model, original: $0.values, onSave: { work { try await load() } })
+      StudentSheet(model: model, original: $0.values, classID: $0.classID, onSave: { work { try await load() } })
     }
     .sheet(item: $editingCriterion) { item in
       CriterionSheet(draft: item) { columns.store($0) }
@@ -179,7 +186,10 @@ struct EditorView: View {
     }
   }
 
-  // MARK: Form content
+}
+
+// MARK: Form content
+extension EditorView {
 
   @ViewBuilder var fields: some View {
     switch editor {

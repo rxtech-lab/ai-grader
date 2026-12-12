@@ -34,6 +34,7 @@ package func segment(_ id: String) -> String {
 package struct Row: Decodable, Identifiable, Equatable {
   package let id, name, displayId, kind: String
   package let record, submission, queue: Int
+  package var rosterStudent: [String: String]?
 }
 package struct Bounds: Codable, Equatable {
   package let left, top, right, bottom: Double

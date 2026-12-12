@@ -110,6 +110,7 @@ export interface SubmissionAttempt {
 }
 
 export interface Row {
+  rosterStudent?: Student;
   id: string;
   name: string;
   displayId: string;
@@ -329,7 +330,7 @@ export interface ChatSelection {
 }
 
 export interface RecycledItem {
-  kind: "class" | "homework" | "student" | "submission" | "annotation";
+  kind: "class" | "homework" | "enrollment" | "student" | "submission" | "annotation";
   id: string;
   name: string;
   parent?: string;

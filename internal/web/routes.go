@@ -37,6 +37,8 @@ func (s *Server) routes(mux *http.ServeMux) {
 	mux.HandleFunc("DELETE /api/classes/{cid}", handle(s.deleteClass))
 	mux.HandleFunc("POST /api/classes/{cid}/roster", handle(s.importRoster))
 	mux.HandleFunc("GET /api/classes/{cid}/students", handle(s.classStudents))
+	mux.HandleFunc("PUT /api/classes/{cid}/students/{sid}", handle(s.updateStudent))
+	mux.HandleFunc("POST /api/classes/{cid}/students/{sid}/delete", handle(s.removeClassStudent))
 	mux.HandleFunc("GET /api/classes/{cid}/report", handle(s.classReport))
 	mux.HandleFunc("POST /api/roster/preview", handle(s.previewRoster))
 	mux.HandleFunc("POST /api/roster/suggest-name", handle(s.suggestClassName))
@@ -59,6 +61,7 @@ func (s *Server) routes(mux *http.ServeMux) {
 	mux.HandleFunc("POST "+hw+"/source/confirm", handle(s.confirmSource))
 	mux.HandleFunc("POST "+hw+"/answer-group-question", handle(s.answerGroupQuestion))
 	mux.HandleFunc("POST "+hw+"/identify-groups", handle(s.identifyGroups))
+	mux.HandleFunc("PUT "+hw+"/group-name", handle(s.renameGroup))
 	mux.HandleFunc("POST "+hw+"/submissions/{sid}/delete", handle(s.deleteSubmission))
 	mux.HandleFunc("POST "+hw+"/grade", handle(s.grade))
 	mux.HandleFunc("POST "+hw+"/cancel", handle(s.cancel))
@@ -535,7 +538,21 @@ func (s *Server) updateStudent(r *http.Request, in struct {
 	if in.Original.DisplayID() == "" {
 		return nil, errors.New("this legacy roster entry needs an official student ID in its roster CSV")
 	}
-	saved, err := s.db.UpdateStudent(r.Context(), in.Original, in.Student)
+	var saved grader.Student
+	var classID int64
+	var err error
+	if r.PathValue("cid") != "" {
+		classID, err = pathID(r)
+		if err != nil {
+			return nil, err
+		}
+		saved, err = s.db.UpdateClassStudent(r.Context(), classID, in.Original, in.Student)
+	} else {
+		saved, err = s.db.UpdateStudent(r.Context(), in.Original, in.Student)
+	}
+	if err == nil {
+		s.refreshStudentSessions(r.Context(), classID)
+	}
 	return studentOf(saved), err
 }
 
@@ -556,7 +573,7 @@ func (s *Server) deleteStudent(r *http.Request, in impactDTO) (any, error) {
 	if err := s.db.DeleteStudent(r.Context(), r.PathValue("sid"), storage.StudentImpact{Classes: in.Classes, Grades: in.Grades}); err != nil {
 		return nil, err
 	}
-	s.refreshStudentSessions(r.Context())
+	s.refreshStudentSessions(r.Context(), 0)
 	return nil, nil
 }
 
@@ -734,7 +751,7 @@ func (s *Server) dropSession(key string) {
 	}
 }
 
-func (s *Server) refreshStudentSessions(ctx context.Context) {
+func (s *Server) refreshStudentSessions(ctx context.Context, classID int64) {
 	s.mu.Lock()
 	sessions := make([]*session, 0, len(s.sessions))
 	for _, sess := range s.sessions {
@@ -742,7 +759,9 @@ func (s *Server) refreshStudentSessions(ctx context.Context) {
 	}
 	s.mu.Unlock()
 	for _, sess := range sessions {
-		sess.refreshRecords(ctx)
+		if classID == 0 || sess.belongsToClass(classID) {
+			sess.refreshRecords(ctx)
+		}
 	}
 }
 
@@ -757,8 +776,8 @@ func (s *Server) restoreRecycledItem(r *http.Request, in struct {
 	if err := s.db.Restore(r.Context(), in.Kind, in.ID); err != nil {
 		return nil, err
 	}
-	if in.Kind == "student" || in.Kind == "submission" || in.Kind == "annotation" {
-		s.refreshStudentSessions(r.Context())
+	if in.Kind == "enrollment" || in.Kind == "student" || in.Kind == "submission" || in.Kind == "annotation" {
+		s.refreshStudentSessions(r.Context(), 0)
 	}
 	return nil, nil
 }

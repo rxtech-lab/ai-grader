@@ -140,6 +140,15 @@ struct IdentificationOverlay: View {
 }
 
 extension MainView {
+  @ViewBuilder func renameGroupButton(_ group: SubmissionGroup) -> some View {
+    if let snapshot = model.review.session {
+      Button("Rename Group…", systemImage: "pencil") {
+        renamingGroup = GroupRename(group: group, route: snapshot.homework.route,
+                                    generation: model.generation, homeworkGeneration: snapshot.generation)
+      }
+    }
+  }
+
   // Give each member its own List row so selection and layout share the same bounds.
   @ViewBuilder func groupList(_ queue: GroupQueue) -> some View {
     ForEach(queue.groups) { team in
@@ -156,7 +165,10 @@ extension MainView {
             } label: {
               GroupLabel(team: team, review: model.review)
             }
-            .contextMenu { gradingMenu(first, shared: true) }
+            .contextMenu {
+              gradingMenu(first, shared: true)
+              renameGroupButton(team.group)
+            }
           }
         }
       }

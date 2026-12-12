@@ -40,3 +40,29 @@ func (s *Server) deleteSubmission(r *http.Request, in struct {
 	}
 	return nil, sess.reload(r.Context())
 }
+
+func (s *Server) removeClassStudent(r *http.Request, in struct {
+	Name string `json:"name"`
+}) (any, error) {
+	if err := s.confirmDelete(r); err != nil {
+		return nil, err
+	}
+	classID, err := pathID(r)
+	if err != nil {
+		return nil, err
+	}
+	homeworks, err := s.db.ClassHomeworks(r.Context(), classID)
+	if err != nil {
+		return nil, err
+	}
+	for _, hw := range homeworks {
+		if sess := s.existingSession(hw.GradebookID()); sess != nil && sess.busy() {
+			return nil, httpError(http.StatusConflict, "finish or cancel grading in this class before removing a student")
+		}
+	}
+	if err := s.db.RemoveClassStudent(r.Context(), classID, r.PathValue("sid"), in.Name); err != nil {
+		return nil, err
+	}
+	s.refreshStudentSessions(r.Context(), classID)
+	return nil, nil
+}
