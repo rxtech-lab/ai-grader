@@ -75,14 +75,14 @@ func (s *Server) reserveChatCode(ctx, turn context.Context, cancelTurn context.C
 	}
 	mgr := s.sandboxes
 	if err := mgr.Admission(); err != nil {
-		return nil, fmt.Errorf("Docker is unavailable: %w", err)
+		return nil, fmt.Errorf("grading sandbox is unavailable: %w", err)
 	}
 	attempt, _ := mgr.Reserve(turn, cancelTurn, title, who)
 	if attempt == nil {
-		return nil, errors.New("no Docker workspace is available; try again when a container slot is free")
+		return nil, errors.New("try again when a grading container slot is free")
 	}
 	if !attempt.Enabled() {
-		return attempt, errors.New("Docker execution is disabled in Containers settings")
+		return attempt, errors.New("enable code execution in Containers settings")
 	}
 	ctx, cancel := attempt.Context(ctx)
 	defer cancel()

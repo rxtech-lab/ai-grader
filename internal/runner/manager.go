@@ -290,7 +290,8 @@ func (m *Manager) reconcile(ctx context.Context) error {
 	defer end()
 	m.state("reconciling", "Inspecting app-owned containers and workspaces", false)
 	// Each runtime call has a deadline, independent of UI/diagnostic requests.
-	if err := m.discover(ctx); err != nil {
+	settings := m.Settings()
+	if err := m.discover(ctx, settings); err != nil {
 		return m.failure(err)
 	}
 	items, err := readResources(ctx, m.db)
@@ -341,7 +342,6 @@ func (m *Manager) reconcile(ctx context.Context) error {
 			return m.failure(err)
 		}
 	}
-	settings := m.Settings()
 	if settings.Enabled && len(active) == 0 {
 		m.state("warming", "Starting an unused grading container", false)
 		pull, cancel := context.WithTimeout(ctx, 30*time.Second)
@@ -370,21 +370,30 @@ func (m *Manager) reconcile(ctx context.Context) error {
 	return nil
 }
 
-// Discover against every previously used endpoint even if execution has since
-// been disabled. An uninspectable endpoint leaves the admission gate closed.
-func (m *Manager) discover(ctx context.Context) error {
-	rows, err := m.db.QueryContext(ctx, "SELECT endpoint FROM runtimes UNION SELECT endpoint FROM resources WHERE endpoint<>''")
+// Discover on the selected runtime and any endpoint with pending cleanup.
+// The resource intent is committed before creating a container, so an unused
+// runtime with no resource records cannot have an interrupted creation.
+func (m *Manager) discover(ctx context.Context, settings Settings) error {
+	rows, err := m.db.QueryContext(ctx, `
+		SELECT endpoint, MAX(tracked) FROM (
+			SELECT endpoint, 0 AS tracked FROM runtimes
+			UNION ALL
+			SELECT endpoint, 1 AS tracked FROM resources WHERE endpoint<>''
+		) GROUP BY endpoint`)
 	if err != nil {
 		return err
 	}
 	var endpoints []string
 	for rows.Next() {
 		var ep string
-		if err := rows.Scan(&ep); err != nil {
+		var tracked bool
+		if err := rows.Scan(&ep, &tracked); err != nil {
 			rows.Close()
 			return err
 		}
-		endpoints = append(endpoints, ep)
+		if tracked || (settings.Enabled && runtimeOf(ep) == settings.Runtime) {
+			endpoints = append(endpoints, ep)
+		}
 	}
 	if err := errors.Join(rows.Err(), rows.Close()); err != nil {
 		return err

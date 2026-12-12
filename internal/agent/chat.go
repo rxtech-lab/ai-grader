@@ -127,7 +127,7 @@ func (req ChatRequest) instructions() string {
 		case UpdateHomeworkToolName:
 			text += " When the instructor asks to change an existing rubric, read it with get_homework, then save the complete revised spec with update_homework using the same classId and homeworkId. Preserve all fields the instructor did not ask to change, including question order, options, answer keys and points. For draft or advice requests, do not save. Only report a change as saved after the tool succeeds. If blocked, explain why without replacing the homework or resetting grades."
 		case runner.ToolName:
-			text += " When the instructor explicitly asks to run or test code, use " + runner.ToolName + " to verify it in the offline Docker workspace. If a submission is selected, its latest uploads are available in the workspace root. Inspect those files when relevant and report the actual result. If code is unavailable, ask for it."
+			text += " When the instructor explicitly asks to run or test code, use " + runner.ToolName + " to verify it in the offline grading workspace. If a submission is selected, its latest uploads are available in the workspace root. Inspect those files when relevant and report the actual result. If code is unavailable, ask for it."
 		case MarksToolName:
 			text += " Whenever the instructor asks to see, list, find, compare or export student marks or a roster, call " + MarksToolName + ". The app shows the result as an interactive table with its own CSV, Excel and PDF export menu. Reply with one or two sentences about what the marks show. Do not describe the table or its buttons, and never repeat its rows as text, a Markdown table or CSV."
 		}

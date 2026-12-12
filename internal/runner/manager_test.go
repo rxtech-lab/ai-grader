@@ -55,6 +55,79 @@ func (f *memoryRuntime) exec(context.Context, string, string, []string, io.Reade
 	return nil
 }
 
+type runtimeWithOfflineEndpoint struct {
+	memoryRuntime
+	selected, offline string
+}
+
+func (f *runtimeWithOfflineEndpoint) resolve(context.Context, string, string) (imageInfo, error) {
+	return imageInfo{f.selected, "image-id", "sha256:fixture"}, nil
+}
+
+func (f *runtimeWithOfflineEndpoint) list(ctx context.Context, endpoint, owner string) ([]instance, error) {
+	if endpoint == f.offline {
+		return nil, errors.New("runtime is offline")
+	}
+	if endpoint != f.selected {
+		return nil, nil
+	}
+	return f.memoryRuntime.list(ctx, endpoint, owner)
+}
+
+func TestRecoveryOnlyRequiresInactiveRuntimeWithTrackedResources(t *testing.T) {
+	for _, tc := range []struct{ runtime, selected, offline string }{
+		{RuntimeContainer, appleEndpoint, "unix:///fixture"},
+		{RuntimeDocker, "unix:///fixture", appleEndpoint},
+	} {
+		t.Run(tc.runtime, func(t *testing.T) {
+			if tc.runtime == RuntimeContainer && !appleSupported() {
+				t.Skip("Apple container settings require an Apple silicon Mac")
+			}
+			ctx := t.Context()
+			rt := &runtimeWithOfflineEndpoint{selected: tc.selected, offline: tc.offline}
+			m, err := openManager(t.TempDir(), rt)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer m.Close()
+			if err := m.Reconcile(ctx); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := m.db.Exec("INSERT INTO runtimes(endpoint) VALUES(?)", tc.offline); err != nil {
+				t.Fatal(err)
+			}
+			s := m.Settings()
+			s.Runtime, s.Enabled = tc.runtime, true
+			if err := m.Configure(ctx, s, false); err != nil {
+				t.Fatal(err)
+			}
+			h, _ := m.Reserve(ctx, func() {}, "homework", "student")
+			if h == nil || h.image.endpoint != tc.selected {
+				t.Fatal("grading did not reserve the selected runtime")
+			}
+			if err := h.Start(ctx); err != nil {
+				t.Fatal(err)
+			}
+			if err := h.Finish(nil); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := m.db.Exec(`INSERT INTO resources(id,endpoint,image,digest,status) VALUES(?,?,?,?,'creating')`, newID(), tc.offline, s.Image, "sha256:fixture"); err != nil {
+				t.Fatal(err)
+			}
+			if err := m.Configure(ctx, s, false); err == nil || !strings.Contains(err.Error(), "runtime is offline") {
+				t.Fatalf("expected offline runtime to block pending cleanup, got %v", err)
+			}
+			if m.Admission() == nil {
+				t.Fatal("grading opened while cleanup was pending")
+			}
+			rt.offline = ""
+			if err := m.Reconcile(ctx); err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+}
+
 func TestCatalogFailureAllowsDiagnosticsAndRetry(t *testing.T) {
 	dir := t.TempDir()
 	bad := filepath.Join(dir, "catalog.sqlite")

@@ -34,7 +34,7 @@ func (h *Handle) StageUploads(ctx context.Context, paths []string) error {
 	}
 	_, err = h.Exec(ctx, []string{"/usr/bin/tar", "--extract", "--file=-", "--no-same-owner", "--no-same-permissions"}, file)
 	if err != nil {
-		return fmt.Errorf("stage the submission in Docker: %w", err)
+		return fmt.Errorf("stage the submission in the grading container: %w", err)
 	}
 	return nil
 }

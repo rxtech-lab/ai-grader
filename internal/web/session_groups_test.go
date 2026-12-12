@@ -232,6 +232,34 @@ func TestIdentificationDoesNotReplaceActiveJobs(t *testing.T) {
 	}
 }
 
+func TestGroupQueueWaitsForActivePhaseBeforeChangingPhases(t *testing.T) {
+	sess := session{
+		jobs: []*job{
+			{status: jobGrading},
+			{status: jobQueued},
+			{status: jobQueued, identifyOnly: true},
+		},
+		pending: []queuedGrade{{index: 1}, {index: 2}},
+	}
+	if sess.nextGroupJob() {
+		t.Fatal("queued identification could change which files the active assessment saves")
+	}
+	sess.jobs[0].status = jobDone
+	if !sess.nextGroupJob() || sess.pending[0].index != 2 {
+		t.Fatal("identification should run before the next assessment")
+	}
+	sess.jobs[2].status = jobGrading
+	sess.pending = sess.pending[1:]
+	if sess.nextGroupJob() {
+		t.Fatal("assessment started while identification was still running")
+	}
+	sess.jobs[2].status = jobError
+	sess.jobs[2].issue = "Who belongs to this team?"
+	if !sess.nextGroupJob() || sess.pending[0].index != 1 {
+		t.Fatal("an unanswered question should not stall queued assessment")
+	}
+}
+
 func TestGroupLabelsNeverMergeSubmissions(t *testing.T) {
 	s := session{hw: grader.Homework{GroupWork: true}, queue: []grader.Submission{
 		{Path: "a/Team_B.pdf"}, {Path: "b/Team_B.pdf"}, {Path: "u_LATE_0007_4321_Project_Report.pdf"},

@@ -108,7 +108,6 @@ type pendingMatch struct {
 }
 
 type queuedGrade struct {
-	batch              uint64
 	gradeAfter         bool
 	clarification      string
 	skipCompleted      bool
