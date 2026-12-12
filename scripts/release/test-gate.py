@@ -31,19 +31,25 @@ const fs=require('node:fs'), {sign}=require('node:crypto');
 console.log(sign(null,fs.readFileSync(0),fs.readFileSync(process.argv[1])).toString('base64'));""",
             str(self.dir / "test.pem")], input=data).decode().strip()
 
-    def test_private_repository_with_public_pages(self):
+    def test_public_pages_configuration(self):
         for repo in ("previous-owner/ai-grader", "rxtech-lab/ai-grader"):
             base = "https://" + repo.split("/")[0] + ".github.io/ai-grader"
             with self.subTest(repo=repo):
-                with patch.object(release, "gh_api", side_effect=[{"visibility": "private"},
-                                  {"html_url": base + "/", "public": True, "build_type": "workflow"}]):
+                site = {"html_url": base + "/", "public": True, "build_type": "workflow"}
+                with patch.object(release, "gh_api", return_value=site) as api:
                     release.verify_pages_config(repo)
+                api.assert_called_once_with(f"repos/{repo}/pages")
                 self.assertEqual(release.feed_url(repo), base + "/appcast.xml")
                 self.assertEqual(release.asset_url(repo, "v1.0.1", release.ARCHIVE),
                                  base + "/releases/v1.0.1/" + release.ARCHIVE)
-                with patch.object(release, "gh_api", return_value={"visibility": "public"}):
-                    with self.assertRaisesRegex(ValueError, "remain private"):
-                        release.verify_pages_config(repo)
+                for overrides, message in (
+                    ({"public": False}, "enable public GitHub Pages"),
+                    ({"build_type": "legacy"}, "enable public GitHub Pages"),
+                    ({"html_url": "https://wrong.example/"}, "configured Pages address differs"),
+                ):
+                    with patch.object(release, "gh_api", return_value={**site, **overrides}):
+                        with self.assertRaisesRegex(ValueError, message):
+                            release.verify_pages_config(repo)
 
     def test_pages_stages_versioned_assets_and_preserves_the_installed_feed(self):
         repo = "rxtech-lab/ai-grader"

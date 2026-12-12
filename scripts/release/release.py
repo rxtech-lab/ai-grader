@@ -79,8 +79,6 @@ def gh_api(path, *, method=None, data=None, optional=False):
 
 
 def verify_pages_config(repo):
-    info = gh_api("repos/" + repo)
-    expect(info["visibility"] == "private", "the Grader source repository must remain private")
     site = gh_api(f"repos/{repo}/pages")
     expect(site["public"] and site["build_type"] == "workflow", "enable public GitHub Pages with GitHub Actions")
     expect(site["html_url"].rstrip("/") == pages_url(repo), "configured Pages address differs from the bundled update URL")
@@ -223,7 +221,7 @@ def fetch_assets(repo, rec, target):
     for name in ASSETS:
         asset = assets[name]
         url = asset_url(repo, tag, name)
-        expect(asset["state"] == "uploaded", "private release asset is incomplete")
+        expect(asset["state"] == "uploaded", "GitHub Release asset is incomplete")
         # The Pages request is anonymous. GitHub credentials only go to gh.
         with urllib.request.urlopen(url, timeout=120) as reply, (target / name).open("wb") as f:
             shutil.copyfileobj(reply, f)
@@ -250,7 +248,7 @@ def verify_files(repo, rec, folder, key):
         expect(description.get(NS + "format") is None and notes.startswith("<pre>") and notes.endswith("</pre>"),
                "unexpected signed appcast notes format")
         notes = html.unescape(notes[5:-6])
-    expect(normalized(notes) == normalized(rec["notes"]), "signed appcast notes differ from the private release")
+    expect(normalized(notes) == normalized(rec["notes"]), "signed appcast notes differ from the GitHub Release")
     archive = folder / ARCHIVE
     expect(enc["url"] == asset_url(repo, tag, ARCHIVE) and int(enc["length"]) == archive.stat().st_size,
            "appcast URL or byte length differs from public archive")
@@ -258,7 +256,7 @@ def verify_files(repo, rec, folder, key):
 
 
 def assemble_pages(repo, rec, folder, key):
-    """Build a fresh public site from signed, allowlisted private release assets."""
+    """Build a fresh public site from signed, allowlisted GitHub Release assets."""
     folder.mkdir(exist_ok=False)
     _, stable, stable_bytes = current(repo, key)
     ordering(stable, rec)
@@ -274,15 +272,15 @@ def assemble_pages(repo, rec, folder, key):
             continue
         dest = folder / "releases" / tag
         dest.mkdir(parents=True)
-        # No checkout, arbitrary release attachments, or private metadata enter
+        # No checkout, arbitrary release attachments, or repository metadata enter
         # the Pages artifact. Each allowed file must match Grader's signed manifest.
-        download_private_assets(repo, tag, dest)
+        download_release_assets(repo, tag, dest)
         _, build, _ = feed_entry((dest / "appcast.xml").read_bytes(), key)
         expected = rec if tag == rec["version"] else {"version": tag, "build": build, "notes": rel["body"] or ""}
         expect(normalized(expected["notes"]) == normalized(rel["body"]), "release notes changed during staging")
         verify_files(repo, expected, dest, key)
         required.discard(tag)
-    expect(not required, "missing signed private release assets for " + ", ".join(sorted(required)))
+    expect(not required, "missing signed GitHub Release assets for " + ", ".join(sorted(required)))
     page = "<!doctype html><html lang=en><meta charset=utf-8><title>AI Grader releases</title><main><h1>AI Grader releases</h1>"
     if stable:
         tag = stable[0]
@@ -295,7 +293,7 @@ def assemble_pages(repo, rec, folder, key):
     (folder / "index.html").write_text(page + "</main></html>\n")
 
 
-def download_private_assets(repo, tag, dest):
+def download_release_assets(repo, tag, dest):
     args = ["gh", "release", "download", tag, "--repo", repo, "--dir", str(dest)]
     for name in ASSETS:
         args.extend(["--pattern", name])
@@ -340,6 +338,7 @@ def main():
     parser.add_argument("--folder", type=Path)
     parser.add_argument("--actual", type=Path)
     parser.add_argument("--signature")
+    parser.add_argument("--trust-key", type=Path, default=TRUST, help="source checkout's Sparkle public key for preflight")
     opts = parser.parse_args()
     if opts.command == "record":
         rec = record("release" if opts.tag else "development", opts.tag)
@@ -366,14 +365,14 @@ def main():
         opts.folder.mkdir(parents=True, exist_ok=True)
         fetch_assets(repo, rec, opts.folder)
         verify_files(repo, rec, opts.folder, read_key())
+    elif opts.command == "preflight":
+        verify_pages_config(repo)
+        _, previous, _ = current(repo, read_key(opts.trust_key))
+        print(ordering(previous, rec))
     else:
         key = read_key()
-        head, previous, _ = current(repo, key)
-        mode = ordering(previous, rec)
-        if opts.command == "preflight":
-            verify_pages_config(repo)
-            print(mode)
-            return
+        _, previous, _ = current(repo, key)
+        ordering(previous, rec)
         # Refresh asset metadata and signatures inside the serialized promotion job.
         fetch_assets(repo, rec, opts.folder)
         verify_files(repo, rec, opts.folder, key)
