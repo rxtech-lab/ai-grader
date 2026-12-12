@@ -29,18 +29,44 @@ func attribute(_ element: AXUIElement, _ key: String) -> CFTypeRef? {
   }
   return value
 }
+
+func clickMenuItem(_ element: AXUIElement) -> Bool {
+  guard let position = attribute(element, kAXPositionAttribute),
+    let size = attribute(element, kAXSizeAttribute),
+    CFGetTypeID(position) == AXValueGetTypeID(), CFGetTypeID(size) == AXValueGetTypeID()
+  else { return false }
+  var origin = CGPoint.zero
+  var dimensions = CGSize.zero
+  // The AX attributes were checked for the types required by AXValueGetValue.
+  // swiftlint:disable force_cast
+  guard AXValueGetValue(position as! AXValue, .cgPoint, &origin),
+    AXValueGetValue(size as! AXValue, .cgSize, &dimensions),
+    dimensions.width > 0, dimensions.height > 0
+  else { return false }
+  // swiftlint:enable force_cast
+  let center = CGPoint(x: origin.x + dimensions.width / 2, y: origin.y + dimensions.height / 2)
+  for type in [CGEventType.mouseMoved, .leftMouseDown, .leftMouseUp] {
+    guard let event = CGEvent(
+      mouseEventSource: nil, mouseType: type, mouseCursorPosition: center, mouseButton: .left)
+    else { return false }
+    event.post(tap: .cghidEventTap)
+  }
+  return true
+}
+
 let windows = attribute(app, kAXWindowsAttribute) as? [AXUIElement] ?? []
 var queue = windows + (attribute(app, kAXChildrenAttribute) as? [AXUIElement] ?? [])
 var seen = Set<AXUIElement>()
 while let element = queue.popLast() {
   guard seen.insert(element).inserted else { continue }
-  if attribute(element, kAXRoleAttribute) as? String == kAXMenuBarRole { continue }
+  let role = attribute(element, kAXRoleAttribute) as? String
+  if role == kAXMenuBarRole { continue }
   let values = [
     kAXIdentifierAttribute, kAXTitleAttribute, kAXDescriptionAttribute, kAXValueAttribute, kAXPlaceholderValueAttribute
   ]
   .compactMap { attribute(element, $0) as? String }
   if args[2] == "dump" {
-    print(attribute(element, kAXRoleAttribute) as? String ?? "", values)
+    print(role ?? "", values)
   } else if values.contains(args[3]) {
     var succeeded = true
     switch args[2] {
@@ -48,6 +74,7 @@ while let element = queue.popLast() {
       print(attribute(element, kAXValueAttribute) as? String ?? "")
       exit(0)
     case "press": succeeded = AXUIElementPerformAction(element, kAXPressAction as CFString) == .success
+    case "click-menu-item": succeeded = role == kAXMenuItemRole && clickMenuItem(element)
     case "focus":
       succeeded =
         AXUIElementSetAttributeValue(element, kAXFocusedAttribute as CFString, kCFBooleanTrue)
