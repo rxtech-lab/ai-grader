@@ -1,7 +1,9 @@
 package web
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
@@ -71,7 +73,11 @@ func TestMultipleTeamUploadsAndClarification(t *testing.T) {
 				}}
 				if !req.IdentifyOnly {
 					graded.Add(1)
-					if multiple && (len(req.GroupMembers) != 2 || len(req.Submission.Files()) != 2) || !multiple && len(req.Submission.Files()) != 1 {
+					wantFiles := 1
+					if scenario == "distinct" {
+						wantFiles = 2
+					}
+					if (multiple && len(req.GroupMembers) != 2) || len(req.Submission.Files()) != wantFiles {
 						t.Errorf("incorrect grading inputs %+v", req.Submission.Files())
 					}
 					for i := range out.Members {
@@ -131,6 +137,9 @@ func TestMultipleTeamUploadsAndClarification(t *testing.T) {
 					answer["homeworkGeneration"] = snap.Generation
 					post("/answer-group-question", answer, 200)
 					post("/answer-group-question", answer, 409)
+					// Let each answered report finish before answering the next.
+					// A late upload for the same team should attach to its existing grades.
+					wait()
 				}
 				snap = wait()
 			}
@@ -167,4 +176,114 @@ func TestChangedTeamNeedsInstructorReview(t *testing.T) {
 	if _, ok := sess.checkConfirmedTeam(req, result).(*grader.GroupQuestion); !ok {
 		t.Fatal("missing teammate should trigger a question")
 	}
+}
+
+func TestGroupGradingContinuesWithUnansweredQuestion(t *testing.T) {
+	ctx := t.Context()
+	db, err := storage.Open(ctx, ":memory:", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	root := t.TempDir()
+	for file, content := range map[string]string{
+		"ada_001_11_report.txt": "Ada's report",
+		"bo_002_12_report.txt":  "Bo's report",
+	} {
+		if err := os.WriteFile(filepath.Join(root, file), []byte(content), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	ada := grader.Student{ID: "001", Name: "Ada Lee"}
+	bo := grader.Student{ID: "002", Name: "Bo Wu"}
+	class, err := db.CreateClass(ctx, "Projects", []grader.Student{ada, bo})
+	if err != nil {
+		t.Fatal(err)
+	}
+	hw := grader.Homework{ID: "project", Title: "Project", GroupWork: true, TotalPoints: 5, Questions: []grader.Question{{Title: "Report", TotalPoints: 5}}}
+	if err := db.PrepareBatch(ctx, storage.Batch{Homework: hw, ClassID: class.ID}); err != nil {
+		t.Fatal(err)
+	}
+	const issue = "Who should receive credit for Ada's report?"
+	var boGraded atomic.Int32
+	provider := groupTurn(func(req agent.Request) (grader.Result, error) {
+		student := bo
+		if strings.HasPrefix(filepath.Base(req.Submission.Path), "ada_") {
+			student = ada
+			if req.Clarification != "\nQuestion: "+issue+"\nInstructor: Ada Lee" {
+				return grader.Result{}, &grader.GroupQuestion{Reason: issue}
+			}
+		} else if !req.IdentifyOnly {
+			boGraded.Add(1)
+		}
+		member := grader.MemberResult{Student: student, Evidence: "Confirmed author"}
+		if !req.IdentifyOnly {
+			member.Grades = []grader.Grade{{Index: 0, Score: 5}}
+		}
+		return grader.Result{Members: []grader.MemberResult{member}}, nil
+	})
+	app := New(ctx, Options{DB: db, Workspace: root, Provider: provider, Concurrency: 2})
+	defer app.Close()
+	handler := app.Handler()
+	const base = "/api/classes/1/homeworks/project"
+	request := func(method, path string, body, result any) {
+		t.Helper()
+		data, err := json.Marshal(body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		req := httptest.NewRequestWithContext(ctx, method, "http://localhost"+base+path, bytes.NewReader(data))
+		req.Header.Set("Content-Type", "application/json")
+		reply := httptest.NewRecorder()
+		handler.ServeHTTP(reply, req)
+		if reply.Code != 200 {
+			t.Fatalf("%s %s returned %d: %s", method, path, reply.Code, reply.Body)
+		}
+		if result != nil {
+			if err := json.Unmarshal(reply.Body.Bytes(), result); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	type snapshot struct {
+		Generation      uint64
+		Records         []recordDTO
+		Jobs            []jobDTO
+		Running, Queued int
+	}
+	wait := func() snapshot {
+		t.Helper()
+		deadline := time.Now().Add(5 * time.Second)
+		for {
+			var s snapshot
+			request("GET", "", nil, &s)
+			if s.Running+s.Queued == 0 {
+				return s
+			}
+			if time.Now().After(deadline) {
+				t.Fatalf("grading stalled: %+v", s)
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+	}
+	request("POST", "/source", sourceInput{Path: root}, nil)
+	request("POST", "/grade", map[string]any{"skipCompleted": true}, nil)
+	snap := wait()
+	if len(snap.Records) != 1 || snap.Records[0].Student.ID != bo.ID || !snap.Records[0].Complete {
+		t.Fatalf("expected only Bo to be graded while Ada's question is pending: %+v", snap)
+	}
+	for _, j := range snap.Jobs {
+		if j.Issue != issue {
+			continue
+		}
+		request("POST", "/answer-group-question", map[string]any{
+			"homeworkGeneration": snap.Generation, "index": j.Index, "issue": j.Issue, "answer": ada.Name,
+		}, nil)
+		finished := wait()
+		if len(finished.Records) != 2 || !finished.Records[0].Complete || !finished.Records[1].Complete || boGraded.Load() != 1 {
+			t.Fatalf("expected only Ada to be graded after answering: %+v", finished)
+		}
+		return
+	}
+	t.Fatal("Ada's question is no longer available to answer")
 }

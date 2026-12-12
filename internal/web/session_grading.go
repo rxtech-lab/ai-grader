@@ -72,7 +72,7 @@ func (s *Server) grade(r *http.Request, in struct {
 		j.issue, j.retry = "", nil
 		j.status, j.err, j.identifyOnly = jobQueued, "", preflight
 		j.rev++
-		sess.pending = append(sess.pending, queuedGrade{batch: sess.revision + 1, index: i, gradeAfter: preflight, regradeInstruction: instruction, skipCompleted: in.SkipCompleted})
+		sess.pending = append(sess.pending, queuedGrade{index: i, gradeAfter: preflight, regradeInstruction: instruction, skipCompleted: in.SkipCompleted})
 		added++
 	}
 	sess.touch()

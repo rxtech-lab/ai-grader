@@ -44,7 +44,7 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 	uiDir := flags.String("ui-dir", "", "serve a local web UI build during development")
 	binary := flags.String("codex", "codex", "Codex CLI executable")
 	claudeBinary := flags.String("claude", "claude", "Claude Code CLI executable for assistant and export chat")
-	runCode := flags.Bool("run-code", false, "enable code checks in local Docker containers")
+	runCode := flags.Bool("run-code", false, "enable code checks using the configured container runtime")
 	addr := flags.String("addr", "127.0.0.1:7420", "loopback address for the web interface")
 	noOpen := flags.Bool("no-open", false, "do not open the browser")
 	concurrency := flags.Int("concurrency", 0, "submissions graded in parallel (defaults to the saved choice or 3)")

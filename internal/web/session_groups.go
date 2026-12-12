@@ -270,30 +270,20 @@ func (s *Server) answerGroupQuestion(r *http.Request, in struct {
 	return map[string]int{"queued": 1}, nil
 }
 
-// Run identification before assessment. A question can still change which
-// uploads belong together, so pause its grading batch until it is answered.
-// Independently requested grading jobs remain eligible.
+// Prioritize queued identification and keep it from overlapping assessment:
+// identification can merge uploads that an assessment is about to save.
+// Unanswered questions can rejoin the queue through answerGroupQuestion.
 func (sess *session) nextGroupJob() bool {
 	next := slices.IndexFunc(sess.pending, func(q queuedGrade) bool { return sess.jobs[q.index].identifyOnly })
-	if next < 0 {
-		blocked := map[uint64]bool{}
-		for _, j := range sess.jobs {
-			if !j.identifyOnly {
-				continue
-			}
-			if j.status == jobGrading || j.status == jobCanceling {
-				return false
-			}
-			if j.retry != nil && j.retry.gradeAfter {
-				blocked[j.retry.batch] = true
-			}
+	identifying := next >= 0
+	for _, j := range sess.jobs {
+		if (j.status == jobGrading || j.status == jobCanceling) && j.identifyOnly != identifying {
+			return false
 		}
-		next = slices.IndexFunc(sess.pending, func(q queuedGrade) bool { return !blocked[q.batch] })
 	}
-	if next < 0 {
-		return false
+	if identifying {
+		sess.pending[0], sess.pending[next] = sess.pending[next], sess.pending[0]
 	}
-	sess.pending[0], sess.pending[next] = sess.pending[next], sess.pending[0]
 	return true
 }
 
