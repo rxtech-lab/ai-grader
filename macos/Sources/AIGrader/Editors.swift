@@ -28,6 +28,7 @@ struct EditorView: View {
   @State var name = ""
   @State var path = ""
   @State var reference = ""
+  @State var identifyGroups = false
   @State var driver = "sqlite"
   @State var token = ""
   @State var code = ""
@@ -36,8 +37,6 @@ struct EditorView: View {
   @State var draft = ""
   @State var message = ""
   @State var format = "csv"
-  @State var agent = "codex"
-  @State var modelName = ""
   @State var catalogError = ""
   @State var mode = "update"
   @State var copyID = ""
@@ -49,15 +48,13 @@ struct EditorView: View {
   @State var tested = ""
   @State var people: [[String: Any]] = []
   @State var entries: [[String: Any]] = []
-  @State var messages: [ChatEntry] = []
-  @FocusState var composing: Bool
-  @State var streaming = false
+  @State var composing = false
   @State var recipe: MarksTable?
   @State var exporting = false
   @State var savedExport: URL?
-  @State var plan: [String: Any]?
   @State var error = ""
   @State var editingStudent: StudentEdit?
+  @State var enrollmentRemoval: EnrollmentRemoval?
   @State var match: MatchDraft?
   @State var columns: [CriterionDraft] = []
   @State var editingCriterion: CriterionDraft?
@@ -96,6 +93,12 @@ struct EditorView: View {
     }
   }
 
+  private var groupAction: String? {
+    guard editor == .regrade, let row = gradingRow ?? model.review.current,
+      model.review.group(containing: row.id) != nil else { return nil }
+    return model.review.isRegrade(row) ? "Regrade Group" : "Grade Group"
+  }
+
   var editorBody: some View {
     NavigationStack {
       Form {
@@ -103,7 +106,7 @@ struct EditorView: View {
         if !error.isEmpty { Section { FormError(message: error) } }
       }
       .formStyle(.grouped)
-      .navigationTitle(editor.rawValue)
+      .navigationTitle(groupAction ?? editor.rawValue)
       .toolbar {
         ToolbarItem(placement: .cancellationAction) {
           Button("Close") { dismiss() }
@@ -147,8 +150,14 @@ struct EditorView: View {
     } message: {
       Text("This removes the encrypted connection vault. Your database files remain on disk.")
     }
+    .confirmEnrollmentRemoval($enrollmentRemoval) { target in
+      work("Removing student…") {
+        try await target.remove(from: model)
+        try await load()
+      }
+    }
     .sheet(item: $editingStudent) {
-      StudentSheet(model: model, original: $0.values, onSave: { work { try await load() } })
+      StudentSheet(model: model, original: $0.values, classID: $0.classID, onSave: { work { try await load() } })
     }
     .sheet(item: $editingCriterion) { item in
       CriterionSheet(draft: item) { columns.store($0) }
@@ -168,14 +177,19 @@ struct EditorView: View {
     case .database: return model.state?.unlocked == true ? "Save and Use" : nil
     case .newClass, .newHomework: return "Create"
     case .editClass, .rubric, .rename: return "Save"
-    case .regrade, .batchGrade: return "Grade"
-    case .importHomework, .source: return "Import"
+    case .regrade: return groupAction ?? "Grade"
+    case .batchGrade: return "Grade"
+    case .source: return group && identifyGroups ? "Identify Groups" : "Import"
+    case .importHomework: return "Import"
     case .export, .classReport: return "Export…"
     default: return nil
     }
   }
 
-  // MARK: Form content
+}
+
+// MARK: Form content
+extension EditorView {
 
   @ViewBuilder var fields: some View {
     switch editor {
@@ -223,10 +237,14 @@ struct EditorView: View {
       } footer: {
         Text("Pick a folder of hand-ins, or a single archive or file.")
       }
-      Section {
-        TextField("Optional reference", text: $reference, prompt: Text("Answer key or notes"))
-      } header: {
-        Text("Reference")
+      if group {
+        groupReferenceFields
+      } else {
+        Section {
+          TextField("Optional reference", text: $reference, prompt: Text("Answer key or notes"))
+        } header: {
+          Text("Reference")
+        }
       }
     case .export:
       Section {
@@ -247,11 +265,17 @@ struct EditorView: View {
     case .regrade:
       Section {
         if let row = gradingRow {
-          HStack(spacing: 12) {
-            Monogram(name: row.name, group: row.kind == "group", size: 36)
-            VStack(alignment: .leading) {
-              Text(row.name).font(.headline)
-              Text(row.displayId).font(.caption).foregroundStyle(.secondary)
+          if let team = model.review.group(containing: row.id) {
+            GroupLabel(team: team, review: model.review)
+            Text("Grading the shared submission replaces scores and feedback for all group members.")
+              .foregroundStyle(.secondary)
+          } else {
+            HStack(spacing: 12) {
+              Monogram(name: row.name, group: row.kind == "group", size: 36)
+              VStack(alignment: .leading) {
+                Text(row.name).font(.headline)
+                Text(row.displayId).font(.caption).foregroundStyle(.secondary)
+              }
             }
           }
         }

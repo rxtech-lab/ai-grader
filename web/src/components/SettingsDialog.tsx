@@ -1,16 +1,16 @@
 import { useEffect, useState, type ReactNode } from "react";
 import {
-  Alert, Box, Button, CircularProgress, Dialog, DialogActions, DialogContent, DialogTitle, FormControlLabel,
-  IconButton, InputAdornment, List, ListItemButton, ListItemIcon, ListItemText, MenuItem, Slider, Stack, Switch,
+  Alert, Box, Button, Dialog, DialogActions, DialogContent, DialogTitle, FormControlLabel,
+  IconButton, List, ListItemButton, ListItemIcon, ListItemText, Stack, Switch,
   TextField, Tooltip, Typography, useMediaQuery,
 } from "@mui/material";
 import ContentCopyRounded from "@mui/icons-material/ContentCopyRounded";
 import SettingsOutlined from "@mui/icons-material/SettingsOutlined";
 import AutoAwesomeOutlined from "@mui/icons-material/AutoAwesomeOutlined";
 import Inventory2Outlined from "@mui/icons-material/Inventory2Outlined";
+import { AgentSettingsPane } from "./AgentSettingsPane";
 import { ContainerSettingsPane } from "./ContainerSettingsPane";
-import { api, errorText } from "../api/client";
-import type { Model } from "../api/types";
+import { api } from "../api/client";
 import { useFeedback } from "./Feedback";
 import { useSettingsContext } from "./SettingsContext";
 
@@ -26,30 +26,14 @@ export function SettingsDialog({ open, onClose }: { open: boolean; onClose: () =
   const narrow = useMediaQuery("(max-width:600px)");
   const [category, setCategory] = useState<Category>("general");
   const feedback = useFeedback();
-  const [models, setModels] = useState<Model[] | null>(null);
-  const [modelError, setModelError] = useState("");
-  const [model, setModel] = useState("");
-  const [concurrency, setConcurrency] = useState(3);
   const [port, setPort] = useState("8765");
 
   useEffect(() => {
     if (!open || !settings) return;
-    setModel(settings.model);
-    setConcurrency(settings.concurrency);
     setPort(String(settings.mcp?.port ?? 8765));
-    if (models === null) {
-      api.models().then(setModels).catch((err) => {
-        setModels([]);
-        setModelError(errorText(err));
-      });
-    }
-  }, [open, settings, models]);
+  }, [open, settings]);
 
   if (!settings) return null;
-  const save = async () => {
-    const next = await feedback.run("Saving settings…", () => api.saveSettings(model, concurrency), "Settings saved");
-    if (next) setSettings(next);
-  };
   const toggleMCP = async (enabled: boolean) => {
     const next = await feedback.run(enabled ? "Starting MCP server…" : "Stopping MCP server…",
       () => api.saveMCP(enabled, Number(port)), enabled ? "MCP server enabled" : "MCP server disabled");
@@ -59,30 +43,6 @@ export function SettingsDialog({ open, onClose }: { open: boolean; onClose: () =
     const next = await feedback.run("Saving MCP port…", () => api.saveMCP(!!settings.mcp?.enabled, Number(port)), "MCP port saved");
     if (next) setSettings(next);
   };
-
-  const agentPane = (
-    <Stack spacing={3}>
-      <Box>
-        <Typography variant="overline" color="text.secondary">Grading agent</Typography>
-        <TextField select fullWidth label="Model" value={model} onChange={(e) => setModel(e.target.value)} sx={{ mt: 1 }}
-          helperText={modelError || "Used for grading and as the default Codex model in chat."}
-          error={!!modelError}
-          slotProps={{ input: { endAdornment: models === null ? <InputAdornment position="end"><CircularProgress size={18} /></InputAdornment> : undefined } }}>
-          <MenuItem value="">Codex default</MenuItem>
-          {models?.map((m) => <MenuItem key={m.id} value={m.id}>{m.name || m.id}<Typography component="span" variant="caption" color="text.secondary" sx={{ ml: 1 }}>{m.id}</Typography></MenuItem>)}
-          {model && !models?.some((m) => m.id === model) && <MenuItem value={model}>{model}</MenuItem>}
-        </TextField>
-      </Box>
-      <Box>
-        <Typography gutterBottom>Parallel submissions: <b>{concurrency}</b></Typography>
-        <Slider value={concurrency} min={1} max={16} step={1} marks onChange={(_, v) => setConcurrency(v as number)} valueLabelDisplay="auto" />
-        <Typography variant="caption" color="text.secondary">How many hand-ins are graded at the same time. Each runs its own Codex agent.</Typography>
-      </Box>
-      <Stack direction="row" sx={{ justifyContent: "flex-end" }}>
-        <Button variant="contained" onClick={save}>Save</Button>
-      </Stack>
-    </Stack>
-  );
 
   const generalPane = (
     <Box>
@@ -123,7 +83,7 @@ export function SettingsDialog({ open, onClose }: { open: boolean; onClose: () =
         </List>
         <Box sx={{ flex: 1, minWidth: 0, overflow: "auto", p: 3 }}>
           {category === "general" && generalPane}
-          {category === "agent" && agentPane}
+          {category === "agent" && <AgentSettingsPane />}
           {category === "container" && <ContainerSettingsPane allowEnable />}
         </Box>
       </DialogContent>

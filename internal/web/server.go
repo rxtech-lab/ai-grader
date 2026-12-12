@@ -28,7 +28,8 @@ type Options struct {
 	DB          *storage.Store
 	Sandboxes   *runner.Manager
 	Provider    agent.Provider
-	Claude      agent.Chatter // Optional Claude Code backend for assistant and export chat.
+	Claude      agent.Chatter         // Optional Claude Code backend for assistant and export chat.
+	Runtimes    *agent.RuntimeManager // Optional manager for Codex, Claude Code, and ACP clients.
 	MCP         *gradebookmcp.Service
 	Workspace   string            // Launch directory, used for workspace settings and relative paths.
 	Sources     SourcePreferences // Scoped to the active connection when using a vault.
@@ -51,6 +52,7 @@ type Server struct {
 	db        *storage.Store
 	provider  agent.Provider
 	claude    agent.Chatter
+	runtimes  *agent.RuntimeManager
 	mcp       *gradebookmcp.Service
 	workspace string
 	sandboxes *runner.Manager
@@ -64,11 +66,12 @@ type Server struct {
 	downloads sync.Map // One-time export tickets, keyed by a random token.
 	deletions confirmation.Deletions
 
-	settingsMu  sync.Mutex // Leaf lock for grading settings.
-	model       string
-	concurrency int
-	prefs       *preferences
-	sources     SourcePreferences
+	settingsMu   sync.Mutex // Leaf lock for grading settings.
+	gradingAgent string
+	model        string
+	concurrency  int
+	prefs        *preferences
+	sources      SourcePreferences
 }
 
 const maxConcurrency = 16
@@ -76,10 +79,11 @@ const maxConcurrency = 16
 // New creates a server. ctx bounds every grading turn it starts.
 func New(ctx context.Context, opts Options) *Server {
 	ctx, cancel := context.WithCancel(ctx)
-	s := &Server{ctx: ctx, stop: cancel, sandboxes: opts.Sandboxes, db: opts.DB, provider: opts.Provider, claude: opts.Claude, mcp: opts.MCP, workspace: opts.Workspace,
+	s := &Server{ctx: ctx, stop: cancel, sandboxes: opts.Sandboxes, db: opts.DB, provider: opts.Provider, claude: opts.Claude, runtimes: opts.Runtimes, mcp: opts.MCP, workspace: opts.Workspace,
 		runCode: opts.RunCode, ui: opts.UI, model: opts.Model, sessions: map[string]*session{}}
 	s.prefs = loadPreferences(opts.Workspace)
 	s.sources = opts.Sources
+	s.gradingAgent = s.prefs.GradingAgent()
 	s.concurrency = opts.Concurrency
 	if s.concurrency <= 0 {
 		s.concurrency = s.prefs.Concurrency()
@@ -89,6 +93,28 @@ func New(ctx context.Context, opts Options) *Server {
 	}
 	s.concurrency = max(1, min(s.concurrency, maxConcurrency))
 	return s
+}
+
+func (s *Server) claudeBackend() agent.Chatter {
+	if s.claude != nil {
+		return s.claude
+	}
+	if s.runtimes != nil {
+		if bin := s.runtimes.ResolveClaude(); bin != "" {
+			return agent.Claude{Binary: bin}
+		}
+	}
+	return nil
+}
+
+func (s *Server) gradingProvider() agent.Provider {
+	s.settingsMu.Lock()
+	selected := s.gradingAgent
+	s.settingsMu.Unlock()
+	if id, ok := agent.ParseACPAgent(selected); ok && s.runtimes != nil && s.runtimes.ACP != nil {
+		return s.runtimes.ACP.Provider(id)
+	}
+	return s.provider
 }
 
 // Close stops admission to the old gradebook and joins in-flight writes and

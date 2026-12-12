@@ -128,3 +128,128 @@ func TestGroupEvidenceWithoutClassCanSupplyAnIDOnRegrade(t *testing.T) {
 		t.Fatalf("could not correct the missing ID: %+v, %v", book, err)
 	}
 }
+
+func TestMembershipCannotChangeSavedMarksOrClaimAnotherTeam(t *testing.T) {
+	ctx := t.Context()
+	db, err := Open(ctx, ":memory:", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	hw := grader.Homework{ID: "final", Title: "Project", GroupWork: true, TotalPoints: 10, Questions: []grader.Question{{Title: "Technical", TotalPoints: 5}, {Title: "Report", TotalPoints: 5}}}
+	if err := db.Prepare(ctx, hw, nil); err != nil {
+		t.Fatal(err)
+	}
+	sub := grader.Submission{Path: "Team_A.pdf"}
+	people := func(ids ...string) grader.Result {
+		var r grader.Result
+		for _, id := range ids {
+			r.Members = append(r.Members, grader.MemberResult{Student: grader.Student{ID: id, Name: id}, Evidence: "byline", Grades: []grader.Grade{{Index: 0, Score: 4}}, Feedback: "ignore this"})
+		}
+		return r
+	}
+	before, err := db.SaveGroupMembership(ctx, hw, sub, 0, people("1", "2"))
+	if err != nil || len(before.Records) != 2 || len(before.Records[0].Grades) > 0 || before.Records[0].Feedback != "" {
+		t.Fatalf("membership must ignore grades: %+v, %v", before, err)
+	}
+	if _, err := db.SaveGroupMembership(ctx, hw, grader.Submission{Path: "Team_B.pdf"}, 0, people("3", "2")); err == nil {
+		t.Fatal("credited the same member twice")
+	}
+	if _, err := db.SaveGroupMembership(ctx, hw, sub, 0, people("1", "3")); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.UpdateScore(ctx, hw.ID, "3", 1, 0); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.SaveGroupMembership(ctx, hw, sub, 0, people("1", "2")); err == nil {
+		t.Fatal("membership correction removed a partially graded member")
+	}
+	after, err := db.Records(ctx, hw.ID)
+	if err != nil || len(after) != 2 || after[1].Student.ID != "3" || len(after[1].Grades) != 1 || after[1].Grades[0].Score != 0 || after[1].Complete {
+		t.Fatalf("protected partial mark: %+v, %v", after, err)
+	}
+	scores := people("1", "3")
+	for i := range scores.Members {
+		scores.Members[i].Grades = []grader.Grade{{Index: 1, Score: 4}, {Index: 0, Score: 3}}
+	}
+	if _, err := db.SavePendingGroup(ctx, hw, sub, 0, grader.Result{Members: scores.Members[:1]}); err == nil {
+		t.Fatal("grading pending work dropped a saved member")
+	}
+	book, err := db.SavePendingGroup(ctx, hw, sub, 0, scores)
+	if err != nil || len(book.Records) != 2 || !book.Records[0].Complete || !book.Records[1].Complete ||
+		book.Records[0].Grades[1].Score != 4 || book.Records[1].Grades[0].Score != 3 || book.Records[1].Grades[1].Score != 0 {
+		t.Fatalf("pending work must fill only missing question scores: %+v, %v", book.Records, err)
+	}
+}
+
+func TestGroupNameUpgradeKeepsExistingMembership(t *testing.T) {
+	ctx := t.Context()
+	db, err := Open(ctx, ":memory:", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	hw := grader.Homework{ID: "final", Title: "Project", GroupWork: true, TotalPoints: 5, Questions: []grader.Question{{Title: "Report", TotalPoints: 5}}}
+	sub := grader.Submission{Path: "Group_7.pdf"}
+	if err := db.Prepare(ctx, hw, nil); err != nil {
+		t.Fatal(err)
+	}
+	result := grader.Result{Members: []grader.MemberResult{{Student: grader.Student{ID: "0042"}, Evidence: "cover", Grades: []grader.Grade{{Index: 0, Score: 3.5}}}}}
+	if _, err := db.SaveGroup(ctx, hw, sub, 0, result); err != nil {
+		t.Fatal(err)
+	}
+	for _, stmt := range []string{"DROP TABLE deleted_enrollments", "DROP TABLE group_display_names", "DROP TABLE class_student_overrides", "ALTER TABLE group_submission_members DROP COLUMN group_name", "DELETE FROM grader_migrations WHERE version>=6"} {
+		if _, err := db.db.ExecContext(ctx, stmt); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if versions, err := db.Migrate(ctx, false); err != nil || len(versions) != 3 || versions[0] != 6 || versions[1] != 7 || versions[2] != 8 {
+		t.Fatalf("upgrade from v5: %v %v", versions, err)
+	}
+	records, err := db.Records(ctx, hw.ID)
+	if err != nil || len(records) != 1 || records[0].GroupKey != sub.GroupKey() || records[0].GroupName != "" || records[0].MemberEvidence != "cover" || !records[0].Complete || records[0].Grades[0].Score != 3.5 {
+		t.Fatalf("lost group after upgrade: %+v, %v", records, err)
+	}
+}
+
+func TestAttachUploadRequiresEntireTeamAndPreservesMarks(t *testing.T) {
+	ctx := t.Context()
+	db, err := Open(ctx, ":memory:", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	hw := grader.Homework{ID: "project", Title: "Project", GroupWork: true, TotalPoints: 5, Questions: []grader.Question{{Title: "Work", TotalPoints: 5}}}
+	sub := grader.Submission{Path: "team.pdf"}
+	if err := db.PrepareBatch(ctx, Batch{Homework: hw}); err != nil {
+		t.Fatal(err)
+	}
+	result := grader.Result{GroupName: "Blue"}
+	for i, id := range []string{"Ada", "Bo"} {
+		result.Members = append(result.Members, grader.MemberResult{Student: grader.Student{ID: id}, Evidence: "Page 1", Grades: []grader.Grade{{Index: 0, Score: float64(i)}}, Feedback: "Saved feedback"})
+	}
+	before, err := db.SaveGroup(ctx, hw, sub, 0, result)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := range result.Members {
+		result.Members[i].Grades = nil
+		result.Members[i].Feedback = ""
+	}
+	sub.AdditionalPaths = []string{"notes.txt"}
+	for _, bad := range []grader.Result{{Members: result.Members[:1]}, {GroupName: "Red", Members: result.Members}} {
+		if _, err := db.AttachGroupUpload(ctx, hw, sub, 0, bad); err == nil {
+			t.Fatalf("accepted conflicting upload %+v", bad)
+		}
+	}
+	after, err := db.AttachGroupUpload(ctx, hw, sub, 0, result)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i, r := range after.Records {
+		before.Records[i].SubmissionPaths = sub.Files()
+		if !reflect.DeepEqual(r, before.Records[i]) {
+			t.Fatalf("unexpected change: %+v", r)
+		}
+	}
+}

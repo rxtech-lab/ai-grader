@@ -31,10 +31,10 @@ export function RegradeDialog({ title, description, onClose, onRegrade }: {
 }
 
 export function ScoreDialog({ open, title, subtitle, score, max, onClose, onSave }: {
-  open: boolean; title: string; subtitle: string; score: number; max: number; onClose: () => void; onSave: (score: number) => void;
+  open: boolean; title: string; subtitle: string; score?: number; max: number; onClose: () => void; onSave: (score: number) => void;
 }) {
-  const [value, setValue] = useState(String(score));
-  useEffect(() => { if (open) setValue(String(score)); }, [open, score]);
+  const [value, setValue] = useState(String(score ?? ""));
+  useEffect(() => { if (open) setValue(String(score ?? "")); }, [open, score]);
   const n = Number(value);
   const valid = value.trim() !== "" && Number.isFinite(n) && n >= 0 && n <= max;
   return (
@@ -139,44 +139,58 @@ export function AnnotationDialog({ target, session, pagedFiles, scores, onClose,
   );
 }
 
-export function SourceDialog({ open, session, onClose, onSubmit }: {
-  open: boolean; session: HomeworkSession; onClose: () => void; onSubmit: (path: string, reference: string) => void;
+export function SourceDialog({ open, session, grading, onClose, onSubmit }: {
+  open: boolean; session: HomeworkSession; grading: boolean; onClose: () => void; onSubmit: (path: string, reference: string, identifyGroups: boolean) => void;
 }) {
   const pick = usePicker();
   const [path, setPath] = useState("");
   const [reference, setReference] = useState("");
+  const [identify, setIdentify] = useState(false);
+  const group = !!session.homework.groupWork;
+  const identifyOnly = group && !grading && identify;
   useEffect(() => {
-    if (open) { setPath(session.source); setReference(session.reference); }
+    if (open) { setPath(session.source); setReference(session.reference); setIdentify(false); }
   }, [open, session.source, session.reference]);
   const browse = async () => {
     const p = await pick({ title: "Choose submissions", mode: "any", initialPath: path, action: "Use this" });
     if (p) setPath(p);
   };
   const browseReference = async () => {
-    const p = await pick({ title: "Choose group membership reference", mode: "file" });
+    const p = await pick({ title: "Choose group formation file", mode: "file" });
     if (p) setReference(p);
   };
   return (
     <Dialog open={open} onClose={onClose} maxWidth="sm" fullWidth>
-      <DialogTitle>Submissions</DialogTitle>
+      <DialogTitle>{group ? "Group submissions" : "Submissions"}</DialogTitle>
       <DialogContent>
         <DialogContentText sx={{ mb: 2 }}>
-          Choose a folder (searched recursively), an archive, or a single file. Name uploads <code>Name_StudentID.ext</code>; files sharing a student ID are graded together.
+          {group ? "Choose a folder, archive or report. The agent looks for team members in each hand-in and can cross-check a group formation file."
+            : <>Choose a folder (searched recursively), an archive, or a single file. Name uploads <code>Name_StudentID.ext</code>. Files sharing a student ID are graded together.</>}
         </DialogContentText>
         <Stack spacing={2}>
           <TextField label="Submissions folder or file" value={path} onChange={(e) => setPath(e.target.value)} autoFocus
-            slotProps={{ input: { endAdornment: <IconButton onClick={browse}><FolderOpenRounded /></IconButton>, sx: { fontFamily: "ui-monospace, monospace", fontSize: 14 } } }} />
-          {session.homework.groupWork && (
-            <TextField label="Group membership reference (optional)" value={reference} onChange={(e) => setReference(e.target.value)}
-              helperText="A team CSV or document, or an HTTPS download link. Leave empty to use the hand-in alone."
-              slotProps={{ input: { endAdornment: <IconButton onClick={browseReference}><FolderOpenRounded /></IconButton> } }} />
+            slotProps={{ input: { endAdornment: <IconButton aria-label="Browse submissions" onClick={browse}><FolderOpenRounded /></IconButton>, sx: { fontFamily: "ui-monospace, monospace", fontSize: 14 } } }} />
+          {group && (
+            <TextField label="Group formation file (optional)" value={reference} onChange={(e) => setReference(e.target.value)}
+              helperText="Choose a team CSV or document, or paste an HTTPS download link."
+              slotProps={{ input: { endAdornment: <IconButton aria-label="Browse group formation files" onClick={browseReference}><FolderOpenRounded /></IconButton> } }} />
           )}
-          {session.class && <Alert severity="info">Hand-ins are matched to the {session.class.label} roster. You'll review any uncertain matches.</Alert>}
+          {group && !grading && (
+            <Box>
+              <FormControlLabel control={<Checkbox checked={identify} onChange={(_, on) => setIdentify(on)} />} label="Identify groups with agent" />
+              <Typography variant="body2" color="text.secondary" sx={{ pl: 4 }}>
+                Review members before scoring. This skips graded hand-ins and leaves scores blank. Otherwise the agent identifies members during grading.
+              </Typography>
+            </Box>
+          )}
+          {session.class && !group && <Alert severity="info">Hand-ins are matched to the {session.class.label} roster. You'll review any uncertain matches.</Alert>}
         </Stack>
       </DialogContent>
       <DialogActions sx={{ px: 3, pb: 2.5 }}>
         <Button onClick={onClose}>Cancel</Button>
-        <Button variant="contained" disabled={!path.trim()} onClick={() => onSubmit(path.trim(), reference.trim())}>Load submissions</Button>
+        <Button variant="contained" disabled={!path.trim()} onClick={() => onSubmit(path.trim(), reference.trim(), identifyOnly)}>
+          {identifyOnly ? "Identify groups" : "Load submissions"}
+        </Button>
       </DialogActions>
     </Dialog>
   );

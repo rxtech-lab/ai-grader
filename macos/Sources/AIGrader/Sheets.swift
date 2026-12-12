@@ -324,10 +324,13 @@ struct CriterionSheet: View {
 struct StudentEdit: Identifiable {
   let id = UUID()
   let values: [String: Any]
+  let classID: Int?
 }
 struct StudentSheet: View {
   @ObservedObject var model: Workspace
-  let original: [String: Any], onSave: () -> Void
+  let original: [String: Any]
+  let classID: Int?
+  let onSave: () -> Void
   @State private var fields: [String: String] = [:]
   @State private var history: [StudentSubmission] = []
   @State private var impact: [String: Int] = [:]
@@ -352,8 +355,14 @@ struct StudentSheet: View {
           .padding(.vertical, 4)
         }
         Section("Identity") {
-          TextField("Student ID", text: field("studentId"))
-          TextField("Name", text: field("name"))
+          if let classID {
+            LabeledContent("Student ID", value: fields["studentId"] ?? "")
+            Text("Changes apply only to \(model.courses.first { $0.id == classID }?.label ?? "this class").")
+              .font(.callout).foregroundStyle(.secondary)
+          } else {
+            TextField("Student ID", text: field("studentId"))
+          }
+          TextField("Display name", text: field("name"))
           TextField("First name", text: field("firstName"))
           TextField("Last name", text: field("lastName"))
         }
@@ -367,17 +376,19 @@ struct StudentSheet: View {
             }
           }
         }
-        Section {
-          Button("Delete Student…", systemImage: "trash", role: .destructive) {
-            Task {
-              do {
-                guard let client = model.client else { return }
-                impact = try await client.get(studentPath + "/impact", generation: model.generation)
-                delete = true
-              } catch { self.error = error.localizedDescription }
+        if classID == nil {
+          Section {
+            Button("Delete Student…", systemImage: "trash", role: .destructive) {
+              Task {
+                do {
+                  guard let client = model.client else { return }
+                  impact = try await client.get(studentPath + "/impact", generation: model.generation)
+                  delete = true
+                } catch { self.error = error.localizedDescription }
+              }
             }
+            .foregroundStyle(.red)
           }
-          .foregroundStyle(.red)
         }
         if !error.isEmpty { Section { FormError(message: error) } }
       }
@@ -388,7 +399,9 @@ struct StudentSheet: View {
           Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
         }
         ToolbarItem(placement: .confirmationAction) {
-          Button("Save") { save(false) }.keyboardShortcut(.defaultAction)
+          Button("Save") { save(false) }
+            .disabled((fields["name"] ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            .keyboardShortcut(.defaultAction)
         }
       }
     }
@@ -407,23 +420,26 @@ struct StudentSheet: View {
     .task {
       do {
         guard let client = model.client else { return }
-        history = try await client.studentSubmissions(
+        let entries = try await client.studentSubmissions(
           original["studentId"] as? String ?? "", generation: model.generation)
+        history = entries.filter { classID == nil || $0.homework.classId == classID }
       } catch { self.error = error.localizedDescription }
     }
   }
-  var studentPath: String { "/api/students/" + segment(original["studentId"] as? String ?? "") }
+  var studentPath: String {
+    let base = classID.map { "/api/classes/\($0)" } ?? "/api"
+    return base + "/students/" + segment(original["studentId"] as? String ?? "")
+  }
   func save(_ remove: Bool) {
     busy = true
     Task {
       defer { busy = false }
       do {
-        let route = "/api/students/" + segment(original["studentId"] as? String ?? "")
         if remove {
-          try await model.action(route + "/delete", values: impact, delete: true)
+          try await model.action(studentPath + "/delete", values: impact, delete: true)
         } else {
           try await model.action(
-            route, values: ["original": original, "student": fields], method: "PUT")
+            studentPath, values: ["original": original, "student": fields], method: "PUT")
         }
         onSave()
         dismiss()

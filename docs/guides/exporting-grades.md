@@ -24,9 +24,22 @@ From **Classes**, open the course for the year and term you need, then choose
 The report lists each homework with the student's score, maximum, and grading
 status. An ungraded row has a blank score, and a grade of zero shows as zero.
 
-In an open class, the **Grades** tab shows all grades and the **Students** tab
-its roster. The **Students** destination finds any student; open one to see
-their grades across offerings.
+To correct a name or email for one class, open its **Students** tab and select
+the pencil beside the student. You can also choose **Edit student** from the
+student’s homework menu. The changes appear in that class’s roster and reports.
+
+Use the main **Students** directory to change a shared student ID or see grades
+across offerings. Class-specific fields keep their saved values when you update
+the directory or import a roster.
+
+To remove a student from just one class, right-click their roster or homework
+row and choose **Remove Student from Class**. Confirm to hide that enrollment,
+its submissions and its grades. To undo the removal, open **Recycle Bin** and
+restore the enrollment for that class.
+
+For group homework, right-click the group and choose **Rename Group**. The name
+is saved for that hand-in, even if members are still pending. Renaming leaves
+the original file, membership and grades intact.
 
 ## Export chat
 

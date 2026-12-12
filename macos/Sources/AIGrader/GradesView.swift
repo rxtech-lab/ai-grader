@@ -12,33 +12,48 @@ struct GradesView: View {
   }
   @ObservedObject var model: Workspace
   @Binding var pane: Pane
+  /// Opens the grading-questions sheet at the given question.
+  var answerQuestion: (GroupQuestion.ID) -> Void = { _ in }
   @FocusState private var focused: EditKey?
   @State private var marking: MarkSelection?
   @State private var question: QuestionSelection?
   @State private var displayScale: DisplayScaleSelection?
   @State private var scrollTarget: Int?
 
+  private var panePicker: some View {
+    Picker("Inspector", selection: $pane) {
+      ForEach(Pane.allCases) { pane in
+        if pane == .activity, let row = model.review.current,
+          model.review.jobs[row.queue]?.active == true {
+          Label(pane.rawValue, systemImage: "circle.fill").tag(pane)
+        } else {
+          Text(pane.rawValue).tag(pane)
+        }
+      }
+    }
+    .pickerStyle(.segmented)
+    .labelsHidden()
+    .help("Switch between grades and grading activity")
+  }
+
   var body: some View {
     InspectorScrollSample.active?.inspectorBodies += 1
     return VStack(spacing: 0) {
-      Picker("Inspector", selection: $pane) {
-        ForEach(Pane.allCases) { pane in
-          if pane == .activity, let row = model.review.current,
-            model.review.jobs[row.queue]?.active == true {
-            Label(pane.rawValue, systemImage: "circle.fill").tag(pane)
-          } else {
-            Text(pane.rawValue).tag(pane)
-          }
-        }
-      }
-      .pickerStyle(.segmented)
-      .labelsHidden()
-      .padding(.horizontal, 16).padding(.vertical, 10)
+      panePicker
+        .padding(.horizontal, 16).padding(.vertical, 10)
       Divider()
       Group {
         if let row = model.review.current, let snap = model.review.session {
           switch pane {
-          case .grades: grades(row, snap)
+          case .grades:
+            let picker = GroupStudentPicker(review: model.review) { model.selectRow($0) }
+            VStack(spacing: 0) {
+              if let picker {
+                picker
+                Divider()
+              }
+              grades(row, snap, showIdentity: picker == nil)
+            }
           case .activity: ActivityLog(job: model.review.jobs[row.queue])
           }
         } else {
@@ -82,7 +97,7 @@ struct GradesView: View {
     }
   }
 
-  private func grades(_ row: Row, _ snap: Snapshot) -> some View {
+  private func grades(_ row: Row, _ snap: Snapshot, showIdentity: Bool) -> some View {
     let grades = InspectorScrollSample.measure(\.gradeLookup) { model.review.gradesByIndex(row) }
     let record = model.review.record(row)
     let job = model.review.jobs[row.queue]
@@ -95,43 +110,89 @@ struct GradesView: View {
     return ScrollViewReader { proxy in
       ScrollView {
         LazyVStack(alignment: .leading, spacing: 12) {
-          VStack(alignment: .leading, spacing: 2) {
-            Text(row.name).font(.title3.weight(.semibold)).lineLimit(1)
-            Text(row.displayId).font(.caption).foregroundStyle(.secondary)
-          }
-          .padding(.horizontal, 4)
-          ScoreSummary(
-            scores: scores, questionCount: snap.homework.questions.count, scaled: displayTotal != nil,
-            complete: record?.complete == true, grading: live != nil,
-            editDisplayTotal: {
-              displayScale = DisplayScaleSelection(
-                id: displayKey, name: snap.homework.name, original: snap.homework.totalPoints, custom: displayTotal)
-            })
-          if job?.status == "error", let message = job?.error {
-            Notice(symbol: "xmark.octagon.fill", tint: .red, title: nil, text: message)
-          }
-          if let evidence = record?.memberEvidence {
+          if showIdentity { identity(row) }
+          if row.kind == "group" {
             Notice(
-              symbol: "info.circle.fill", tint: .blue, title: "Group membership", text: evidence)
+              symbol: "person.2.fill", tint: .blue, title: "Group membership",
+              text: membershipHint(job),
+              actionTitle: "Identify Group Members", actionID: "identify-group-members",
+              action: model.review.cancellable(row) ? nil : { model.identifyGroupMembers([row]) })
+              .disabled(!model.status.isEmpty)
+          } else {
+            ScoreSummary(
+              scores: scores, questionCount: snap.homework.questions.count, scaled: displayTotal != nil,
+              complete: record?.complete == true, grading: live != nil, individual: snap.homework.groupWork == true,
+              editDisplayTotal: {
+                displayScale = DisplayScaleSelection(
+                  id: displayKey, name: snap.homework.name, original: snap.homework.totalPoints, custom: displayTotal)
+              })
           }
-          if let feedback = record?.feedback, !feedback.isEmpty {
-            VStack(alignment: .leading, spacing: 4) {
-              Text("OVERALL FEEDBACK").font(.caption2.weight(.semibold))
-                .foregroundStyle(.secondary)
-              Text(feedback).textSelection(.enabled)
-            }
-            .padding(.horizontal, 4)
-          }
+          notices(row, job: job, record: record)
+          feedback(record)
           questionCards(row, snapshot: snap, grades: grades, scores: scores.byQuestion, live: live)
         }
         .padding(16)
         .traceInspectorScroll(.grades, items: snap.homework.questions.count)
       }
+      .id(showIdentity ? nil : row.id)
       .onChange(of: scrollTarget) { _, target in
         if let target { proxy.scrollTo(target, anchor: .top) }
         scrollTarget = nil
       }
     }
+  }
+}
+
+extension GradesView {
+  @ViewBuilder private func notices(_ row: Row, job: Job?, record: Record?) -> some View {
+    if job?.status == "error", let message = job?.error {
+      if let question = model.review.groupQuestions.first(where: { $0.group.queue == row.queue }) {
+        Notice(
+          symbol: "questionmark.bubble.fill", tint: .orange, title: "The agent needs your answer",
+          text: question.issue, actionTitle: "Answer Question", actionID: "answer-group-question",
+          action: { answerQuestion(question.id) })
+      } else {
+        Notice(symbol: "xmark.octagon.fill", tint: .red, title: nil, text: message)
+      }
+    }
+    if let evidence = record?.memberEvidence {
+      Notice(
+        symbol: "info.circle.fill", tint: .blue, title: "Group membership", text: evidence)
+    }
+  }
+
+  private func identity(_ row: Row) -> some View {
+    let team = model.review.group(containing: row.id)
+    return VStack(alignment: .leading, spacing: 2) {
+      Text(row.kind == "group" ? team?.group.name ?? row.name : row.name)
+        .font(.title3.weight(.semibold)).lineLimit(1)
+      if let team, row.kind != "group" {
+        Text([team.group.name, row.displayId].filter { !$0.isEmpty }.joined(separator: " · "))
+          .font(.caption).foregroundStyle(.secondary)
+      } else if !row.displayId.isEmpty {
+        Text(row.displayId).font(.caption).foregroundStyle(.secondary)
+      }
+    }
+    .padding(.horizontal, 4)
+  }
+
+  @ViewBuilder private func feedback(_ record: Record?) -> some View {
+    if let feedback = record?.feedback, !feedback.isEmpty {
+      VStack(alignment: .leading, spacing: 4) {
+        Text("OVERALL FEEDBACK").font(.caption2.weight(.semibold))
+          .foregroundStyle(.secondary)
+        Text(feedback).textSelection(.enabled)
+      }
+      .padding(.horizontal, 4)
+    }
+  }
+
+  private func membershipHint(_ job: Job?) -> String {
+    if let status = job?.identificationStatus { return status }
+    if job?.active == true || job?.status == "queued" {
+      return "Grading the group submission…"
+    }
+    return "Find members in this report and any group formation file without assigning scores."
   }
 
   private func questionCards(
@@ -146,7 +207,7 @@ struct GradesView: View {
       let grade = grades[index]
       let key = EditKey(book: model.book, route: model.activeRoute, row: row.id, criterion: index)
       let drawn = live?.drawings?[String(index)]
-      let canEdit = row.record >= 0
+      let canEdit = model.review.canEdit(row)
       QuestionCard(
         index: index, question: item, grade: grade, score: scores[index],
         marks: drawn ?? grade?.annotations ?? [],
@@ -200,14 +261,14 @@ struct GradesView: View {
         .accessibilityLabel("\(question.title) score")
         .accessibilityIdentifier("score-\(row.id)-\(index)")
         .focused($focused, equals: key)
-        .disabled(row.record < 0)
+        .disabled(!model.review.canEdit(row))
         .onSubmit {
           _ = model.submit(key)
           focused = key
         }
         .frame(width: 56)
       }
-      Text("/ \(question.totalPoints.formatted())").foregroundStyle(.secondary).monospacedDigit()
+      Text("/ \(question.totalPoints.formatted())").foregroundStyle(.secondary).monospacedDigit().fixedSize()
     }
     .font(.callout)
     if let message = model.drafts[key]?.error { FormError(message: message) }
@@ -259,11 +320,20 @@ private struct Notice: View {
   let symbol: String, tint: Color
   let title: String?
   let text: String
+  var actionTitle = ""
+  var actionID = ""
+  var action: (() -> Void)?
   var body: some View {
     Label {
       VStack(alignment: .leading, spacing: 2) {
         if let title { Text(title).fontWeight(.semibold) }
         Text(text).textSelection(.enabled)
+        if let action {
+          Button(actionTitle, action: action)
+            .buttonStyle(.borderedProminent)
+            .accessibilityIdentifier(actionID)
+            .padding(.top, 6)
+        }
       }
     } icon: {
       Image(systemName: symbol).foregroundStyle(tint)
@@ -282,15 +352,18 @@ private struct ScoreSummary: View {
   let scaled: Bool
   let complete: Bool
   let grading: Bool
+  let individual: Bool
   let editDisplayTotal: () -> Void
   var body: some View {
     let final = scores.final
     let earned = scores.earned.formatted()
     let possible = scores.possible.formatted()
     let gradedCount = scores.byQuestion.count
+    let awaiting = individual && gradedCount == 0
+    let details = "\(earned) of \(possible) points · \(gradedCount)/\(questionCount) questions"
     VStack(alignment: .leading, spacing: 6) {
       HStack {
-        Text(scaled ? "SCALED SCORE" : "FINAL SCORE")
+        Text(scaled ? "SCALED SCORE" : individual ? "INDIVIDUAL SCORE" : "FINAL SCORE")
           .font(.caption2.weight(.semibold)).foregroundStyle(.secondary)
         Spacer(minLength: 4)
         Button(action: editDisplayTotal) {
@@ -302,7 +375,7 @@ private struct ScoreSummary: View {
         .accessibilityIdentifier("set-display-total")
       }
       HStack(alignment: .firstTextBaseline, spacing: 6) {
-        Text(final.formatted(.number.precision(.fractionLength(0...2))))
+        Text(awaiting ? "—" : final.formatted(.number.precision(.fractionLength(0...2))))
           .font(.system(size: 40, weight: .bold, design: .rounded)).monospacedDigit()
           .contentTransition(.numericText(value: final))
           .animation(.smooth, value: final)
@@ -311,7 +384,7 @@ private struct ScoreSummary: View {
       .accessibilityElement(children: .combine)
       .accessibilityIdentifier("overall-score")
       HStack(spacing: 8) {
-        Text("\(earned) of \(possible) points · \(gradedCount)/\(questionCount) questions")
+        Text(awaiting ? "Awaiting individual scores" : details)
           .font(.caption).foregroundStyle(.secondary)
         if grading {
           Chip(text: "Grading…", tint: .accentColor)
@@ -442,8 +515,10 @@ private struct QuestionCard<ScoreField: View>: View {
         }
       }
       if let feedback = grade?.feedback, !feedback.isEmpty {
+        // Recreate the selectable text when a live grade replaces its feedback.
         Text(feedback).font(.callout).textSelection(.enabled)
           .fixedSize(horizontal: false, vertical: true)
+          .id(feedback)
       }
       if !marks.isEmpty {
         LazyVStack(spacing: 4) {
@@ -507,91 +582,6 @@ private struct MarkRow: View {
     .padding(.vertical, 6).padding(.horizontal, 8)
     .background(.quaternary.opacity(0.6), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
     .opacity(pending ? 0.75 : 1)
-  }
-}
-
-/// Live agent activity for one hand-in. Follows new output unless scrolled away.
-private struct ActivityLog: View {
-  let job: Job?
-  @State private var follow = true
-  var body: some View {
-    if let job, job.status != "idle" {
-      let log = job.log ?? []
-      VStack(spacing: 0) {
-        HStack(spacing: 8) {
-          Chip(
-            text: job.status,
-            tint: job.status == "error" ? .red : job.status == "done" ? .green : .accentColor)
-          if let started = job.startedAt {
-            TimelineView(.periodic(from: .now, by: 1)) { context in
-              let end = job.finishedAt ?? context.date.timeIntervalSince1970 * 1000
-              let seconds = max(0, Int((end - started) / 1000))
-              Text(String(format: "%d:%02d", seconds / 60, seconds % 60))
-                .font(.caption.monospacedDigit()).foregroundStyle(.secondary)
-            }
-          }
-          Spacer()
-          Toggle("Follow", isOn: $follow).toggleStyle(.button).controlSize(.small)
-        }
-        .padding(.horizontal, 16).padding(.vertical, 8)
-        Divider()
-        ScrollViewReader { proxy in
-          ScrollView {
-            LazyVStack(alignment: .leading, spacing: 0) {
-              ForEach(log.indices, id: \.self) { index in
-                LogEntry(line: log[index])
-              }
-              if job.active {
-                ProgressView().progressViewStyle(.linear).padding(.vertical, 10)
-              }
-              Color.clear.frame(height: 1).id("end")
-            }
-            .padding(.horizontal, 16).padding(.vertical, 10)
-            .traceInspectorScroll(.activity, items: log.count)
-          }
-          .onAppear { if follow { proxy.scrollTo("end", anchor: .bottom) } }
-          .onChange(of: log.count) { _, _ in
-            if follow { proxy.scrollTo("end", anchor: .bottom) }
-          }
-          .onChange(of: follow) { _, enabled in
-            if enabled { proxy.scrollTo("end", anchor: .bottom) }
-          }
-        }
-      }
-    } else {
-      ContentUnavailableView(
-        "No Activity", systemImage: "waveform.path.ecg",
-        description: Text("No grading activity for this hand-in yet."))
-    }
-  }
-}
-
-private struct LogEntry: View {
-  let line: LogLine
-  private var style: (symbol: String, tint: Color?) {
-    switch line.kind {
-    case "summary": return ("brain", .secondary)
-    case "message": return ("bubble.left", nil)
-    case "question": return ("mappin.and.ellipse", .accentColor)
-    case "mark": return ("paintbrush.pointed", .blue)
-    case "grade": return ("checkmark.circle.fill", .green)
-    case "deduction": return ("minus.circle.fill", .orange)
-    default: return ("info.circle", .secondary)
-    }
-  }
-  var body: some View {
-    InspectorScrollSample.active?.activityBodies += 1
-    return HStack(alignment: .firstTextBaseline, spacing: 8) {
-      Image(systemName: style.symbol).frame(width: 16)
-      Text(line.text)
-        .italic(line.kind == "summary")
-        .fontWeight(line.kind == "grade" || line.kind == "deduction" ? .semibold : nil)
-        .textSelection(.enabled)
-        .frame(maxWidth: .infinity, alignment: .leading)
-    }
-    .font(.callout)
-    .foregroundStyle(style.tint.map { AnyShapeStyle($0) } ?? AnyShapeStyle(.primary))
-    .padding(.vertical, 4)
   }
 }
 

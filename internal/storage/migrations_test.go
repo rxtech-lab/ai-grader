@@ -461,3 +461,34 @@ func exerciseGradebook(t *testing.T, p vault.Profile, points float64) {
 		t.Fatal("profile counts", probe, err)
 	}
 }
+
+func TestSubmissionMigrationFromVersionFour(t *testing.T) {
+	ctx := t.Context()
+	db, err := Open(ctx, ":memory:", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	hw := grader.Homework{ID: "quiz", Title: "Quiz", TotalPoints: 5, Questions: []grader.Question{{Title: "Answer", TotalPoints: 5}}}
+	student := grader.Student{ID: "001", Name: "Ada"}
+	if err := db.Prepare(ctx, hw, []grader.Submission{{Student: student}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.SaveQuestionGrade(ctx, hw, student, grader.Grade{Index: 0, Score: 4}); err != nil {
+		t.Fatal(err)
+	}
+	// Recreate the last schema before per-homework removals.
+	for _, query := range []string{"DROP TABLE deleted_enrollments", "DROP TABLE group_display_names", "DROP TABLE class_student_overrides", "DROP TABLE deleted_submissions", "ALTER TABLE group_submission_members DROP COLUMN group_name", "DELETE FROM grader_migrations WHERE version>=5"} {
+		if _, err := db.db.ExecContext(ctx, query); err != nil {
+			t.Fatal(err)
+		}
+	}
+	versions, err := db.Migrate(ctx, false)
+	if err != nil || len(versions) != 4 || versions[0] != 5 || versions[1] != 6 || versions[2] != 7 || versions[3] != 8 {
+		t.Fatalf("upgrade from v4: %v, %v", versions, err)
+	}
+	records, err := db.Records(ctx, hw.GradebookID())
+	if err != nil || len(records) != 1 || len(records[0].Grades) != 1 || records[0].Grades[0].Score != 4 {
+		t.Fatalf("lost existing grade: %+v, %v", records, err)
+	}
+}

@@ -504,7 +504,11 @@ internal sealed partial class MainWindow : Window
                     if (e.Type == "job")
                     {
                         var j = JsonSerializer.Deserialize<Job>(e.Json, GraderClient.Json)!;
+                        bool ask =
+                            j.Issue != null && !review.Jobs.Values.Any(job => job.Issue != null);
                         review.Jobs[j.Index] = j;
+                        if (ask && activeDialog == null)
+                            _ = GradingQuestions();
                     }
                     if (
                         review.Current is { } after

@@ -39,7 +39,6 @@ struct SettingsView: View {
         case .container: ContainerSettings(model: model)
         }
       }
-      .navigationTitle(stored)
       .disabled(model.client == nil)
       .overlay {
         if model.client == nil {
@@ -49,39 +48,47 @@ struct SettingsView: View {
         }
       }
     }
-    .frame(width: 780, height: 560)
+    .frame(width: 820, height: 620)
+    // Settings can restore its own title bar after the scene style is applied.
+    .background(WorkspaceWindow { window in
+      window.titleVisibility = .hidden
+      window.titlebarAppearsTransparent = true
+      window.titlebarSeparatorStyle = .none
+    })
   }
 }
 
 /// Shared JSON plumbing for the settings panes.
-@MainActor private struct SettingsAPI {
+@MainActor struct SettingsAPI {
   let model: Workspace
-  func data(_ path: String, method: String = "GET", body: [String: Any]? = nil, timeout: TimeInterval? = nil)
-    async throws -> Data
-  {
+  func data(
+    _ path: String, method: String = "GET", body: [String: Any]? = nil, timeout: TimeInterval? = nil
+  ) async throws -> Data {
     guard let client = model.client else { throw GraderError("Start the service.") }
     return try await client.bytes(
       path, generation: model.generation, method: method,
       body: try body.map { try JSONSerialization.data(withJSONObject: $0) }, timeout: timeout)
   }
-  func object(_ path: String, method: String = "GET", body: [String: Any]? = nil, timeout: TimeInterval? = nil)
-    async throws -> [String: Any]
-  {
+  func object(
+    _ path: String, method: String = "GET", body: [String: Any]? = nil, timeout: TimeInterval? = nil
+  ) async throws -> [String: Any] {
     let raw = try await data(path, method: method, body: body, timeout: timeout)
     return try JSONSerialization.jsonObject(with: raw) as? [String: Any] ?? [:]
   }
-  func decode<T: Decodable>(_ path: String) async throws -> T {
-    try JSONDecoder().decode(T.self, from: await data(path))
+  func decode<T: Decodable>(
+    _ path: String, method: String = "GET", body: [String: Any]? = nil, timeout: TimeInterval? = nil
+  ) async throws -> T {
+    try JSONDecoder().decode(T.self, from: await data(path, method: method, body: body, timeout: timeout))
   }
 }
 
 /// Runs a settings operation behind a status overlay and reports failures in an alert.
-private struct Activity {
+struct Activity {
   var label = ""
   var alert = ""
 }
 
-private extension View {
+extension View {
   func activity(_ state: Binding<Activity>) -> some View {
     overlay(alignment: .top) {
       if !state.wrappedValue.label.isEmpty {
@@ -102,7 +109,7 @@ private extension View {
   }
 }
 
-@MainActor private func run(
+@MainActor func run(
   _ state: Binding<Activity>, _ label: String, done: String? = nil,
   _ operation: @escaping @MainActor () async throws -> Void
 ) {
@@ -185,77 +192,6 @@ private struct GeneralSettings: View {
   }
 }
 
-// MARK: Agent
-
-private struct AgentSettings: View {
-  @ObservedObject var model: Workspace
-  @State private var name = ""
-  @State private var concurrency = 3
-  @State private var loaded = false
-  @State private var catalogError = ""
-  @State private var state = Activity()
-  private var models: [ModelOption] { model.modelCatalog[""] ?? [] }
-  var body: some View {
-    Form {
-      Section {
-        Picker("Grading model", selection: $name) {
-          Text("Agent default").tag("")
-          if !models.isEmpty { Divider() }
-          ForEach(models) { Text($0.label).tag($0.id) }
-          if !name.isEmpty && !models.contains(where: { $0.id == name }) {
-            Text(name).tag(name)
-          }
-        }
-        Stepper(value: $concurrency, in: 1...32) {
-          LabeledContent("Parallel submissions", value: "\(concurrency)")
-        }
-      } header: {
-        Text("Grading")
-      } footer: {
-        if catalogError.isEmpty {
-          Text("Used for grading and as the default Codex model in the Assistant.")
-        } else {
-          HStack {
-            FormError(message: catalogError)
-            Button("Retry") { Task { await loadModels(reload: true) } }
-          }
-        }
-      }
-      Section {
-        HStack {
-          Spacer()
-          Button("Save") { save() }
-            .primaryButtonStyle()
-            .keyboardShortcut(.defaultAction)
-            .disabled(!loaded)
-        }
-      }
-    }
-    .formStyle(.grouped)
-    .activity($state)
-    .task {
-      if let payload = try? await SettingsAPI(model: model).object("/api/settings") {
-        name = payload["model"] as? String ?? ""
-        concurrency = payload["concurrency"] as? Int ?? 3
-        loaded = true
-      }
-      await loadModels()
-    }
-  }
-  private func loadModels(reload: Bool = false) async {
-    catalogError = ""
-    do { try await model.loadModels("", reload: reload) } catch {
-      catalogError = error.localizedDescription
-    }
-  }
-  private func save() {
-    run($state, "Saving agent settings…", done: "Agent settings saved") {
-      try await model.action(
-        "/api/settings", values: ["model": name, "concurrency": concurrency], method: "PUT")
-    }
-  }
-}
-
 // MARK: Container
 
 private struct ContainerSettings: View {
@@ -265,7 +201,10 @@ private struct ContainerSettings: View {
   @State private var imagesError = ""
   @State private var runtime = "docker"
   @State private var enabled = false
-  @State private var image = ""
+  @State private var choice = GradingImageChoice()
+  @State private var loaded = false
+  @State private var managing = false
+  @State private var tested = ""
   @State private var capacity = 3
   @State private var saved: [String: Any] = [:]
   @State private var digest = ""
@@ -275,30 +214,72 @@ private struct ContainerSettings: View {
   @State private var state = Activity()
   private var api: SettingsAPI { SettingsAPI(model: model) }
   private var current: RuntimeInfo? { runtimes.first { $0.runtime == runtime } }
-  private var trimmed: String { image.trimmingCharacters(in: .whitespacesAndNewlines) }
+  private var reference: String { choice.reference }
+  private var canSave: Bool {
+    if reference.isEmpty { return false }
+    if !enabled, reference == saved["image"] as? String { return true }
+    return choice.verified == reference || tested == reference || images.contains { $0.reference == reference }
+  }
+
+  private var savedRuntime: String { saved["runtime"] as? String ?? "docker" }
+  private var dirty: Bool {
+    enabled != (saved["enabled"] as? Bool ?? false) || runtime != savedRuntime
+      || reference != (saved["image"] as? String ?? "") || capacity != (saved["capacity"] as? Int ?? 3)
+  }
+  private var runtimeStatus: (text: String, color: Color) {
+    guard let current else { return ("Checking…", .secondary) }
+    if !current.supported { return ("Unsupported", .red) }
+    if !current.installed { return ("Not installed", .orange) }
+    return current.running ? ("Running", .green) : ("Not running", .orange)
+  }
 
   var body: some View {
     Form {
       runtimeSection
-      executionSection
-      imagesSection
+      if loaded {
+        executionSection
+        imageSection
+        storageSection
+      }
     }
     .formStyle(.grouped)
     .activity($state)
     .task { await loadAll() }
-    .onChange(of: runtime) { _, _ in Task { await loadImages() } }
-    .sheet(isPresented: $pulling) {
-      PullImageSheet(runtime: current?.name ?? runtime) { reference in
-        try await pull(reference)
-      }
+
+    .onChange(of: [runtime, reference]) { _, _ in
+      if tested != reference || runtime != saved["runtime"] as? String { digest = ""; tested = "" }
     }
+    .sheet(isPresented: $managing) { localImages }
     .confirmationDialog(
       "Install Apple container?", isPresented: $installing, titleVisibility: .visible
     ) {
       Button("Download and Install") { installRuntime() }
       Button("Cancel", role: .cancel) {}
     } message: {
-      Text("AI Grader downloads Apple’s latest signed installer from GitHub (about 170 MB), verifies Apple’s signature, and asks for your administrator password to install it.")
+      Text("""
+        AI Grader downloads Apple’s latest signed installer from GitHub (about 170 MB), \
+        verifies Apple’s signature, and asks for your administrator password to install it.
+        """)
+    }
+  }
+
+  private var localImages: some View {
+    NavigationStack {
+      Form { imagesSection }
+        .formStyle(.grouped)
+        .navigationTitle("Local Images")
+        .toolbar {
+          ToolbarItem(placement: .confirmationAction) {
+            Button("Done") { managing = false }
+          }
+        }
+    }
+    .sheetFrame(width: 600, height: 460)
+    .activity($state)
+    .sheet(isPresented: $pulling) {
+      PullImageSheet(runtime: current?.name ?? runtime, images: images) { reference in
+        try await pull(reference)
+      }
     }
     .confirmationDialog(
       "Remove \(removal?.reference ?? "image")?", isPresented: Binding(
@@ -313,88 +294,103 @@ private struct ContainerSettings: View {
   }
 
   private var runtimeSection: some View {
-    Section {
-      Picker("Runtime", selection: $runtime) {
+    Section("Runtime") {
+      Picker("Runtime", selection: Binding(get: { runtime }, set: { selected in
+        runtime = selected
+        images = []
+        Task { await loadImages() }
+      })) {
         ForEach(runtimes) { item in
           Text(item.name).tag(item.runtime).disabled(!item.supported)
         }
         if runtimes.isEmpty { Text("Docker").tag("docker") }
       }
-      if let current {
-        LabeledContent("Version", value: current.version ?? "—")
-        LabeledContent("Status") {
-          HStack(spacing: 6) {
-            Circle().fill(current.running ? Color.green : Color.orange).frame(width: 8, height: 8)
-            Text(
-              !current.supported ? "Unsupported" : !current.installed ? "Not installed"
-                : current.running ? "Running" : "Not running")
-          }
-        }
-        if let detail = current.detail, !detail.isEmpty {
-          Text(detail).font(.callout).foregroundStyle(.secondary)
-        }
+      if let version = current?.version {
+        LabeledContent("Version", value: version)
       }
-    } header: {
-      HStack {
-        Text("Runtime")
-        Spacer()
-        if let current, current.installable == true {
-          Button("Install…") { installing = true }
-        }
-        if let current, current.runtime == "container", current.installed, !current.running {
-          Button("Start Service") { startRuntime() }
-        }
-        Button("Refresh", systemImage: "arrow.clockwise") { Task { await loadAll() } }
+      LabeledContent("Status") {
+        HStack(spacing: 8) {
+          Label {
+            Text(runtimeStatus.text)
+          } icon: {
+            Image(systemName: "circle.fill").foregroundStyle(runtimeStatus.color).imageScale(.small)
+          }
+          if let current, current.installable == true {
+            Button("Install…") { installing = true }
+          }
+          if let current, current.runtime == "container", current.installed, !current.running {
+            Button("Start Service") { startRuntime() }
+          }
+          Button("Refresh", systemImage: "arrow.clockwise") {
+            Task {
+              if loaded { await refreshRuntime() } else { await loadAll() }
+            }
+          }
           .labelStyle(.iconOnly)
           .buttonStyle(.borderless)
           .help("Refresh runtime status")
+        }
       }
-    } footer: {
-      Text("Docker runs grading containers in Docker Desktop. Apple container runs each one in a lightweight VM on Apple silicon.")
+      if let detail = current?.detail, !detail.isEmpty {
+        Text(detail).font(.callout).foregroundStyle(.secondary)
+      }
     }
   }
 
   private var executionSection: some View {
-    Section {
-      Toggle("Run student code in grading containers", isOn: $enabled)
-      LabeledContent("Grading image") {
-        HStack(spacing: 6) {
-          TextField("Grading image", text: $image, prompt: Text("registry/image:tag"))
-            .labelsHidden()
-            .textFieldStyle(.roundedBorder)
-          Menu {
-            if images.isEmpty { Text("No local images") }
-            ForEach(images) { item in
-              Button(item.reference) { image = item.reference }
-            }
-          } label: {
-            Image(systemName: "chevron.up.chevron.down")
-          }
-          .menuStyle(.borderlessButton)
-          .fixedSize()
-          .help("Choose a local image")
+    Section("Execution") {
+      Toggle(isOn: $enabled) {
+        Text("Run student code in isolated containers")
+        Text("Grading agents run submissions inside the grading image, never on this Mac.")
+      }
+      LabeledContent("Maximum containers") {
+        HStack(spacing: 8) {
+          Text("\(capacity)").monospacedDigit()
+          Stepper("Maximum containers", value: $capacity, in: 1...16).labelsHidden()
         }
       }
-      Stepper(value: $capacity, in: 1...16) {
-        LabeledContent("Maximum containers", value: "\(capacity)")
-      }
-      if !digest.isEmpty {
+    }
+  }
+
+  private var imageSection: some View {
+    Section {
+      GradingImagePicker(choice: $choice, images: images, download: testImage)
+      if !digest.isEmpty, tested == reference {
         LabeledContent("Digest") {
-          Text(digest).font(.caption.monospaced()).textSelection(.enabled)
+          Text(digest).font(.caption.monospaced()).lineLimit(1).truncationMode(.middle)
+            .textSelection(.enabled).help(digest)
         }
       }
     } header: {
-      Text("Execution")
+      Text("Grading Image")
+    }
+  }
+
+  private var storageSection: some View {
+    Section {
+      LabeledContent {
+        Button("Manage…") { managing = true }
+      } label: {
+        Text("Local images")
+        Text(images.isEmpty ? "No images in \(current?.name ?? runtime)"
+          : "\(images.count) image\(images.count == 1 ? "" : "s") in \(current?.name ?? runtime)")
+      }
     } footer: {
       HStack {
-        Text("Containers run student code offline and in isolation while grading.")
+        Text("Applying downloads the selected version if it isn’t installed yet.")
         Spacer()
-        Button("Test Image") { testImage() }.disabled(trimmed.isEmpty)
-        Button("Save") { save() }
+        Button("Revert") { revert() }.disabled(!dirty)
+        Button("Apply") { save() }
           .primaryButtonStyle()
-          .disabled(trimmed.isEmpty)
+          .keyboardShortcut(.defaultAction)
+          .disabled(!dirty || !canSave)
       }
     }
+  }
+
+  private func useImage(_ item: ContainerImage) {
+    choice = GradingImageChoice(item.reference)
+    managing = false
   }
 
   private var imagesSection: some View {
@@ -422,7 +418,7 @@ private struct ContainerSettings: View {
           }
           Spacer()
           Menu {
-            Button("Use for Grading", systemImage: "checkmark.circle") { image = item.reference }
+            Button("Use for Grading", systemImage: "checkmark.circle") { useImage(item) }
             Button("Pull Latest", systemImage: "arrow.down.circle") {
               run($state, "Pulling \(item.reference)…", done: "Pulled \(item.reference)") {
                 try await pull(item.reference)
@@ -439,13 +435,13 @@ private struct ContainerSettings: View {
           .fixedSize()
         }
         .contextMenu {
-          Button("Use for Grading") { image = item.reference }
+          Button("Use for Grading") { useImage(item) }
           Button("Remove…", role: .destructive) { removal = item }
         }
       }
     } header: {
       HStack {
-        Text("Images")
+        Text(current?.name ?? runtime)
         Spacer()
         Button("Pull Image…", systemImage: "arrow.down.circle") { pulling = true }
           .disabled(current?.running != true)
@@ -458,54 +454,69 @@ private struct ContainerSettings: View {
     if let date = iso.date(from: text) { return date.formatted(date: .abbreviated, time: .omitted) }
     return text
   }
+}
 
-  private func loadAll() async {
+private extension ContainerSettings {
+  func loadAll() async {
     do {
       let diagnostics = try await api.object("/api/containers")
       let settings = diagnostics["settings"] as? [String: Any] ?? [:]
       saved = settings
       runtime = settings["runtime"] as? String ?? "docker"
       enabled = settings["enabled"] as? Bool ?? false
-      image = settings["image"] as? String ?? ""
+      choice = GradingImageChoice(settings["image"] as? String ?? ImageReference.official)
+      loaded = true
       capacity = settings["capacity"] as? Int ?? 3
       digest = diagnostics["digest"] as? String ?? ""
+      tested = digest.isEmpty ? "" : reference
     } catch { state.alert = error.localizedDescription }
+    await refreshRuntime()
+  }
+  func refreshRuntime() async {
     runtimes = (try? await api.decode("/api/containers/runtimes")) ?? []
     await loadImages()
   }
-  private func loadImages() async {
+  func loadImages() async {
     imagesError = ""
+    let target = runtime
     do {
-      images = try await api.decode("/api/containers/images?runtime=\(runtime)")
+      let result: [ContainerImage] = try await api.decode("/api/containers/images?runtime=\(target)")
+      guard target == runtime else { return }
+      images = result
     } catch {
+      guard target == runtime else { return }
       images = []
       imagesError = current?.running == false
         ? (current?.detail ?? "The runtime is not running.") : error.localizedDescription
     }
   }
-  private func pull(_ reference: String) async throws {
+  func pull(_ reference: String) async throws {
     _ = try await api.object(
       "/api/containers/images/pull", method: "POST", body: ["runtime": runtime, "image": reference],
       timeout: 620)
     await loadImages()
   }
-  private func remove(_ item: ContainerImage) {
+  func remove(_ item: ContainerImage) {
     run($state, "Removing \(item.reference)…") {
       _ = try await api.data(
         "/api/containers/images/remove", method: "POST",
         body: ["runtime": runtime, "image": item.reference])
+      if item.reference == tested { tested = ""; digest = "" }
       await loadImages()
     }
   }
-  private func installRuntime() {
-    run($state, "Downloading and installing Apple container…", done: "Apple container installed. Start the service to use it.") {
+  func installRuntime() {
+    run(
+      $state, "Downloading and installing Apple container…",
+      done: "Apple container installed. Start the service to use it."
+    ) {
       runtimes = try JSONDecoder().decode(
         [RuntimeInfo].self,
         from: await api.data("/api/containers/runtimes/\(runtime)/install", method: "POST", timeout: 1260))
       await loadImages()
     }
   }
-  private func startRuntime() {
+  func startRuntime() {
     run($state, "Starting \(current?.name ?? runtime)…") {
       runtimes = try JSONDecoder().decode(
         [RuntimeInfo].self,
@@ -513,26 +524,36 @@ private struct ContainerSettings: View {
       await loadImages()
     }
   }
-  private var config: [String: Any] {
-    ["enabled": enabled, "runtime": runtime, "image": trimmed, "capacity": capacity]
+  func revert() {
+    let previous = runtime
+    runtime = savedRuntime
+    enabled = saved["enabled"] as? Bool ?? false
+    capacity = saved["capacity"] as? Int ?? 3
+    choice = GradingImageChoice(saved["image"] as? String ?? ImageReference.official)
+    if previous != runtime {
+      images = []
+      Task { await loadImages() }
+    }
   }
-  private func testImage() {
-    run($state, "Checking image…") {
+  var config: [String: Any] {
+    ["enabled": enabled, "runtime": runtime, "image": reference, "capacity": capacity]
+  }
+  func testImage() {
+    run($state, "Downloading \(reference)…") {
       let result = try await api.object(
-        "/api/containers/pull", method: "POST", body: ["runtime": runtime, "image": trimmed],
+        "/api/containers/pull", method: "POST", body: ["runtime": runtime, "image": reference],
         timeout: 620)
       digest = result["digest"] as? String ?? ""
-      state.alert = "The image is available."
+      tested = reference
       await loadImages()
     }
   }
-  private func save() {
+  func save() {
     run($state, enabled ? "Preparing grading image…" : "Saving container settings…",
-      done: "Container settings saved")
-    {
+      done: "Container settings saved") {
       if enabled {
         _ = try await api.object(
-          "/api/containers/pull", method: "POST", body: ["runtime": runtime, "image": trimmed],
+          "/api/containers/pull", method: "POST", body: ["runtime": runtime, "image": reference],
           timeout: 620)
         state.label = "Applying container settings…"
       }
@@ -541,6 +562,7 @@ private struct ContainerSettings: View {
         timeout: 300)
       saved = diagnostics["settings"] as? [String: Any] ?? config
       digest = diagnostics["digest"] as? String ?? ""
+      tested = digest.isEmpty ? "" : reference
       await loadImages()
     }
   }
@@ -549,18 +571,18 @@ private struct ContainerSettings: View {
 /// A dedicated sheet for pulling an image into the selected runtime.
 private struct PullImageSheet: View {
   let runtime: String
+  let images: [ContainerImage]
   let pull: (String) async throws -> Void
   @Environment(\.dismiss) private var dismiss
-  @State private var reference = ""
+  @State private var choice = GradingImageChoice()
   @State private var busy = false
   @State private var error = ""
-  private var trimmed: String { reference.trimmingCharacters(in: .whitespacesAndNewlines) }
+  private var reference: String { choice.reference }
   var body: some View {
     NavigationStack {
       Form {
         Section {
-          TextField("Image", text: $reference, prompt: Text("ghcr.io/owner/image:tag"))
-            .onSubmit(submit)
+          GradingImagePicker(choice: $choice, images: images)
         } footer: {
           Text("Downloads the image from its registry into \(runtime).")
         }
@@ -573,25 +595,25 @@ private struct PullImageSheet: View {
           Button("Cancel") { dismiss() }
         }
         ToolbarItem(placement: .confirmationAction) {
-          Button("Pull", action: submit).disabled(trimmed.isEmpty)
+          Button("Pull", action: submit).disabled(reference.isEmpty)
         }
       }
     }
-    .frame(minWidth: 460, idealWidth: 460, minHeight: 260, idealHeight: 260)
+    .frame(minWidth: 550, idealWidth: 550, minHeight: 350, idealHeight: 350)
     .frame(maxHeight: .infinity)
     .disabled(busy)
     .overlay(alignment: .top) {
-      if busy { StatusOverlay(text: "Pulling \(trimmed)…").padding(.top, 14) }
+      if busy { StatusOverlay(text: "Pulling \(reference)…").padding(.top, 14) }
     }
   }
   private func submit() {
-    guard !trimmed.isEmpty, !busy else { return }
+    guard !reference.isEmpty, !busy else { return }
     Task {
       busy = true
       error = ""
       defer { busy = false }
       do {
-        try await pull(trimmed)
+        try await pull(reference)
         dismiss()
       } catch { self.error = error.localizedDescription }
     }

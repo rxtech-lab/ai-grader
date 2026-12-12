@@ -9,14 +9,14 @@ import type { GradeRecord, Homework, Student } from "../api/types";
 import { useFeedback } from "./Feedback";
 import { fmt, ScoreBar } from "./common";
 
-export function EditStudentDialog({ student, onClose, onSaved }: { student: Student | null; onClose: () => void; onSaved: () => void }) {
+export function EditStudentDialog({ student, classId, onClose, onSaved }: { classId?: number; student: Student | null; onClose: () => void; onSaved: () => void }) {
   const feedback = useFeedback();
   const [draft, setDraft] = useState<Student | null>(null);
   useEffect(() => setDraft(student), [student]);
   if (!draft || !student) return <Dialog open={false} />;
   const set = (patch: Partial<Student>) => setDraft({ ...draft, ...patch });
   const save = async () => {
-    const saved = await feedback.run("Saving student…", () => api.updateStudent(student, draft), (s) => `Saved ${s.name}`);
+    const saved = await feedback.run("Saving student…", () => api.updateStudent(student, draft, classId), (s) => `Saved ${s.name}`);
     if (saved) onSaved();
   };
   return (
@@ -24,28 +24,48 @@ export function EditStudentDialog({ student, onClose, onSaved }: { student: Stud
       <DialogTitle>Edit student</DialogTitle>
       <DialogContent>
         <Stack spacing={2} sx={{ pt: 1 }}>
-          <TextField label="First name" value={draft.firstName ?? ""} onChange={(e) => set({ firstName: e.target.value })} autoFocus />
+          {classId !== undefined && (
+            <Typography color="text.secondary" variant="body2">
+              Student ID {student.displayId} · Changes apply only to this class.
+            </Typography>
+          )}
+          <TextField label="Display name" value={draft.name} onChange={(e) => set({ name: e.target.value })} autoFocus />
+          <TextField label="First name" value={draft.firstName ?? ""} onChange={(e) => set({ firstName: e.target.value })} />
           <TextField label="Last name" value={draft.lastName ?? ""} onChange={(e) => set({ lastName: e.target.value })} />
           <TextField label="Email" value={draft.email ?? ""} onChange={(e) => set({ email: e.target.value })} />
-          <TextField label="Student ID" value={draft.studentId} onChange={(e) => set({ studentId: e.target.value })}
-            helperText="The previous ID keeps matching earlier submissions." />
+          {classId === undefined && <TextField label="Student ID" value={draft.studentId} onChange={(e) => set({ studentId: e.target.value })}
+            helperText="The previous ID keeps matching earlier submissions." />}
         </Stack>
       </DialogContent>
       <DialogActions sx={{ px: 3, pb: 2.5 }}>
         <Button onClick={onClose}>Cancel</Button>
-        <Button variant="contained" onClick={save} disabled={!draft.studentId.trim()}>Save</Button>
+        <Button variant="contained" onClick={save} disabled={!draft.studentId.trim() || !draft.name.trim()}>Save</Button>
       </DialogActions>
     </Dialog>
   );
 }
 
 /** Confirms with the affected classes and grades, then moves the student to the Recycle Bin. */
-export function useDeleteStudent() {
+export function useDeleteStudent(classId?: number) {
   const feedback = useFeedback();
   return async (student: Student) => {
     if (!student.displayId) {
       feedback.toast("This legacy roster entry needs an official student ID in its roster CSV.", "error");
       return false;
+    }
+    if (classId !== undefined) {
+      const path = `/api/classes/${classId}/students/${encodeURIComponent(student.studentId)}/delete`;
+      const confirmed = await feedback.confirm({
+        title: `Remove ${student.name} from this class?`,
+        message: "This hides the student’s roster entry, submissions and grades in this class. Other classes are unaffected. Restore the enrollment from the Recycle Bin.",
+        confirm: "Remove from class", destructive: true,
+      });
+      if (!confirmed) return false;
+      return !!(await feedback.run("Removing student…", async () => {
+        const { confirmation } = await api.beginDelete(path);
+        await api.removeClassStudent(classId, student, confirmation);
+        return true;
+      }, "Student removed from class"));
     }
     const impact = await feedback.run("Checking affected classes and grades…", () => api.studentImpact(student.studentId));
     if (!impact) return false;

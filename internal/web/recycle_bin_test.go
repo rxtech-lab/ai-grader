@@ -109,6 +109,54 @@ func TestRecycleBinLifecycle(t *testing.T) {
 		t.Fatalf("restore should recover the mark and preserve the edited score: %+v", g)
 	}
 
+	// Removing a submission must not remove its owner from the directory or class.
+	submissionDelete := base + "/submissions/0042/delete"
+	request := map[string]int{"homeworkGeneration": 0}
+	call("POST", submissionDelete, "", request, nil, 428)
+	call("POST", submissionDelete, begin(submissionDelete), map[string]int{"homeworkGeneration": 99}, nil, 409)
+	call("POST", submissionDelete, begin(submissionDelete), request, nil, 200)
+	var after struct {
+		Rows    []row
+		Records []json.RawMessage
+	}
+	call("GET", base, "", nil, &after, 200)
+	if len(after.Rows) != 0 || len(after.Records) != 0 {
+		t.Fatalf("removed submission reappeared in the homework: %+v", after)
+	}
+	for _, path := range []string{"/api/students", classPath + "/students"} {
+		var visible []json.RawMessage
+		call("GET", path, "", nil, &visible, 200)
+		if len(visible) != 1 {
+			t.Fatalf("missing student through %s: %s", path, visible)
+		}
+	}
+	items = bin()
+	if len(items) != 1 || items[0].Kind != "submission" || items[0].Name != student.Name {
+		t.Fatalf("unexpected recycled submission: %+v", items)
+	}
+	restore("submission", items[0].ID, 200)
+	if g := readGrade(); g.Score != 5 || len(g.Annotations) != 1 {
+		t.Fatalf("submission restore lost grade data: %+v", g)
+	}
+
+	enrollment := classPath + "/students/0042/delete"
+	call("POST", enrollment, "", student, nil, 428)
+	call("POST", enrollment, begin(studentDelete), student, nil, 428)
+	call("POST", enrollment, begin(enrollment), map[string]string{"name": "Old Name"}, nil, 400)
+	call("POST", enrollment, begin(enrollment), student, nil, 200)
+	call("GET", base, "", nil, &after, 200)
+	if len(after.Rows) != 0 || len(after.Records) != 0 {
+		t.Fatalf("removed enrollment visible: %+v", after)
+	}
+	items = bin()
+	if len(items) != 1 || items[0].Kind != "enrollment" || items[0].Name != student.Name {
+		t.Fatalf("recycled enrollment: %+v", items)
+	}
+	restore("enrollment", items[0].ID, 200)
+	if g := readGrade(); g.Score != 5 || len(g.Annotations) != 1 {
+		t.Fatalf("restoring enrollment lost grade data: %+v", g)
+	}
+
 	call("POST", studentDelete, begin(studentDelete), map[string]int{"classes": 1, "grades": 1}, nil, 200)
 	for _, path := range []string{"/api/students", classPath + "/students", "/api/students/0042/history"} {
 		var visible []json.RawMessage

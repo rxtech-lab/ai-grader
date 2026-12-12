@@ -125,6 +125,7 @@ struct NativeApp: App {
     Window("AI Grader", id: "grader") {
       MainView(model: app.model).environmentObject(app)
     }.defaultSize(width: 1220, height: 800)
+      .windowToolbarStyle(.unified(showsTitle: false))
       .commands {
         CommandGroup(after: .appInfo) {
           Button("Check for Updates…") { app.checkUpdates() }
@@ -138,6 +139,7 @@ struct NativeApp: App {
     .windowStyle(.hiddenTitleBar)
     .defaultSize(width: 720, height: 760)
     Settings { SettingsView(model: app.model).environmentObject(app) }
+      .windowStyle(.hiddenTitleBar)
   }
 }
 

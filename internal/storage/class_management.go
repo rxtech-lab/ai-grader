@@ -116,7 +116,7 @@ func (s *Store) ImportClassRoster(ctx context.Context, classID int64, members []
 func classSummary(ctx context.Context, db reader, id int64) (roster.Summary, error) {
 	summary := roster.Summary{ID: id}
 	err := db.QueryRowContext(ctx, `SELECT coalesce(o.display_name,c.name),coalesce(o.course_number,''),coalesce(o.term,''),coalesce(o.year,0),
-		(SELECT count(*) FROM class_members m WHERE class_id=c.id AND NOT EXISTS (SELECT 1 FROM deleted_students WHERE student_id=m.student_id))
+		(SELECT count(*) FROM class_members m WHERE class_id=c.id AND `+visibleEnrollment("m")+`)
 		FROM classes c LEFT JOIN class_offerings o ON o.class_id=c.id WHERE c.id=? AND c.deleted_at IS NULL`, id).
 		Scan(&summary.Name, &summary.CourseNumber, &summary.Term, &summary.Year, &summary.Size)
 	if errors.Is(err, sql.ErrNoRows) {

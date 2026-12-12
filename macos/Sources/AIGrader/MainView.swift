@@ -45,7 +45,7 @@ enum Editor: String, Identifiable, Codable {
     }
   }
 }
-private struct WorkspaceWindow: NSViewRepresentable {
+struct WorkspaceWindow: NSViewRepresentable {
   let attach: (NSWindow) -> Void
   final class Observer: NSView {
     var attach: ((NSWindow) -> Void)?
@@ -77,6 +77,13 @@ struct MainView: View {
   @State var removal: String?
   @State var inspectorPane = GradesView.Pane.grades
   @State var submissionsStudent: Row?
+  @State var editingStudent: StudentEdit?
+  @State var enrollmentRemoval: EnrollmentRemoval?
+  @State var submissionRemoval: SubmissionRemoval?
+  @State var showGroupQuestions = false
+  @State var groupQuestionStart: String?
+  @State var renamingGroup: GroupRename?
+  @State var expandedGroups: Set<String> = []
   var ackKey: String {
     let version = Bundle.main.object(forInfoDictionaryKey: "GraderVersion") ?? "development"
     let build = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") ?? "0"
@@ -116,13 +123,33 @@ struct MainView: View {
         model.open(homework, row: savedRow)
       }
     }
-    .onChange(of: model.review.selected) { _, id in
+    .onChange(of: model.activeRoute) { _, _ in
+      expandedGroups.removeAll()
+      revealMember()
+    }
+    .onChange(of: model.review.selected, initial: true) { _, id in
+      revealMember()
       if let id {
         savedRow = id
         savedRoute = model.activeRoute
         savedCourse = model.course ?? -1
         savedBook = model.book
       }
+    }
+    // Track the pending question IDs so a new question (or one already waiting when the
+    // homework opens) presents the sheet, not only the first empty → non-empty transition.
+    .onChange(of: model.sheet == nil ? model.review.groupQuestions.map(\.id) : [], initial: true) { old, ids in
+      // The initial call passes the same value as old and new.
+      if !Set(ids).subtracting(old).isEmpty || (old == ids && !ids.isEmpty) {
+        groupQuestionStart = nil
+        showGroupQuestions = true
+      }
+    }
+    .sheet(item: $renamingGroup) { target in
+      RenameGroupSheet(model: model, target: target)
+    }
+    .sheet(isPresented: $showGroupQuestions) {
+      GroupQuestionSheet(model: model, start: groupQuestionStart)
     }
     .sheet(item: $model.sheet) { editor in
       EditorView(
@@ -171,7 +198,7 @@ struct MainView: View {
     } detail: {
       Group {
         if let homework = model.review.session?.homework {
-          SubmissionView(model: model)
+          SubmissionView(model: model, actions: workspaceToolbar)
             .navigationTitle(homework.name)
             .navigationSubtitle(model.review.current?.name ?? currentCourse?.name ?? "")
         } else {
@@ -179,12 +206,19 @@ struct MainView: View {
             "Select Homework", systemImage: "doc.text",
             description: Text("Submissions and grades appear here."))
           .navigationTitle(currentCourse?.name ?? "AI Grader")
+          .toolbar {
+            GlassToolbarSpacer(flexible: true)
+            workspaceToolbar
+          }
         }
       }
       .inspector(isPresented: $model.showGrades) {
         Group {
           if model.review.session != nil {
-            GradesView(model: model, pane: $inspectorPane)
+            GradesView(model: model, pane: $inspectorPane) { id in
+              groupQuestionStart = id
+              showGroupQuestions = true
+            }
           } else {
             ContentUnavailableView("No Student Selected", systemImage: "person.crop.circle")
           }
@@ -192,7 +226,6 @@ struct MainView: View {
         .inspectorColumnWidth(min: 260, ideal: 320, max: 460)
       }
     }
-    .toolbar { workspaceToolbar }
     .safeAreaInset(edge: .bottom, spacing: 0) {
       if let offline = model.offline {
         Label("Reconnecting · " + offline, systemImage: "wifi.exclamationmark")

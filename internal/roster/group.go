@@ -121,7 +121,9 @@ func (c Class) groupPosition(s grader.Student) (int, error) {
 	if byID >= 0 && (name == "" || nameKey(c.Members[byID].Name) == name) {
 		return byID, nil
 	}
-	if byID < 0 && byName >= 0 && (s.ID == "" || c.Members[byName].ID == "") {
+	// An otherwise unknown report ID can be a campus ID rather than the
+	// Canvas key. Never override an ID that points to a different member.
+	if byID < 0 && byName >= 0 {
 		return byName, nil
 	}
 	return -1, fmt.Errorf("cannot uniquely match %q (ID %q) to class %q; check the group reference and class roster", s.Name, s.ID, c.Name)

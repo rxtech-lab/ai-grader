@@ -8,7 +8,7 @@ import (
 	"github.com/sirily11/ai-grader/internal/storage"
 )
 
-func TestChatToolsExcludeDestructiveTools(t *testing.T) {
+func TestChatToolsAllowOnlyRubricUpdateAmongDestructiveTools(t *testing.T) {
 	db, err := storage.Open(t.Context(), ":memory:", "")
 	if err != nil {
 		t.Fatal(err)
@@ -23,14 +23,23 @@ func TestChatToolsExcludeDestructiveTools(t *testing.T) {
 	}
 	defer closeTools()
 	var list func() (string, error)
+	var canUpdate bool
 	for _, tool := range tools {
 		if strings.HasPrefix(tool.Name, "delete_") {
-			t.Fatalf("destructive tool %s exposed to chat", tool.Name)
+			t.Fatalf("deletion tool %s exposed to chat", tool.Name)
 		}
-		if tool.Name == "list_classes" {
+		switch tool.Name {
+		case "rename_homework", "update_class", "import_class_roster":
+			t.Fatalf("destructive tool %s exposed to chat", tool.Name)
+		case "update_homework":
+			canUpdate = true
+		case "list_classes":
 			call := tool.Call
 			list = func() (string, error) { return call(t.Context(), []byte(`{}`)) }
 		}
+	}
+	if !canUpdate {
+		t.Fatal("update_homework missing")
 	}
 	if list == nil {
 		t.Fatal("list_classes missing")

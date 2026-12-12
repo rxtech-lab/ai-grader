@@ -20,6 +20,10 @@ public sealed record Homework(
     bool GroupWork
 );
 
+public sealed record SubmissionGroup(string Id, string Name, string[] RowIds);
+
+public sealed record RosterStudent(string StudentId, string Name);
+
 public sealed record Row(
     string Id,
     string Name,
@@ -27,8 +31,16 @@ public sealed record Row(
     int Submission,
     int Queue,
     int Record,
-    string Kind
-);
+    string Kind,
+    RosterStudent? RosterStudent = null,
+    string? GroupName = null
+)
+{
+    public string Label =>
+        GroupName == null ? Name
+        : Kind == "group" ? GroupName
+        : $"{Name} · {GroupName}";
+}
 
 public sealed record Bounds(double Left, double Top, double Right, double Bottom);
 
@@ -61,7 +73,9 @@ public sealed record Job(
     string? Error,
     Grade[]? Grades,
     LogLine[]? Log,
-    Dictionary<int, Mark[]>? Drawings
+    Dictionary<int, Mark[]>? Drawings,
+    string? Issue = null,
+    bool IdentifyOnly = false
 );
 
 public sealed record SubmissionAttempt(int Index, int Number, long ModifiedAt, bool Late);
@@ -83,7 +97,8 @@ public sealed record Snapshot(
     bool Prepared = false,
     string Source = "",
     string Reference = "",
-    Handin[]? Submissions = null
+    Handin[]? Submissions = null,
+    SubmissionGroup[]? Groups = null
 );
 
 public enum QueueFilter
@@ -117,8 +132,27 @@ public sealed class Review
     {
         if (reconnect || Session?.Generation != next.Generation || next.Jobs != null)
             Jobs.Clear();
+        if (next.Homework.GroupWork && next.Submissions is { } submissions)
+        {
+            var visible = submissions.Select(s => s.Index).ToHashSet();
+            foreach (var index in Jobs.Keys.Where(i => !visible.Contains(i)).ToArray())
+                Jobs.Remove(index);
+        }
         foreach (var job in next.Jobs ?? [])
             Jobs[job.Index] = job;
+        if (next.Groups is { Length: > 0 } groups)
+        {
+            var names = new Dictionary<string, string>();
+            foreach (var group in groups)
+            foreach (var id in group.RowIds)
+                names[id] = group.Name;
+            next = next with
+            {
+                Rows = next
+                    .Rows.Select(r => r with { GroupName = names.GetValueOrDefault(r.Id) })
+                    .ToArray(),
+            };
+        }
         Session = next;
         if (Current == null)
             Selected = Visible().FirstOrDefault()?.Id;
@@ -156,7 +190,7 @@ public sealed class Review
                 r.Id == Selected
                 || (
                     Matches(r)
-                    && (r.Name + " " + r.DisplayId).Contains(
+                    && (r.Label + " " + r.DisplayId).Contains(
                         Search.Trim(),
                         StringComparison.CurrentCultureIgnoreCase
                     )

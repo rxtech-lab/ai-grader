@@ -1,6 +1,6 @@
 import Foundation
 
-private final class LocalRequests: NSObject, URLSessionTaskDelegate {
+final class LocalRequests: NSObject, URLSessionTaskDelegate {
   func urlSession(
     _ session: URLSession, task: URLSessionTask,
     willPerformHTTPRedirection response: HTTPURLResponse,
@@ -132,16 +132,16 @@ package actor Client {
     return try JSONDecoder().decode([String: Bool].self, from: checked(data, response))["ready"]
       == true
   }
-  package func chat(body: Data, generation: String, consume: (String, String) async -> Void)
+  package func chat(body: Data, generation: String, consume: (ChatEvent) async -> Void)
     async throws {
     let (bytes, response) = try await stream.bytes(
       for: request("/api/chat", method: "POST", generation: generation, body: body))
     defer { bytes.task.cancel() }
     _ = try checked(Data(), response)
     for try await line in bytes.lines {
-      let event = try JSONDecoder().decode([String: String].self, from: Data(line.utf8))
-      if event["type"] == "error" { throw GraderError(event["error"] ?? "Assistant unavailable.") }
-      await consume(event["type"] ?? "", event["text"] ?? "")
+      let event = try JSONDecoder().decode(ChatEvent.self, from: Data(line.utf8))
+      if event.type == "error" { throw GraderError(event.error ?? "Assistant unavailable.") }
+      await consume(event)
     }
   }
   package func events(

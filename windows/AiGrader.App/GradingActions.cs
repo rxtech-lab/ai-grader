@@ -87,6 +87,61 @@ internal sealed partial class MainWindow
             Refresh();
     }
 
+    async Task GradingQuestions()
+    {
+        if (review.Session is not { } session || activeDialog != null)
+            return;
+        var pending = review.Jobs.Values.Where(j => j.Issue != null).ToArray();
+        if (pending.Length == 0)
+        {
+            await Dialog("Grading Questions", "No questions are waiting for an answer.")
+                .ShowAsync();
+            return;
+        }
+        string path = route;
+        var form = Stack();
+        var selected = Array.FindIndex(pending, j => j.Index == review.Current?.Queue);
+        var picker = Options(
+            form,
+            "Submission",
+            pending.Select(j => session.Rows.First(r => r.Queue == j.Index).Name).ToArray(),
+            Math.Max(0, selected)
+        );
+        var prompt = Label(pending[picker.SelectedIndex].Issue!);
+        form.Children.Add(prompt);
+        var answer = Field(form, "Your answer");
+        answer.AcceptsReturn = true;
+        answer.MinHeight = 96;
+        var drafts = new Dictionary<int, string>();
+        answer.TextChanged += (_, _) => drafts[picker.SelectedIndex] = answer.Text;
+        picker.SelectionChanged += (_, _) =>
+        {
+            if (picker.SelectedIndex < 0)
+                return;
+            prompt.Text = pending[picker.SelectedIndex].Issue!;
+            answer.Text = drafts.GetValueOrDefault(picker.SelectedIndex, "");
+        };
+        await Form(
+            "Grading Questions",
+            form,
+            "Send and Retry",
+            () =>
+            {
+                var job = pending[picker.SelectedIndex];
+                return Action(
+                    path + "/answer-group-question",
+                    new
+                    {
+                        homeworkGeneration = session.Generation,
+                        index = job.Index,
+                        issue = job.Issue,
+                        answer = answer.Text,
+                    }
+                );
+            }
+        );
+    }
+
     async Task BatchGrade()
     {
         if (review.Session is not { Prepared: true } session)

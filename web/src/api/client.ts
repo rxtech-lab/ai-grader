@@ -62,8 +62,10 @@ export const api = {
   recycleBin: (signal?: AbortSignal) => get<RecycledItem[]>("/api/recycle-bin", signal),
   restore: ({ kind, id }: RecycledItem) => post("/api/recycle-bin/restore", { kind, id }),
   settings: () => get<Settings>("/api/settings"),
-  saveSettings: (model: string, concurrency: number) => put<Settings>("/api/settings", { model, concurrency }),
-  models: (agent: ChatAgent = "codex", signal?: AbortSignal) => get<Model[]>(`/api/models?agent=${agent}`, signal),
+  saveSettings: (model: string, concurrency: number, gradingAgent?: string) =>
+    put<Settings>("/api/settings", gradingAgent ? { gradingAgent, model, concurrency } : { model, concurrency }),
+  models: (agent: ChatAgent = "codex", signal?: AbortSignal) =>
+    get<Model[]>(`/api/models?agent=${encodeURIComponent(agent)}`, signal),
   saveMCP: (enabled: boolean, port: number) => put<Settings>("/api/mcp", { enabled, port }),
   listDir: (path: string, hidden = false) =>
     get<DirListing>(`/api/fs?path=${encodeURIComponent(path)}${hidden ? "&hidden=1" : ""}`),
@@ -81,8 +83,10 @@ export const api = {
   classReport: (id: number) => get<Report>(`/api/classes/${id}/report`),
 
   students: () => get<Student[]>("/api/students"),
-  updateStudent: (original: Student, student: Student) =>
-    put<Student>(`/api/students/${encodeURIComponent(original.studentId)}`, { original, student }),
+  updateStudent: (original: Student, student: Student, classId?: number) =>
+    put<Student>(`/api${classId === undefined ? "" : `/classes/${classId}`}/students/${encodeURIComponent(original.studentId)}`, { original, student }),
+  removeClassStudent: (classId: number, student: Student, confirmation: string) =>
+    request("POST", `/api/classes/${classId}/students/${encodeURIComponent(student.studentId)}/delete`, { name: student.name }, undefined, confirmation),
   studentImpact: (id: string) => get<{ classes: number; grades: number }>(`/api/students/${encodeURIComponent(id)}/impact`),
   deleteStudent: (id: string, impact: { classes: number; grades: number }, confirmation: string) =>
     request("POST", `/api/students/${encodeURIComponent(id)}/delete`, impact, undefined, confirmation),
@@ -98,10 +102,16 @@ export const api = {
     put<Homework>(`${hwPath(classId, id)}/rubric`, { homework, mode, newId }),
   renameHomework: (classId: number, id: string, name: string) => put(`${hwPath(classId, id)}/name`, { name }),
   deleteHomework: (classId: number, id: string, confirmation: string) => request("DELETE", hwPath(classId, id), undefined, undefined, confirmation),
-  setSource: (classId: number, id: string, path: string, reference: string) =>
-    post<{ needsMatch: boolean }>(`${hwPath(classId, id)}/source`, { path, reference }),
+  setSource: (classId: number, id: string, path: string, reference: string, identifyGroups = false) =>
+    post<{ needsMatch: boolean }>(`${hwPath(classId, id)}/source`, { path, reference, identifyGroups: identifyGroups || undefined }),
   confirmSource: (classId: number, id: string, matches: Record<string, number>) =>
     post(`${hwPath(classId, id)}/source/confirm`, { matches }),
+  answerGroupQuestion: (classId: number, id: string, homeworkGeneration: number, index: number, issue: string, answer: string) =>
+    post<{ queued: number }>(`${hwPath(classId, id)}/answer-group-question`, { homeworkGeneration, index, issue, answer }),
+  renameGroup: (hw: Homework, homeworkGeneration: number, groupId: string, original: string, name: string) =>
+    put(`${hwPath(hw.classId, hw.id)}/group-name`, { homeworkGeneration, groupId, original, name }),
+  identifyGroups: (classId: number, id: string, homeworkGeneration: number, rowIds: string[]) =>
+    post<{ queued: number }>(`${hwPath(classId, id)}/identify-groups`, { homeworkGeneration, rowIds }),
   grade: (classId: number, id: string, indices: number[], skipCompleted: boolean, regradeInstruction?: string) =>
     post<{ queued: number }>(`${hwPath(classId, id)}/grade`, { indices, skipCompleted, regradeInstruction }),
   cancel: (classId: number, id: string, indices: number[] = []) => post(`${hwPath(classId, id)}/cancel`, { indices }),
@@ -132,12 +142,13 @@ export type ChatEvent =
   | { type: "error"; error: string };
 
 /** Streams a local agent chat turn as newline-delimited JSON events. */
-export async function streamChat(messages: ChatMessage[], context: string, selection: ChatSelection, onEvent: (e: ChatEvent) => void, signal: AbortSignal) {
+export async function streamChat(messages: ChatMessage[], context: string, selection: ChatSelection, onEvent: (e: ChatEvent) => void, signal: AbortSignal,
+  attachments: { name: string; data: string }[] = []) {
   const res = await fetch("/api/chat", {
     method: "POST",
     signal,
     headers: { "Content-Type": "application/json", "X-Grader-Generation": generation, "X-Grader-Session": await localSession() },
-    body: JSON.stringify({ messages, context, ...selection }),
+    body: JSON.stringify({ messages, context, ...selection, attachments }),
   });
   if (!res.ok || !res.body) {
     const data = await res.json().catch(() => null);

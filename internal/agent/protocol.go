@@ -42,6 +42,7 @@ type session struct {
 	early            []rpcMessage
 	streams          map[string]*stream // Agent output items seen during this turn, by item ID.
 	streamFinal      bool               // Chat turns stream their plain-text final answer.
+	identifyOnly     bool               // A membership turn produces no grades.
 }
 
 // stream tracks one streamed item so final JSON answers stay out of the live
@@ -120,13 +121,16 @@ func (s *session) reply(m rpcMessage) error {
 		if id == "" {
 			id = string(m.ID)
 		}
-		if s.streamFinal {
+		// Live turns report each call's lifecycle so the activity view can show
+		// it running and then finished; plain progress only gets the label.
+		live := s.streamFinal || s.events != nil
+		if live {
 			s.emit(Event{Kind: EventTool, ItemID: id, Text: tool.label, ToolStatus: "running"})
-		} else if tool.label != "" {
+		} else if tool.label != "" && s.progress != nil {
 			s.progress(tool.label)
 		}
 		output, err = tool.call(s.ctx, p.Arguments)
-		if s.streamFinal && s.ctx.Err() == nil {
+		if live && s.ctx.Err() == nil {
 			status := "succeeded"
 			if err != nil {
 				status = "failed"
@@ -281,7 +285,7 @@ func (s *session) messageDelta(id, delta string) {
 		}
 		if st.phase == "final_answer" || strings.HasPrefix(trimmed, "{") || strings.HasPrefix(trimmed, "[") {
 			st.hidden = true
-			if s.progress != nil {
+			if s.progress != nil && !s.identifyOnly {
 				s.progress("Writing final grades")
 			}
 			return
@@ -324,7 +328,8 @@ func parseResult(text string, usage grader.Usage, hw grader.Homework) (grader.Re
 	}
 	var report struct {
 		assessment
-		Members []struct {
+		GroupName string
+		Members   []struct {
 			assessment
 			Student  grader.Student
 			Evidence string
@@ -336,11 +341,9 @@ func parseResult(text string, usage grader.Usage, hw grader.Homework) (grader.Re
 	}
 	result := grader.Result{Usage: usage}
 	if hw.GroupWork {
-		if report.Unresolved == nil {
-			return grader.Result{}, errors.New("Codex omitted the group membership check")
-		}
-		if reason := strings.TrimSpace(*report.Unresolved); reason != "" {
-			return grader.Result{}, fmt.Errorf("clarify the group membership in the hand-in or group reference: %s", reason)
+		result.GroupName = strings.TrimSpace(report.GroupName)
+		if err := checkMembership(report.Unresolved); err != nil {
+			return grader.Result{}, err
 		}
 		for _, member := range report.Members {
 			grades, err := member.scores()

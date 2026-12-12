@@ -28,12 +28,14 @@ const (
 )
 
 type input struct {
-	Type      string `json:"type"`
-	Text      string `json:"text,omitempty"`
-	Path      string `json:"path,omitempty"`
-	file      string // Submission evidence only; never serialized into protocol inputs.
-	source    annotationSource
-	submitted bool // Limit repository tools to URLs from the hand-in.
+	Type            string `json:"type"`
+	Text            string `json:"text,omitempty"`
+	Path            string `json:"path,omitempty"`
+	pdfText         string // Page text for clients that cannot receive images.
+	pdfTextOverflow bool
+	file            string // Submission evidence only; never serialized into protocol inputs.
+	source          annotationSource
+	submitted       bool // Limit repository tools to URLs from the hand-in.
 }
 
 type attachments struct {
@@ -42,6 +44,7 @@ type attachments struct {
 	label                                   string
 	parts                                   []input
 	unreadable                              []string
+	pdfTextBytes                            int
 	bytesLeft, textLeft, pagesLeft, entries int
 }
 
@@ -210,6 +213,7 @@ func (a *attachments) addImages(label, ext string, data []byte) error {
 		return err
 	}
 	images := []string{name}
+	var pages []string
 	caption := fmt.Sprintf("%s %q, in page order:", a.label, label)
 	if ext == ".pdf" {
 		// Include one page past the available budget so excess pages fail visibly.
@@ -234,8 +238,15 @@ func (a *attachments) addImages(label, ext string, data []byte) error {
 		if len(images) == 0 {
 			return fmt.Errorf("no pages rendered from %q", label)
 		}
-		if links := pdfLinks(a.ctx, name); len(links) > 0 {
+		links, text := pdfContents(a.ctx, name)
+		if len(links) > 0 {
 			caption += "\nSubmitted GitHub links:\n" + strings.Join(links, "\n")
+		}
+		// Only a text-only client needs the extracted pages. Keep their
+		// aggregate size bounded without rejecting valid image inputs.
+		a.pdfTextBytes += len(text)
+		if a.pdfTextBytes <= maxTextBytes {
+			pages = strings.SplitN(text, "\f", len(images)+1)
 		}
 	}
 	a.pagesLeft -= len(images)
@@ -246,21 +257,26 @@ func (a *attachments) addImages(label, ext string, data []byte) error {
 	if a.textLeft < 0 {
 		return errors.New("submission exceeds the 1 MiB text limit")
 	}
-	part := input{Type: "text", Text: caption}
+	part := input{Type: "text", Text: caption, pdfTextOverflow: a.pdfTextBytes > maxTextBytes}
 	if ext == ".pdf" && a.label == "Submission file" {
 		part.file, part.source.pdf = label, &pdfEvidence{source: name, images: images, pages: map[int][]pdfWord{}}
 	}
 	a.parts = append(a.parts, part)
-	for _, img := range images {
-		a.parts = append(a.parts, input{Type: "localImage", Path: img})
+	for i, img := range images {
+		page := input{Type: "localImage", Path: img}
+		if i < len(pages) && strings.TrimSpace(pages[i]) != "" {
+			page.pdfText = fmt.Sprintf("Page %d (extracted PDF text, images omitted):\n%s", i+1, pages[i])
+		}
+		a.parts = append(a.parts, page)
 	}
 	return nil
 }
 
 // Page images preserve layout, while annotations can contain a repository URL
 // behind link text such as "project source". Extract both annotations and text.
-func pdfLinks(ctx context.Context, name string) []string {
+func pdfContents(ctx context.Context, name string) ([]string, string) {
 	var links []string
+	var text string
 	for _, args := range [][]string{{"pdfinfo", "-url", name}, {"pdftotext", name, "-"}} {
 		cmd := exec.CommandContext(ctx, args[0], args[1:]...)
 		out, err := cmd.StdoutPipe()
@@ -271,11 +287,15 @@ func pdfLinks(ctx context.Context, name string) []string {
 			out.Close()
 			continue
 		}
-		data, _ := io.ReadAll(io.LimitReader(out, maxTextBytes))
+		data, _ := io.ReadAll(io.LimitReader(out, maxTextBytes+1))
 		out.Close()
 		cmd.Wait()
-		links = append(links, repository.Links(string(data))...)
+		contents := string(data)
+		links = append(links, repository.Links(contents)...)
+		if args[0] == "pdftotext" {
+			text = contents
+		}
 	}
 	slices.Sort(links)
-	return slices.Compact(links)
+	return slices.Compact(links), text
 }

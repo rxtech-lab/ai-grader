@@ -94,6 +94,11 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 		return err
 	}
 	defer manager.Close()
+	acpManager, err := agent.NewACPManager(*dataDir)
+	if err != nil {
+		return err
+	}
+	runtimes := agent.NewRuntimeManager(*binary, *claudeBinary, acpManager)
 	var claude agent.Chatter
 	if path, err := exec.LookPath(*claudeBinary); err == nil {
 		if path, err = filepath.Abs(path); err == nil {
@@ -124,7 +129,7 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 			parentGone()
 		}()
 	}
-	app, err := bootstrap.New(ctx, web.Options{Provider: provider, Claude: claude, Workspace: workspace,
+	app, err := bootstrap.New(ctx, web.Options{Provider: provider, Claude: claude, Runtimes: runtimes, Workspace: workspace,
 		Model: model, RunCode: *runCode, Concurrency: *concurrency, UI: files, Sandboxes: manager}, *dataDir, origin, token)
 	if err != nil {
 		return err

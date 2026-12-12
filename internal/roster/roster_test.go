@@ -19,3 +19,19 @@ func TestMatchReservesIDsAndLeavesAmbiguitiesForReview(t *testing.T) {
 		t.Fatalf("matches %v, pending %v", got, pending)
 	}
 }
+
+func TestGroupCampusIDNeedsUniqueNameAndNoContradiction(t *testing.T) {
+	c := Class{Summary: Summary{ID: 1}, Members: []grader.Student{
+		{ID: "001", Name: "Lee, Ada"}, {ID: "002", Name: "Bo Wu"}, {ID: "003", Name: "Wu, Bo"},
+	}, Aliases: map[string]int{"old": 1}}
+	for _, student := range []grader.Student{
+		{ID: "21327035", Name: "Wu Bo"}, {ID: "002", Name: "Ada Lee"}, {ID: "old", Name: "Ada Lee"}, {ID: "21327035"},
+	} {
+		if _, err := c.groupPosition(student); err == nil {
+			t.Errorf("unexpected automatic match for %+v", student)
+		}
+	}
+	if pos, err := c.groupPosition(grader.Student{ID: "21327035", Name: "Ada Lee"}); err != nil || pos != 0 {
+		t.Fatalf("unique official name: %d %v", pos, err)
+	}
+}

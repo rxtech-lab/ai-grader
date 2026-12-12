@@ -76,6 +76,11 @@ printf '%s\n' "$GRADER_TEST_REPLY"
 		}
 	}
 
+	_, err = cli.Chat(t.Context(), ChatRequest{Messages: messages, Attachments: []ChatAttachment{{Name: "team.csv", Data: []byte("team,id\n7,0042")}}})
+	if err != nil || !strings.Contains(read("args"), "--input-format\x00stream-json") || !strings.Contains(read("input"), "7,0042") {
+		t.Fatalf("Claude attachment: %v, input %q", err, read("input"))
+	}
+
 	t.Setenv("GRADER_TEST_REPLY", `{"type":"result","result":"Draft ready","structured_output":{"message":"Roster","ready":true,"plan":{"classIds":[7],"rosterOnly":true,"homeworkIds":[],"normalize":[]}}}`)
 	catalog := export.Catalog{{Class: roster.Summary{ID: 7, Name: "Algebra"}}}
 	req := ExportRequest{Model: "sonnet", Catalog: catalog, Draft: export.Plan{ClassIDs: []int64{7}}, Messages: messages}

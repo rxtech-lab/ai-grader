@@ -82,7 +82,7 @@ func (p Claude) Chat(ctx context.Context, req ChatRequest) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return p.runTurn(ctx, transcript, claudeTurn{model: req.Model, instructions: req.instructions(), tools: req.Tools, events: req.Events})
+	return p.runTurn(ctx, transcript, claudeTurn{model: req.Model, instructions: req.instructions(), tools: req.Tools, events: req.Events, attachments: req.Attachments})
 }
 
 // PlanExport asks Claude to compose an export plan from the gradebook catalog.
@@ -100,6 +100,7 @@ func (p Claude) PlanExport(ctx context.Context, req ExportRequest) (ExportReply,
 
 type claudeTurn struct {
 	model, instructions, schema string
+	attachments                 []ChatAttachment
 	tools                       []ChatTool
 	events                      func(Event) error
 }
@@ -112,6 +113,17 @@ func (p Claude) runTurn(ctx context.Context, prompt []byte, turn claudeTurn) (st
 	defer os.RemoveAll(dir)
 
 	args := []string{"--system-prompt", turn.instructions}
+	if len(turn.attachments) > 0 {
+		parts, err := chatFileInputs(ctx, dir, turn.attachments)
+		if err != nil {
+			return "", err
+		}
+		prompt, err = claudeFilePrompt(prompt, parts)
+		if err != nil {
+			return "", err
+		}
+		args = append(args, "--input-format", "stream-json")
+	}
 	if turn.model != "" {
 		args = append(args, "--model", turn.model)
 	}

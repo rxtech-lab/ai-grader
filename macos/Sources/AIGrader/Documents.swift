@@ -9,24 +9,28 @@ struct MarkSelection: Identifiable {
   let mark: Mark
   var position: Int = -1
 }
-struct SubmissionView: View {
-  private struct PreviewRequest: Equatable {
-    enum Format: String {
-      case pdf = "/pdf"
-      case text = "/text"
-      case original = ""
-    }
 
-    let book: String
-    let generation: String
-    let homeworkGeneration: Int
-    let route: String
-    let file: SubmissionFile
-    let format: Format
-    var path: String { route + "/files/\(file.id)" + format.rawValue }
+private struct PreviewRequest: Equatable {
+  enum Format: String {
+    case pdf = "/pdf"
+    case text = "/text"
+    case original = ""
   }
 
+  let book: String
+  let generation: String
+  let homeworkGeneration: Int
+  let route: String
+  let file: SubmissionFile
+  let format: Format
+  var path: String { route + "/files/\(file.id)" + format.rawValue }
+}
+
+struct SubmissionView<Actions: ToolbarContent>: View {
   @ObservedObject var model: Workspace
+  /// Window-level actions, appended after the document controls so the detail toolbar reads
+  /// leading-to-trailing: file, spacer, document tools, homework actions.
+  let actions: Actions
   @State private var attemptID: Int?
   @State private var fileID: Int?
   @State private var passage = false
@@ -73,7 +77,8 @@ struct SubmissionView: View {
       .onChange(of: model.focusRevision) { _, _ in
         if model.focusCriterion == nil { viewerFocused = true }
       }
-      .onChange(of: model.review.selected) { _, _ in
+      .onChange(of: latest) { _, _ in
+        // Members of a group share the same submission and preview.
         attemptID = nil
         fileID = nil
       }
@@ -96,7 +101,7 @@ struct SubmissionView: View {
       Color(nsColor: .underPageBackgroundColor).ignoresSafeArea()
       if let request {
         document(request)
-          .safeAreaPadding(.top, 64)
+          .overlay(alignment: .bottom) { annotateControl(request) }
       } else {
         ContentUnavailableView(
           "No Submission Files", systemImage: "doc.on.doc",
@@ -107,12 +112,16 @@ struct SubmissionView: View {
     .focusable()
     .focused($viewerFocused)
     .focusEffectDisabled()
-    .overlay(alignment: .top) {
+    .toolbar {
       if let request {
-        controlBar(request.file)
-          .padding(.top, 12)
-          .padding(.horizontal, 16)
+        ToolbarItem { filePicker(request.file) }
       }
+      GlassToolbarSpacer(flexible: true)
+      if let request, ["pdf", "document"].contains(request.file.kind) {
+        ToolbarItemGroup { tools(request.file) }
+        GlassToolbarSpacer()
+      }
+      actions
     }
   }
   @ViewBuilder private func document(_ request: PreviewRequest) -> some View {
@@ -156,6 +165,9 @@ struct SubmissionView: View {
       ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
     }
   }
+}
+
+extension SubmissionView {
   private func symbol(_ kind: String) -> String {
     switch kind {
     case "pdf": return "doc.richtext"
@@ -165,29 +177,23 @@ struct SubmissionView: View {
     default: return "doc"
     }
   }
-  private func controlBar(_ shown: SubmissionFile) -> some View {
-    GlassGroup(spacing: 10) {
-      HStack(spacing: 10) {
-        filePicker(shown)
-        Spacer(minLength: 0)
-        tools(shown)
-      }
-    }
-  }
+  /// The document title in the toolbar doubles as the file and attempt switcher, like Preview.
   private func filePicker(_ shown: SubmissionFile) -> some View {
-    HStack(spacing: 8) {
-      Image(systemName: symbol(shown.kind)).foregroundStyle(.secondary)
-      Picker("File", selection: Binding(get: { file?.id ?? -1 }, set: { fileID = $0 })) {
-        ForEach(files) { Text($0.name).tag($0.id) }
+    let attempt = attempts.first { $0.index == activeAttempt }
+    let late = attempt?.late == true
+    var title = shown.name
+    if let attempt, attempts.count > 1, activeAttempt != latest {
+      title += " · " + (attempt.label(latest: latest).components(separatedBy: " · ").first ?? "")
+    }
+    if late { title += " · Late" }
+    return Menu {
+      Picker("File", selection: Binding(get: { shown.id }, set: { fileID = $0 })) {
+        ForEach(files) { Label($0.name, systemImage: symbol($0.kind)).tag($0.id) }
       }
-      .labelsHidden()
-      .pickerStyle(.menu)
-      .buttonStyle(.borderless)
-      .fixedSize()
+      .pickerStyle(.inline)
       if attempts.count > 1 {
-        Divider().frame(height: 16)
         Picker(
-          "Submission attempt",
+          "Submission Attempt",
           selection: Binding(
             get: { activeAttempt },
             set: {
@@ -198,41 +204,58 @@ struct SubmissionView: View {
         ) {
           ForEach(attempts) { Text($0.label(latest: latest)).tag($0.index) }
         }
-        .labelsHidden()
-        .pickerStyle(.menu)
-        .buttonStyle(.borderless)
-        .fixedSize()
-      } else if attempts.first?.late == true {
-        Text("Late")
-          .font(.caption.weight(.semibold))
-          .padding(.horizontal, 7).padding(.vertical, 2)
-          .background(.orange.opacity(0.18), in: Capsule())
-          .foregroundStyle(.orange)
-          .accessibilityLabel("Late submission")
+        .pickerStyle(.inline)
       }
+    } label: {
+      Label {
+        Text(title).lineLimit(1).truncationMode(.middle)
+      } icon: {
+        Image(systemName: symbol(shown.kind))
+      }
+      .labelStyle(.titleAndIcon)
     }
-    .padding(.horizontal, 14).padding(.vertical, 7)
-    .glassCapsule()
+    .menuIndicator(.visible)
+    .frame(maxWidth: 360)
+    .accessibilityLabel("File")
+    .accessibilityValue(title)
+    .help(attempts.count > 1 ? "Choose a file or submission attempt" : shown.name)
   }
-  private func tools(_ shown: SubmissionFile) -> some View {
-    HStack(spacing: 4) {
+  private var canEditMarks: Bool {
+    guard let row = model.review.current, activeAttempt == latest else { return false }
+    return model.review.canEdit(row) && !model.review.grades(row).isEmpty
+  }
+  /// Floats over the page so annotating stays next to the content it marks.
+  @ViewBuilder private func annotateControl(_ request: PreviewRequest) -> some View {
+    let loaded = loadedPreview?.request == request
+    if loaded, request.format != .original, ["pdf", "document", "text"].contains(request.file.kind) {
+      Button {
+        marking.toggle()
+      } label: {
+        Label(
+          marking ? "Drag on the page or select text to annotate" : "Annotate",
+          systemImage: marking ? "xmark" : "highlighter"
+        )
+        .padding(.horizontal, 6)
+        .padding(.vertical, 3)
+      }
+      .controlSize(.large)
+      .modifier(AnnotateButtonStyle(active: marking))
+      .keyboardShortcut(marking ? KeyboardShortcut(.escape, modifiers: []) : nil)
+      .disabled(!canEditMarks && !marking)
+      .help(marking ? "Stop annotating" : "Add an annotation to the submission")
+      .accessibilityIdentifier("mark-selection")
+      .accessibilityLabel(marking ? "Stop annotating" : "Annotate")
+      .padding(.bottom, 18)
+      .animation(.snappy, value: marking)
+    }
+  }
+  @ViewBuilder private func tools(_ shown: SubmissionFile) -> some View {
+    Group {
       if shown.kind == "document" {
         Toggle(isOn: $passage) {
           Label("Passages", systemImage: "text.quote")
         }
         .help("Show the document as selectable passages")
-      }
-      if ["pdf", "document", "text"].contains(shown.kind) {
-        Toggle(isOn: $marking) {
-          Label("Mark", systemImage: "highlighter")
-        }
-        .help(
-          marking
-            ? "Drag on the page or select text to annotate"
-            : "Add an annotation to the submission"
-        )
-        .accessibilityIdentifier("mark-selection")
-        .disabled(model.review.current?.record == -1 || activeAttempt != latest)
       }
       if shown.kind == "pdf" || shown.kind == "document" {
         Button {
@@ -244,11 +267,6 @@ struct SubmissionView: View {
       }
     }
     .toggleStyle(.button)
-    .buttonStyle(.borderless)
-    .labelStyle(.iconOnly)
-    .imageScale(.large)
-    .padding(.horizontal, 10).padding(.vertical, 6)
-    .glassCapsule(tint: marking ? .accentColor : nil)
   }
   private func loadFile(_ request: PreviewRequest?) async {
     guard !Task.isCancelled, request == previewRequest else { return }
@@ -270,7 +288,7 @@ struct SubmissionView: View {
 
 extension SubmissionView {
   func begin(_ mark: Mark) {
-    guard let key = model.key(model.focusCriterion ?? 0) else { return }
+    guard canEditMarks, let key = model.key(model.focusCriterion ?? 0) else { return }
     selection = MarkSelection(key: key, mark: mark)
     marking = false
   }
@@ -312,10 +330,22 @@ extension SubmissionView {
   }
   /// Opens a saved mark for editing, as clicking a mark does in the web viewer.
   func edit(_ placed: PlacedMark) {
-    guard !placed.pending, activeAttempt == latest, model.review.current?.record ?? -1 >= 0,
+    guard !placed.pending, canEditMarks,
       let key = model.key(placed.question)
     else { return }
     selection = MarkSelection(key: key, mark: placed.mark, position: placed.position)
+  }
+}
+
+/// Prominent glass while annotating so the active mode is obvious; clear glass otherwise.
+private struct AnnotateButtonStyle: ViewModifier {
+  let active: Bool
+  func body(content: Content) -> some View {
+    if active {
+      content.primaryButtonStyle()
+    } else {
+      content.secondaryButtonStyle()
+    }
   }
 }
 

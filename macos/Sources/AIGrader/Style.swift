@@ -220,3 +220,16 @@ struct FormError: View {
     }
   }
 }
+
+/// Separates toolbar items into their own Liquid Glass groups on macOS 26 and later.
+/// A flexible spacer also pushes later items to the trailing edge on earlier systems.
+struct GlassToolbarSpacer: ToolbarContent {
+  var flexible = false
+  var body: some ToolbarContent {
+    if #available(macOS 26, *) {
+      ToolbarSpacer(flexible ? .flexible : .fixed)
+    } else if flexible {
+      ToolbarItem { Spacer() }
+    }
+  }
+}

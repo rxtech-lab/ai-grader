@@ -36,51 +36,58 @@ const (
 const maxLogLines = 600
 
 type logLine struct {
-	Kind   string `json:"kind"` // status, summary, message, question, mark, grade, deduction
+	Kind   string `json:"kind"` // status, tool, summary, message, question, mark, grade, deduction
 	Text   string `json:"text"`
+	Status string `json:"status,omitempty"` // Tool lines: running, succeeded, failed.
 	itemID string
 	event  agent.EventKind
 }
 
 // job is the grading state of one hand-in in the queue.
 type job struct {
-	status     string
-	attempt    *runner.Handle
-	done       chan struct{}
-	err        string
-	log        []logLine
-	grades     map[int]grader.Grade
-	drawings   map[int]grader.PDFAnnotations
-	question   *int
-	startedAt  int64
-	finishedAt int64
-	rev        uint64
-	cancel     context.CancelFunc
+	retry        *queuedGrade
+	issue        string
+	identifyOnly bool
+	status       string
+	attempt      *runner.Handle
+	done         chan struct{}
+	err          string
+	log          []logLine
+	grades       map[int]grader.Grade
+	drawings     map[int]grader.PDFAnnotations
+	question     *int
+	startedAt    int64
+	finishedAt   int64
+	rev          uint64
+	cancel       context.CancelFunc
 }
 
 type jobDTO struct {
-	AttemptID  string                        `json:"attemptId,omitempty"`
-	Index      int                           `json:"index"`
-	Status     string                        `json:"status"`
-	Error      string                        `json:"error,omitempty"`
-	Log        []logLine                     `json:"log"`
-	Grades     []grader.Grade                `json:"grades"`
-	Drawings   map[int]grader.PDFAnnotations `json:"drawings"`
-	Question   *int                          `json:"question"`
-	StartedAt  int64                         `json:"startedAt,omitempty"`
-	FinishedAt int64                         `json:"finishedAt,omitempty"`
+	Issue        string                        `json:"issue,omitempty"`
+	IdentifyOnly bool                          `json:"identifyOnly,omitempty"`
+	AttemptID    string                        `json:"attemptId,omitempty"`
+	Index        int                           `json:"index"`
+	Status       string                        `json:"status"`
+	Error        string                        `json:"error,omitempty"`
+	Log          []logLine                     `json:"log"`
+	Grades       []grader.Grade                `json:"grades"`
+	Drawings     map[int]grader.PDFAnnotations `json:"drawings"`
+	Question     *int                          `json:"question"`
+	StartedAt    int64                         `json:"startedAt,omitempty"`
+	FinishedAt   int64                         `json:"finishedAt,omitempty"`
 }
 
 // row is one identity in the student list. Group hand-ins list each member.
 type row struct {
-	ID         string `json:"id"`
-	Name       string `json:"name"`
-	DisplayID  string `json:"displayId"`
-	Submission int    `json:"submission"` // Index into the viewable submissions, or -1.
-	Queue      int    `json:"queue"`      // Index of the gradable hand-in, or -1.
-	Record     int    `json:"record"`     // Index into records, or -1.
-	Kind       string `json:"kind"`       // student, group, record, roster
-	Late       bool   `json:"late,omitempty"`
+	RosterStudent *studentDTO `json:"rosterStudent,omitempty"`
+	ID            string      `json:"id"`
+	Name          string      `json:"name"`
+	DisplayID     string      `json:"displayId"`
+	Submission    int         `json:"submission"` // Index into the viewable submissions, or -1.
+	Queue         int         `json:"queue"`      // Index of the gradable hand-in, or -1.
+	Record        int         `json:"record"`     // Index into records, or -1.
+	Kind          string      `json:"kind"`       // student, group, record, roster
+	Late          bool        `json:"late,omitempty"`
 }
 
 type submissionAttempt struct {
@@ -91,15 +98,20 @@ type submissionAttempt struct {
 }
 
 type pendingMatch struct {
-	submissions []grader.Submission
-	source      string
-	reference   string
-	matches     map[string]int
-	unresolved  []grader.Student
-	roster      []grader.Student
+	identifyGroups bool
+	submissions    []grader.Submission
+	source         string
+	reference      string
+	matches        map[string]int
+	unresolved     []grader.Student
+	roster         []grader.Student
 }
 
 type queuedGrade struct {
+	batch              uint64
+	gradeAfter         bool
+	clarification      string
+	skipCompleted      bool
 	index              int
 	regradeInstruction string
 }
@@ -111,10 +123,13 @@ type session struct {
 	key string
 	op  sync.Mutex // Serializes source changes and reloads.
 
+	groupSave      sync.Mutex
+	joined         map[int]int
 	mu             sync.Mutex
 	hw             grader.Homework
 	class          roster.Class
 	records        []grader.Record
+	groupNames     map[string]string
 	hiddenStudents map[string]bool
 	source         string
 	reference      string
@@ -150,7 +165,11 @@ func (s *Server) session(r *http.Request) (*session, error) {
 	if err != nil {
 		return nil, err
 	}
-	hw, book, err := s.db.HomeworkGradebook(r.Context(), classID, r.PathValue("hid"))
+	return s.homeworkSession(r.Context(), classID, r.PathValue("hid"))
+}
+
+func (s *Server) homeworkSession(ctx context.Context, classID int64, homeworkID string) (*session, error) {
+	hw, book, err := s.db.HomeworkGradebook(ctx, classID, homeworkID)
 	if err != nil {
 		return nil, &statusError{http.StatusNotFound, err}
 	}
@@ -181,13 +200,13 @@ func (s *Server) session(r *http.Request) (*session, error) {
 			source, reference = s.prefs.Source(key)
 			if source == "" {
 				root := filepath.Join(s.workspace, "submissions")
-				if folder, err := s.homeworkSource(r.Context(), hw, root); err == nil && folder != root {
+				if folder, err := s.homeworkSource(ctx, hw, root); err == nil && folder != root {
 					source = folder
 				}
 			}
 		}
 		if source != "" {
-			source, err = s.homeworkSource(r.Context(), hw, source)
+			source, err = s.homeworkSource(ctx, hw, source)
 			if err != nil {
 				sess.mu.Lock()
 				sess.notice = err.Error()
@@ -218,6 +237,12 @@ func (sess *session) close() {
 	sess.notify()
 }
 
+func (sess *session) belongsToClass(classID int64) bool {
+	sess.mu.Lock()
+	defer sess.mu.Unlock()
+	return sess.hw.ClassID == classID
+}
+
 func (sess *session) busy() bool {
 	sess.mu.Lock()
 	defer sess.mu.Unlock()
@@ -240,6 +265,7 @@ func (sess *session) useGradebook(book storage.Gradebook) {
 	if !slices.Equal(sess.class.Members, book.Class.Members) {
 		sess.match = nil
 	}
+	sess.groupNames = book.GroupNames
 	sess.class, sess.records, sess.hiddenStudents = book.Class, book.Records, book.HiddenStudents
 }
 
@@ -283,10 +309,14 @@ func (sess *session) discover(source, reference string) ([]grader.Submission, er
 		return nil, err
 	}
 	sess.mu.Lock()
-	group, class := sess.hw.GroupWork, sess.class
+	group, class, records := sess.hw.GroupWork, sess.class, sess.records
 	sess.mu.Unlock()
 	if group {
-		return input.GroupSubmissions(path, class, reference)
+		subs, err := input.GroupSubmissions(path, class, reference)
+		if err != nil {
+			return nil, err
+		}
+		return input.UniqueGroupUploads(subs, records)
 	}
 	return input.Submissions(path)
 }
@@ -328,6 +358,9 @@ func (sess *session) install(source, reference string, subs []grader.Submission,
 
 // rebuild recomputes display names and the student list. Callers hold mu.
 func (sess *session) rebuild() {
+	if sess.hw.GroupWork {
+		sess.restoreGroupUploads()
+	}
 	for i, sub := range sess.queue {
 		if pos, ok := sess.class.Matches[sub.Student.ID]; ok && pos < len(sess.class.Members) {
 			sess.queue[i].Student.Name = sess.class.Members[pos].Name
@@ -344,12 +377,27 @@ func (sess *session) rebuild() {
 			groups[r.GroupKey] = append(groups[r.GroupKey], i)
 		}
 	}
+	byOfficialID := make(map[string]int, len(sess.class.Members))
+	for i, member := range sess.class.Members {
+		if member.DisplayID() != "" {
+			byOfficialID[member.ID] = i
+		}
+	}
 	add := func(r row) {
+		index, ok := sess.class.Matches[r.ID]
+		if !ok {
+			index, ok = byOfficialID[r.ID]
+		}
+		if ok {
+			matched[index] = true
+			member := studentOf(sess.class.Members[index])
+			if member.DisplayID != "" {
+				r.RosterStudent = &member
+				r.Name = member.Name
+			}
+		}
 		rows = append(rows, r)
 		seen[r.ID] = true
-		if index, ok := sess.class.Matches[r.ID]; ok {
-			matched[index] = true
-		}
 	}
 	var extras [][]string
 	extraIndex := map[string]int{}
@@ -386,6 +434,9 @@ func (sess *session) rebuild() {
 				}
 			}
 			if len(available) > 0 {
+				if queue >= 0 && sess.hw.GroupWork {
+					available = input.DistinctGroupFiles(available, sess.queue[queue].ContentIDs)
+				}
 				submission = addExtra(available)
 			}
 		}
@@ -394,9 +445,12 @@ func (sess *session) rebuild() {
 	}
 	for i, sub := range sess.queue {
 		if sess.hw.GroupWork {
+			if sess.hiddenSubmission(i) {
+				continue
+			}
 			members := groups[sub.GroupKey()]
 			if len(members) == 0 {
-				rows = append(rows, row{ID: fmt.Sprintf("\x1egroup/%d", i), Name: filepath.Base(sub.Path), Submission: i, Queue: i, Record: -1, Kind: "group", Late: sub.CanvasLate})
+				rows = append(rows, row{ID: groupID(sub.GroupKey()), Name: filepath.Base(sub.Path), Submission: i, Queue: i, Record: -1, Kind: "group", Late: sub.CanvasLate})
 			}
 			for _, r := range members {
 				add(recordRow(r, i, i, "student"))
@@ -433,16 +487,31 @@ func (sess *session) rebuild() {
 		}
 	}
 	sess.extras = extras
+	// Don't reintroduce a removed submission as an unmatched roster row.
+	for id := range sess.hiddenStudents {
+		if index, ok := sess.class.Matches[id]; ok {
+			matched[index] = true
+		}
+	}
 	for i, member := range sess.class.Members {
-		if !matched[i] && !seen[member.ID] {
-			rows = append(rows, row{ID: fmt.Sprintf("\x1eroster/%d", i), Name: member.Name, DisplayID: member.DisplayID(), Submission: -1, Queue: -1, Record: -1, Kind: "roster"})
+		if !matched[i] && !seen[member.ID] && !sess.hiddenStudents[member.ID] {
+			r := row{ID: fmt.Sprintf("\x1eroster/%d", i), Name: member.Name, DisplayID: member.DisplayID(), Submission: -1, Queue: -1, Record: -1, Kind: "roster"}
+			if member.DisplayID() != "" {
+				student := studentOf(member)
+				r.RosterStudent = &student
+			}
+			rows = append(rows, r)
 		}
 	}
 	sess.rows = rows
 }
 
 func (sess *session) hiddenSubmission(i int) bool {
-	return !sess.hw.GroupWork && i >= 0 && i < len(sess.queue) && sess.hiddenStudents[sess.queue[i].Student.ID]
+	if sess.hw.GroupWork {
+		_, joined := sess.joined[i]
+		return joined
+	}
+	return i >= 0 && i < len(sess.queue) && sess.hiddenStudents[sess.queue[i].Student.ID]
 }
 
 func (sess *session) hiddenFiles(submission int) bool {
@@ -464,7 +533,7 @@ func (sess *session) snapshot() map[string]any {
 		if sess.hiddenSubmission(i) {
 			continue
 		}
-		subs = append(subs, submission{i, studentOf(sub.Student), sub.Files(), sess.attempts[i]})
+		subs = append(subs, submission{i, studentOf(sub.Student), input.DistinctGroupFiles(sub.Files(), sub.ContentIDs), sess.attempts[i]})
 	}
 	var class any
 	if sess.class.ID != 0 {
@@ -478,18 +547,27 @@ func (sess *session) snapshot() map[string]any {
 		return sess.hiddenFiles(file.Submission)
 	})
 	model, concurrency := sess.srv.gradingSettings()
-	return map[string]any{
+	out := map[string]any{
 		"homework": homeworkOf(sess.hw), "class": class, "records": recordsOf(sess.hw, sess.records),
 		"source": sess.source, "reference": sess.reference, "prepared": sess.prepared, "generation": sess.generation,
 		"submissions": subs, "files": files, "rows": sess.rows, "running": sess.running, "queued": len(sess.pending),
 		"concurrency": concurrency, "model": model, "match": match, "notice": sess.notice,
 	}
+	if sess.hw.GroupWork {
+		out["groups"] = sess.reviewGroups()
+		roster := make([]grader.Student, 0, len(sess.class.Members))
+		for _, m := range sess.class.Members {
+			roster = append(roster, grader.Student{ID: m.DisplayID(), Name: m.Name})
+		}
+		out["groupRoster"] = roster
+	}
+	return out
 }
 
 func (sess *session) jobView(i int) jobDTO {
 	j := sess.jobs[i]
 	// Copy mutable state; the snapshot is encoded after mu is released.
-	out := jobDTO{Index: i, Status: j.status, Error: j.err, Log: append([]logLine{}, j.log...), Drawings: maps.Clone(j.drawings),
+	out := jobDTO{Index: i, Issue: j.issue, IdentifyOnly: j.identifyOnly, Status: j.status, Error: j.err, Log: append([]logLine{}, j.log...), Drawings: maps.Clone(j.drawings),
 		StartedAt: j.startedAt, FinishedAt: j.finishedAt, Grades: []grader.Grade{}}
 	if j.attempt != nil {
 		out.AttemptID = j.attempt.ID

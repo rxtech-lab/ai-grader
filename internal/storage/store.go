@@ -328,6 +328,7 @@ func resetRevisedGrades(ctx context.Context, tx *queries, hw grader.Homework, mo
 		}
 		for _, query := range []string{
 			`DELETE FROM group_submission_members WHERE homework_id=?`,
+			`DELETE FROM group_display_names WHERE homework_id=?`,
 			`DELETE FROM submission_files WHERE homework_id=?`,
 			`DELETE FROM usage WHERE homework_id=?`,
 		} {
@@ -498,7 +499,7 @@ func saveAssessment(ctx context.Context, tx *queries, hw grader.Homework, studen
 	if err != nil {
 		return err
 	}
-	if n != int64(len(hw.Questions)) {
+	if n != int64(len(scores)) {
 		return errors.New("student has not been prepared for this rubric")
 	}
 	_, err = tx.ExecContext(ctx, `INSERT INTO homework_feedback(student_id,homework_id,feedback) VALUES(?,?,?)
@@ -587,18 +588,20 @@ func readRecords(ctx context.Context, db reader, hwID, studentID string) (result
 			count(g.graded_at) OVER (PARTITION BY g.student_id) AS completed
 			FROM graded_questions g JOIN q ON g.question_id=q.id
 			WHERE g.graded_at IS NOT NULL OR g.score<>0 OR coalesce(g.feedback,'')<>'')
-		SELECT s.student_id,coalesce(profile.name,member.name,s.name) AS display_name,
-			coalesce(profile.first_name,''),coalesce(profile.last_name,''),coalesce(profile.email,''),
+		SELECT s.student_id,coalesce(cs.name,profile.name,member.name,s.name) AS display_name,
+			coalesce(cs.first_name,profile.first_name,''),coalesce(cs.last_name,profile.last_name,''),coalesce(cs.email,profile.email,''),
 			marked.idx,marked.score,coalesce(marked.feedback,''),coalesce(marked.pdf_annotation,''),
 			coalesce(f.feedback,''), coalesce(u.model,''),coalesce(u.input_tokens,0),coalesce(u.output_tokens,0),
 			coalesce(u.cache_read_tokens,0),coalesce(u.cache_creation_tokens,0),coalesce(u.total_cost_usd,0), coalesce(marked.completed,0)>0 AND marked.completed=(SELECT count(*) FROM q),u.id IS NOT NULL,
-			coalesce(gm.submission_key,''),coalesce(gm.filename,''),coalesce(gm.evidence,''),coalesce(sf.paths,'')
+			coalesce(gm.submission_key,''),coalesce(gm.filename,''),coalesce(gm.group_name,''),coalesce(gm.evidence,''),coalesce(sf.paths,'')
 		FROM roster JOIN students s USING(student_id)
 			JOIN homeworks h ON h.id=? `+homeworkClassJoins+`
 			LEFT JOIN homework_roster_matches match ON match.homework_id=? AND match.student_id=s.student_id
 			LEFT JOIN class_members member ON member.class_id=match.class_id AND member.position=match.position
 			LEFT JOIN student_id_redirects redirect ON redirect.previous_id=s.student_id
 			LEFT JOIN student_profiles profile ON profile.student_id=coalesce(nullif(member.student_id,''),redirect.student_id,s.student_id)
+			LEFT JOIN class_student_overrides cs ON cs.class_id=c.class_id AND cs.position=coalesce(member.position,
+				(SELECT m.position FROM class_members m WHERE m.class_id=c.class_id AND m.student_id=profile.student_id))
 			LEFT JOIN marked ON marked.student_id=s.student_id
 			LEFT JOIN homework_feedback f ON f.student_id=s.student_id AND f.homework_id=?
 			LEFT JOIN submission_files sf ON sf.homework_id=h.id AND sf.student_id=s.student_id
@@ -618,7 +621,7 @@ func readRecords(ctx context.Context, db reader, hwID, studentID string) (result
 						AND NOT (`+studentInBin("h.id", "used.student_id")+`))))
 		WHERE `+activeHomework+` AND NOT (`+studentInBin("h.id", "s.student_id")+`)
 			AND (?='' OR coalesce(nullif(member.student_id,''),redirect.student_id,s.student_id)=?)
-		ORDER BY lower(coalesce(profile.name,member.name,s.name)),s.student_id,marked.idx`, hwID, hwID, hwID, hwID, hwID, hwID, hwID, hwID, studentID, studentID)
+		ORDER BY lower(coalesce(cs.name,profile.name,member.name,s.name)),s.student_id,marked.idx`, hwID, hwID, hwID, hwID, hwID, hwID, hwID, hwID, studentID, studentID)
 	if err != nil {
 		return nil, err
 	}
@@ -631,7 +634,7 @@ func readRecords(ctx context.Context, db reader, hwID, studentID string) (result
 		var feedback, annotation, paths string
 		if err := rows.Scan(&r.Student.ID, &r.Student.Name, &r.Student.FirstName, &r.Student.LastName, &r.Student.Email, &index, &score, &feedback, &annotation, &r.Feedback, &r.Usage.Model, &r.Usage.InputTokens, &r.Usage.OutputTokens,
 			&r.Usage.CacheReadTokens, &r.Usage.CacheCreationTokens, &r.Usage.TotalCostUSD, &r.Complete, &r.HasUsage,
-			&r.GroupKey, &r.GroupFile, &r.MemberEvidence, &paths); err != nil {
+			&r.GroupKey, &r.GroupFile, &r.GroupName, &r.MemberEvidence, &paths); err != nil {
 			return nil, err
 		}
 		if len(result) == 0 || result[len(result)-1].Student.ID != r.Student.ID {

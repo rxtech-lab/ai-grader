@@ -153,7 +153,7 @@ extension EditorView {
         let person = filteredPeople[index]
         let display = person["name"] as? String ?? ""
         Button {
-          editingStudent = StudentEdit(values: person)
+          editingStudent = StudentEdit(values: person, classID: editor == .roster ? currentCourse : nil)
         } label: {
           HStack(spacing: 10) {
             Monogram(name: display, size: 28)
@@ -162,12 +162,25 @@ extension EditorView {
               Text(person["displayId"] as? String ?? "").font(.caption).foregroundStyle(.secondary)
             }
             Spacer()
-            Image(systemName: "chevron.right").font(.caption.weight(.semibold))
-              .foregroundStyle(.tertiary)
+            Image(systemName: "pencil").foregroundStyle(.secondary)
+              .help("Edit Student")
           }
           .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .disabled((person["displayId"] as? String ?? "").isEmpty)
+        .contextMenu {
+          Button("Edit Student…", systemImage: "pencil") {
+            editingStudent = StudentEdit(values: person, classID: editor == .roster ? currentCourse : nil)
+          }
+          if editor == .roster, let classID = currentCourse, let id = person["studentId"] as? String, !id.isEmpty {
+            Button("Remove Student from Class…", systemImage: "person.badge.minus", role: .destructive) {
+              enrollmentRemoval = EnrollmentRemoval(
+                classID: classID, studentID: id, name: display, generation: model.generation)
+            }
+          }
+        }
+        .accessibilityHint("Edit Student")
         .accessibilityLabel("\(display) · \(person["displayId"] as? String ?? "")")
       }
     } header: {
@@ -183,7 +196,10 @@ extension EditorView {
       TextField("Title", text: $name)
       TextField("Description", text: $description, axis: .vertical).lineLimit(2...6)
       TextField("Final points", text: $maximum)
-      Toggle("Group work", isOn: $group)
+      Toggle(isOn: $group) {
+        Text("Group work")
+        Text("Review shared submissions by group and score each member individually.")
+      }
     }
     Section {
       CriterionList(items: $columns, edit: { editingCriterion = $0 })
@@ -227,6 +243,10 @@ extension EditorView {
               Text(entries[index]["name"] as? String ?? "")
               Text((entries[index]["kind"] as? String ?? "").capitalized)
                 .font(.caption).foregroundStyle(.secondary)
+              if ["enrollment", "submission"].contains(entries[index]["kind"] as? String ?? ""),
+                let parent = entries[index]["parent"] as? String {
+                Text(parent).font(.caption).foregroundStyle(.secondary)
+              }
             }
           } icon: {
             Image(systemName: entries[index]["kind"] as? String == "class" ? "folder" : "doc.text")
@@ -304,6 +324,28 @@ extension EditorView {
     }
   }
 
+  var groupReferenceFields: some View {
+    Section {
+      HStack {
+        TextField("Group roster", text: $reference, prompt: Text("Optional file or HTTPS link"))
+          .truncationMode(.middle)
+        Button("Choose…") {
+          Task { if let url = await choosePath() { reference = url.path } }
+        }
+        .accessibilityLabel("Choose group roster")
+      }
+      Toggle("Identify groups with agent", isOn: $identifyGroups)
+    } header: {
+      Text("Group membership")
+    } footer: {
+      Text("""
+        The agent finds members in each report and can use a roster to match students. \
+        Turn on identification to find groups before scoring. Graded submissions are skipped.
+        """)
+        .fixedSize(horizontal: false, vertical: true)
+    }
+  }
+
   @ViewBuilder var batchFields: some View {
     Section {
       ForEach(gradableRows) { row in
@@ -314,14 +356,18 @@ extension EditorView {
               if isOn { batchSelection.insert(row.queue) } else { batchSelection.remove(row.queue) }
             })
         ) {
-          HStack(spacing: 10) {
-            Monogram(name: row.name, group: row.kind == "group", size: 24)
-            Text(row.name)
-            Spacer()
-            StatusBadge(status: RowStatus(review: model.review, row: row, displayTotal: model.displayTotal))
+          if let team = model.review.group(containing: row.id) {
+            GroupLabel(team: team, review: model.review)
+          } else {
+            HStack(spacing: 10) {
+              Monogram(name: row.name, group: row.kind == "group", size: 24)
+              Text(row.name)
+              Spacer()
+              StatusBadge(status: RowStatus(review: model.review, row: row, displayTotal: model.displayTotal))
+            }
           }
         }
-        .accessibilityLabel(row.name)
+        .accessibilityLabel(model.review.group(containing: row.id)?.group.name ?? row.name)
       }
     } header: {
       HStack {

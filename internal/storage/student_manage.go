@@ -33,9 +33,7 @@ func readStudent(ctx context.Context, db reader, id string) (student grader.Stud
 	return student, err
 }
 
-// UpdateStudent edits the directory profile and every enrollment. Previous
-// official IDs remain usable as submission aliases, so grades keep their keys.
-func (s *Store) UpdateStudent(ctx context.Context, previous, revised grader.Student) (grader.Student, error) {
+func normalizeStudentEdit(previous, revised grader.Student) (grader.Student, error) {
 	revised.ID, revised.FirstName, revised.LastName, revised.Email = strings.TrimSpace(revised.ID), strings.TrimSpace(revised.FirstName), strings.TrimSpace(revised.LastName), strings.TrimSpace(revised.Email)
 	if revised.DisplayID() == "" || strings.ContainsFunc(revised.ID, unicode.IsControl) {
 		return grader.Student{}, errors.New("enter a valid student ID")
@@ -49,15 +47,30 @@ func (s *Store) UpdateStudent(ctx context.Context, previous, revised grader.Stud
 			return grader.Student{}, errors.New("enter a valid email address or leave it blank")
 		}
 	}
-	if revised.FirstName != previous.FirstName || revised.LastName != previous.LastName {
-		revised.Name = strings.TrimSpace(revised.FirstName + " " + revised.LastName)
-	} else {
+	revised.Name = strings.TrimSpace(revised.Name)
+	if revised.Name == "" || revised.Name == previous.Name {
 		revised.Name = previous.Name
+		if revised.FirstName != previous.FirstName || revised.LastName != previous.LastName {
+			revised.Name = strings.TrimSpace(revised.FirstName + " " + revised.LastName)
+		}
+	}
+	if strings.ContainsFunc(revised.Name, unicode.IsControl) {
+		return grader.Student{}, errors.New("enter a name without control characters")
 	}
 	if revised.Name == "" {
 		return grader.Student{}, errors.New("enter a first or last name")
 	}
-	err := s.transaction(ctx, func(tx *queries) error {
+	return revised, nil
+}
+
+// UpdateStudent edits the directory profile and every enrollment. Previous
+// official IDs remain usable as submission aliases, so grades keep their keys.
+func (s *Store) UpdateStudent(ctx context.Context, previous, revised grader.Student) (grader.Student, error) {
+	revised, err := normalizeStudentEdit(previous, revised)
+	if err != nil {
+		return grader.Student{}, err
+	}
+	err = s.transaction(ctx, func(tx *queries) error {
 		current, err := readStudent(ctx, tx, previous.ID)
 		if err != nil {
 			return err

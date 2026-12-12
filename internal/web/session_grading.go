@@ -11,6 +11,7 @@ import (
 
 	"github.com/sirily11/ai-grader/internal/agent"
 	"github.com/sirily11/ai-grader/internal/grader"
+	"github.com/sirily11/ai-grader/internal/input"
 	"github.com/sirily11/ai-grader/internal/runner"
 )
 
@@ -66,9 +67,12 @@ func (s *Server) grade(r *http.Request, in struct {
 		if in.SkipCompleted && sess.alreadyGraded(i) {
 			continue
 		}
-		j.status, j.err = jobQueued, ""
+		// Resolve distinct reports before any of them can score the same team.
+		preflight := sess.hw.GroupWork && len(sess.queue) > 1 && len(sess.groupMembers(sess.queue[i].GroupKey())) == 0
+		j.issue, j.retry = "", nil
+		j.status, j.err, j.identifyOnly = jobQueued, "", preflight
 		j.rev++
-		sess.pending = append(sess.pending, queuedGrade{index: i, regradeInstruction: instruction})
+		sess.pending = append(sess.pending, queuedGrade{batch: sess.revision + 1, index: i, gradeAfter: preflight, regradeInstruction: instruction, skipCompleted: in.SkipCompleted})
 		added++
 	}
 	sess.touch()
@@ -105,11 +109,15 @@ func (sess *session) pump() {
 	sess.mu.Lock()
 	defer sess.mu.Unlock()
 	for !sess.closed && sess.running < limit && len(sess.pending) > 0 {
+		if sess.hw.GroupWork && !sess.nextGroupJob() {
+			break
+		}
 		queued := sess.pending[0]
 		i := queued.index
 		ctx, cancel := context.WithCancel(sess.srv.ctx)
 		var attempt *runner.Handle
-		if mgr := sess.srv.sandboxes; mgr != nil {
+		identifyOnly := sess.jobs[i].identifyOnly
+		if mgr := sess.srv.sandboxes; mgr != nil && !identifyOnly {
 			var wait <-chan struct{}
 			student := sess.queue[i].Student
 			who := strings.TrimSpace(student.Name + " " + student.DisplayID())
@@ -135,20 +143,24 @@ func (sess *session) pump() {
 		}
 		sess.pending[0] = queuedGrade{}
 		sess.pending = sess.pending[1:]
-		j := &job{attempt: attempt, done: make(chan struct{}), status: jobGrading, cancel: cancel, startedAt: time.Now().UnixMilli(), grades: map[int]grader.Grade{}, drawings: map[int]grader.PDFAnnotations{}, rev: sess.jobs[i].rev + 1}
+		j := &job{identifyOnly: identifyOnly, attempt: attempt, done: make(chan struct{}), status: jobGrading, cancel: cancel, startedAt: time.Now().UnixMilli(), grades: map[int]grader.Grade{}, drawings: map[int]grader.PDFAnnotations{}, rev: sess.jobs[i].rev + 1}
 		sess.jobs[i] = j
 		sess.running++
-		req := agent.Request{Homework: sess.hw, Submission: sess.queue[i], Model: model, RegradeInstruction: queued.regradeInstruction}
+		req := agent.Request{IdentifyOnly: identifyOnly, Homework: sess.hw, Submission: sess.queue[i], Model: model, RegradeInstruction: queued.regradeInstruction}
 		if sess.hw.GroupWork {
 			req.ClassMembers, req.GroupReference = sess.class.Members, sess.reference
+			req.Clarification = queued.clarification
+			if !identifyOnly {
+				req.GroupMembers = sess.groupMembers(req.Submission.GroupKey())
+			}
 		}
 		sess.srv.workers.Add(1)
-		go sess.run(ctx, i, j, req, sess.class.ID, sess.generation)
+		go sess.run(ctx, queued, j, req, sess.class.ID, sess.generation)
 	}
 	sess.touch()
 }
 
-func (sess *session) run(ctx context.Context, i int, j *job, req agent.Request, classID int64, generation uint64) {
+func (sess *session) run(ctx context.Context, queued queuedGrade, j *job, req agent.Request, classID int64, generation uint64) {
 	defer sess.srv.workers.Done()
 	defer close(j.done)
 	if j.attempt != nil {
@@ -186,15 +198,31 @@ func (sess *session) run(ctx context.Context, i int, j *job, req agent.Request, 
 			req.Sandbox = j.attempt
 		}
 	}
+	savedSub := req.Submission
+	if req.Homework.GroupWork {
+		req.Submission.AdditionalPaths = input.DistinctGroupFiles(savedSub.Files(), savedSub.ContentIDs)[1:]
+		req.Submission.ContentIDs = nil
+	}
 	if err == nil {
-		result, err = sess.srv.provider.Grade(ctx, req, progress)
+		result, err = sess.srv.gradingProvider().Grade(ctx, req, progress)
 	}
 	if err == nil {
 		err = ctx.Err()
 	}
+	req.Submission = savedSub
+	if req.Homework.GroupWork {
+		sess.groupSave.Lock()
+	}
 	if err == nil {
-		if req.Homework.GroupWork {
-			_, err = db.SaveGroup(ctx, req.Homework, req.Submission, classID, result)
+		if req.IdentifyOnly {
+			err = sess.saveIdentification(ctx, req, classID, result)
+		} else if req.Homework.GroupWork {
+			err = sess.checkConfirmedTeam(req, result)
+			if err == nil && queued.skipCompleted {
+				_, err = db.SavePendingGroup(ctx, req.Homework, req.Submission, classID, result)
+			} else if err == nil {
+				_, err = db.SaveGroup(ctx, req.Homework, req.Submission, classID, result)
+			}
 		} else {
 			err = db.Save(ctx, req.Homework, req.Submission.Student, result, req.Submission.Files()...)
 		}
@@ -205,12 +233,39 @@ func (sess *session) run(ctx context.Context, i int, j *job, req agent.Request, 
 	refresh, stopRefresh := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 	sess.refreshRecords(refresh)
 	stopRefresh()
+	if req.Homework.GroupWork {
+		sess.groupSave.Unlock()
+	}
 	sess.mu.Lock()
+	canceled := ctx.Err() != nil || j.status == jobCanceling
 	j.cancel()
 	j.finishedAt = time.Now().UnixMilli()
+	settleTools(j, err == nil)
 	switch {
 	case err == nil:
 		j.status = jobDone
+		if queued.gradeAfter && !canceled && sess.generation == generation && !sess.closed {
+			i := queued.index
+			if owner, ok := sess.joined[i]; ok {
+				i = owner
+			}
+			target := sess.jobs[i]
+			if target != j && target.status == jobQueued && queued.clarification != "" {
+				for k := range sess.pending {
+					if sess.pending[k].index == i {
+						sess.pending[k].clarification += queued.clarification
+					}
+				}
+			}
+			if target.status == jobIdle || target == j || (target.status == jobDone && target.identifyOnly) {
+				if !queued.skipCompleted || !sess.alreadyGraded(i) {
+					queued.index, queued.gradeAfter = i, false
+					target.status, target.identifyOnly = jobQueued, false
+					target.rev++
+					sess.pending = append(sess.pending, queued)
+				}
+			}
+		}
 		if result.Usage.Model != "" || result.Usage.InputTokens > 0 {
 			j.log = append(j.log, logLine{Kind: "status", Text: fmt.Sprintf("Finished · %d input, %d output tokens", result.Usage.InputTokens, result.Usage.OutputTokens)})
 		}
@@ -218,6 +273,13 @@ func (sess *session) run(ctx context.Context, i int, j *job, req agent.Request, 
 		j.status = jobCanceled
 	default:
 		j.status, j.err = jobError, err.Error()
+		var question *grader.GroupQuestion
+		if errors.As(err, &question) {
+			j.issue = question.Reason
+		}
+		if j.issue != "" {
+			j.retry = &queued
+		}
 	}
 	j.rev++
 	if sess.generation == generation {
@@ -226,6 +288,19 @@ func (sess *session) run(ctx context.Context, i int, j *job, req agent.Request, 
 	sess.touch()
 	sess.mu.Unlock()
 	sess.pump()
+}
+
+// settleTools closes tool lines that never reported a result, so a finished
+// job never shows a call as still running.
+func settleTools(j *job, ok bool) {
+	for i := range j.log {
+		if j.log[i].Kind == "tool" && j.log[i].Status == "running" {
+			j.log[i].Status = "canceled"
+			if ok {
+				j.log[i].Status = "succeeded"
+			}
+		}
+	}
 }
 
 // applyEvent folds a provider update into the live log. Streamed fragments
@@ -275,6 +350,18 @@ func applyEvent(j *job, hw grader.Homework, status string, e agent.Event) {
 			}
 		}
 		appendLine(logLine{Kind: "mark", Text: text})
+	case agent.EventTool:
+		// A call reports once when it starts and again when it settles; the
+		// second report updates the original line in place.
+		for i := len(j.log) - 1; i >= 0 && e.ItemID != ""; i-- {
+			if j.log[i].event == agent.EventTool && j.log[i].itemID == e.ItemID {
+				j.log[i].Status = e.ToolStatus
+				return
+			}
+		}
+		if strings.TrimSpace(e.Text) != "" {
+			appendLine(logLine{Kind: "tool", Text: e.Text, Status: e.ToolStatus, itemID: e.ItemID, event: e.Kind})
+		}
 	default:
 		kind := "message"
 		if e.Kind == agent.EventReasoning {
@@ -306,7 +393,7 @@ func (s *Server) cancel(r *http.Request, in struct {
 	for _, queued := range sess.pending {
 		i := queued.index
 		if all || want[i] {
-			sess.jobs[i].status = jobIdle
+			sess.jobs[i].status, sess.jobs[i].identifyOnly = jobIdle, false
 			sess.jobs[i].rev++
 			continue
 		}
@@ -315,6 +402,9 @@ func (s *Server) cancel(r *http.Request, in struct {
 	clear(sess.pending[len(kept):])
 	sess.pending = kept
 	for i, j := range sess.jobs {
+		if (all || want[i]) && j.retry != nil && j.retry.gradeAfter {
+			j.retry.gradeAfter = false
+		}
 		if (all || want[i]) && j.status == jobGrading {
 			j.status = jobCanceling
 			j.rev++
