@@ -515,8 +515,10 @@ private struct QuestionCard<ScoreField: View>: View {
         }
       }
       if let feedback = grade?.feedback, !feedback.isEmpty {
+        // Recreate the selectable text when a live grade replaces its feedback.
         Text(feedback).font(.callout).textSelection(.enabled)
           .fixedSize(horizontal: false, vertical: true)
+          .id(feedback)
       }
       if !marks.isEmpty {
         LazyVStack(spacing: 4) {
