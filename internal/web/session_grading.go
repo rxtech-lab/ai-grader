@@ -168,7 +168,7 @@ func (sess *session) pump() {
 		ctx, cancel := context.WithCancel(sess.srv.ctx)
 		var attempt *runner.Handle
 		identifyOnly := sess.jobs[i].identifyOnly
-		if mgr := sess.srv.sandboxes; mgr != nil && !identifyOnly {
+		if mgr := sess.srv.sandboxes; mgr != nil && (!identifyOnly || mgr.Settings().Enabled && mgr.Admission() == nil) {
 			var wait <-chan struct{}
 			student := sess.queue[i].Student
 			who := strings.TrimSpace(student.Name + " " + student.DisplayID())
@@ -218,9 +218,10 @@ func (sess *session) pump() {
 func (sess *session) run(ctx context.Context, queued queuedGrade, j *job, req agent.Request, primary string, team gradingTeam, saved *grader.Result, classID int64, generation uint64) {
 	defer sess.srv.workers.Done()
 	defer close(j.done)
-	if j.attempt != nil {
+	parentCtx, attempt := ctx, j.attempt
+	if attempt != nil {
 		var detach context.CancelFunc
-		ctx, detach = j.attempt.Context(ctx)
+		ctx, detach = attempt.Context(ctx)
 		defer detach()
 	}
 	db := sess.srv.db
@@ -251,16 +252,29 @@ func (sess *session) run(ctx context.Context, queued queuedGrade, j *job, req ag
 	}
 	var result grader.Result
 	var err error
-	if j.attempt != nil {
-		err = j.attempt.Start(ctx)
-		if j.attempt.Enabled() {
-			req.Sandbox = j.attempt
+	if attempt != nil {
+		err = attempt.Start(ctx)
+		if err == nil && attempt.Enabled() {
+			req.Sandbox = attempt
+		} else if err != nil && req.IdentifyOnly && parentCtx.Err() == nil {
+			err = errors.Join(err, attempt.Finish(err))
+			progress("Identification workspace unavailable. Continuing with the supplied evidence: " + err.Error())
+			ctx, attempt, err = parentCtx, nil, nil
 		}
 	}
 	savedSub := req.Submission
 	if req.Homework.GroupWork {
 		req.Submission.AdditionalPaths = input.DistinctGroupFiles(savedSub.Files(), savedSub.ContentIDs)[1:]
 		req.Submission.ContentIDs = nil
+	}
+	if err == nil && req.IdentifyOnly && req.Sandbox.Enabled() {
+		paths := req.Submission.Files()
+		if req.GroupReference != "" && !strings.HasPrefix(req.GroupReference, "https://") {
+			paths = append(slices.Clone(paths), req.GroupReference)
+		}
+		if stageErr := req.Sandbox.StageUploads(ctx, paths); stageErr != nil {
+			progress("Could not copy files to the identification workspace: " + stageErr.Error())
+		}
 	}
 	if err == nil && queued.reviewSaved && saved == nil {
 		err = errors.New("saved grades unavailable; reopen the grading sheet")
@@ -296,8 +310,8 @@ func (sess *session) run(ctx context.Context, queued queuedGrade, j *job, req ag
 			err = db.Save(ctx, req.Homework, req.Submission.Student, result, req.Submission.Files()...)
 		}
 	}
-	if j.attempt != nil {
-		err = errors.Join(err, j.attempt.Finish(err))
+	if attempt != nil {
+		err = errors.Join(err, attempt.Finish(err))
 	}
 	refresh, stopRefresh := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 	sess.refreshRecords(refresh)

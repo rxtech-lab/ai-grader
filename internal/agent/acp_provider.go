@@ -195,7 +195,12 @@ func (p *ACPProvider) Grade(ctx context.Context, req Request, progress func(stri
 		return grader.Result{}, err
 	}
 	if req.IdentifyOnly {
-		text, err := runACPSubmission(ctx, spec, req, identifyInstructions, membershipSchema, contextText, parts, nil, progress)
+		tools, closeTools, err := req.identificationTools(ctx, parts)
+		if err != nil {
+			return grader.Result{}, err
+		}
+		defer closeTools()
+		text, err := runACPSubmission(ctx, spec, req, identifyInstructions, membershipSchema, contextText, parts, tools, progress)
 		if err != nil {
 			return grader.Result{}, err
 		}

@@ -42,7 +42,7 @@ fi
 if [ "$CASE" = group ]; then require 'shared group submission'; require 'contribution evidence'; fi
 if [ "$CASE" = identify ]; then
   require 'Identify the members'; require 'Do not grade'
-  case "$line" in *dynamicTools*) echo 'unexpected tools' >&2; exit 1;; esac
+  require '"name":"search_group_reference"'
 fi
 if [ "$CASE" = live ]; then require '"name":"record_question_grade"'; else case "$line" in *record_question_grade*) echo 'unexpected grade tool' >&2; exit 1;; esac; fi
 echo '{"id":3,"result":{"thread":{"id":"th"},"model":"fixture-model"}}'
@@ -50,6 +50,8 @@ if [ "$CASE" = identify ]; then
   read_line; require '"method":"turn/start"'; require 'Authors: Ada and Blair'; require 'Instructor group reference'; require '7,0042,Ada'; require 'classRoster'; require '"evidence"'; require '"unresolved"'
   case "$line" in *example.test*|*Superseded*|*'"grades"'*) echo 'unexpected fields' >&2; exit 1;; esac
   echo '{"id":4,"result":{"turn":{"id":"tu"}}}'
+  echo '{"id":"ref","method":"item/tool/call","params":{"threadId":"th","turnId":"tu","tool":"search_group_reference","arguments":{"query":"Ada"}}}'
+  read_line; require '"id":"ref"'; require '"success":true'; require '7,0042,Ada'
   printf '%s\n' '{"method":"item/agentMessage/delta","params":{"threadId":"th","turnId":"tu","itemId":"m2","delta":"{\"members\":"}}'
   printf '%s\n' '{"method":"turn/completed","params":{"threadId":"th","turn":{"id":"tu","status":"completed","items":[{"type":"agentMessage","text":"{\"groupName\":\"Group 7\",\"unresolved\":\"\",\"members\":[{\"student\":{\"name\":\"Ada\",\"studentId\":\"0042\"},\"evidence\":\"teams.csv row 2\"},{\"student\":{\"name\":\"Blair\",\"studentId\":\"\"},\"evidence\":\"Group7.md byline\"}]}"}]}}}'
   exit

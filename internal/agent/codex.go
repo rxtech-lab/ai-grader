@@ -80,6 +80,20 @@ func (p Codex) gradeTurn(rpc *session, dir string, req Request, parts []input) (
 		rpc.identifyOnly = true
 		rpc.progress("Identifying group members")
 		prompt, schema := req.clarificationPrompt(identifyInstructions, membershipSchema)
+		tools, closeTools, err := req.identificationTools(rpc.ctx, parts)
+		if err != nil {
+			return grader.Result{}, err
+		}
+		defer closeTools()
+		if len(tools) > 0 {
+			specs := make([]any, 0, len(tools))
+			rpc.tools = make(map[string]gradingTool, len(tools))
+			for _, tool := range tools {
+				specs = append(specs, map[string]any{"type": "function", "name": tool.Name, "description": tool.Description, "inputSchema": tool.InputSchema})
+				rpc.tools[tool.Name] = gradingTool{"Using " + strings.ReplaceAll(tool.Name, "_", " "), tool.Call}
+			}
+			params["dynamicTools"] = specs
+		}
 		params["developerInstructions"] = prompt
 		text, usage, err := rpc.runGradingTurn(req, params, append(contextParts, parts...), schema)
 		if err != nil {
