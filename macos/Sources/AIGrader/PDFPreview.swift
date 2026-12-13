@@ -57,16 +57,41 @@ final class MarkPDFView: PDFView {
   private var hoverArea: NSTrackingArea?
   private var hovered: Int?
   private var popover: NSPopover?
+  /// The mark under the cursor at mouse-down; it opens on mouse-up, after the click completes.
+  private var pressedMark: Int?
+  /// Hover popovers are child windows of this window. Showing one while a sheet is attached
+  /// reorders the window's children and leaves the sheet hidden behind the dimmed window.
+  private var presentingSheet: Bool { window?.attachedSheet != nil }
 
   override func keyDown(with event: NSEvent) {
     if marking && event.keyCode == 36, let page = currentPage, let document {
-      callback?(document.index(for: page) + 1, nil)
+      present { $0.callback?(document.index(for: page) + 1, nil) }
     } else {
       super.keyDown(with: event)
     }
   }
 
   // MARK: Hover popovers
+
+  private var sheetObserver: NSObjectProtocol?
+  override func viewDidMoveToWindow() {
+    super.viewDidMoveToWindow()
+    if let sheetObserver { NotificationCenter.default.removeObserver(sheetObserver) }
+    sheetObserver = nil
+    guard let window else { return }
+    // Sheets can also arrive from elsewhere, such as an instructor question during grading.
+    sheetObserver = NotificationCenter.default.addObserver(
+      forName: NSWindow.willBeginSheetNotification, object: window, queue: .main
+    ) { [weak self] _ in
+      MainActor.assumeIsolated {
+        self?.popover?.animates = false
+        self?.hover(nil)
+      }
+    }
+  }
+  deinit {
+    if let sheetObserver { NotificationCenter.default.removeObserver(sheetObserver) }
+  }
 
   override func updateTrackingAreas() {
     super.updateTrackingAreas()
@@ -80,6 +105,10 @@ final class MarkPDFView: PDFView {
   override func mouseMoved(with event: NSEvent) {
     super.mouseMoved(with: event)
     guard start == nil else { return }
+    guard !presentingSheet else {
+      hover(nil)
+      return
+    }
     let index = overlayIndex(at: convert(event.locationInWindow, from: nil))
     hover(index)
     if index != nil && !marking { NSCursor.pointingHand.set() }
@@ -106,7 +135,7 @@ final class MarkPDFView: PDFView {
     hovered = index
     popover?.close()
     popover = nil
-    guard let index, renderedMarks.indices.contains(index), let page = overlays[index].page else {
+    guard let index, !presentingSheet, renderedMarks.indices.contains(index), let page = overlays[index].page else {
       return
     }
     let controller = NSHostingController(rootView: MarkTip(placed: renderedMarks[index]))
@@ -125,10 +154,11 @@ final class MarkPDFView: PDFView {
 
   override func mouseDown(with event: NSEvent) {
     let point = convert(event.locationInWindow, from: nil)
+    pressedMark = nil
     guard marking else {
       if let index = overlayIndex(at: point), renderedMarks.indices.contains(index) {
         hover(nil)
-        open?(renderedMarks[index])
+        pressedMark = index
         return
       }
       super.mouseDown(with: event)
@@ -136,6 +166,15 @@ final class MarkPDFView: PDFView {
     }
     hover(nil)
     start = point
+  }
+  /// Closes any hover popover, then runs `action` after the current mouse event finishes so
+  /// the sheet it presents attaches to a window with no popover or event tracking in flight.
+  private func present(_ action: @escaping (MarkPDFView) -> Void) {
+    popover?.animates = false
+    hover(nil)
+    DispatchQueue.main.async { [weak self] in
+      if let self { action(self) }
+    }
   }
   override func mouseDragged(with event: NSEvent) {
     guard let start else {
@@ -149,6 +188,15 @@ final class MarkPDFView: PDFView {
         height: abs(start.y - point.y)), transform: nil)
   }
   override func mouseUp(with event: NSEvent) {
+    if let index = pressedMark {
+      pressedMark = nil
+      let point = convert(event.locationInWindow, from: nil)
+      if overlayIndex(at: point) == index, renderedMarks.indices.contains(index) {
+        let placed = renderedMarks[index]
+        present { $0.open?(placed) }
+      }
+      return
+    }
     guard let origin = start else {
       super.mouseUp(with: event)
       return
@@ -164,11 +212,11 @@ final class MarkPDFView: PDFView {
     ).intersection(box)
     guard rect.width > 1, rect.height > 1 else { return }
     let top = isFlipped ? rect.minY - box.minY : box.maxY - rect.maxY
-    callback?(
-      doc.index(for: page) + 1,
-      Bounds(
-        left: (rect.minX - box.minX) / box.width, top: top / box.height,
-        right: (rect.maxX - box.minX) / box.width, bottom: (top + rect.height) / box.height))
+    let pageNumber = doc.index(for: page) + 1
+    let bounds = Bounds(
+      left: (rect.minX - box.minX) / box.width, top: top / box.height,
+      right: (rect.maxX - box.minX) / box.width, bottom: (top + rect.height) / box.height)
+    present { $0.callback?(pageNumber, bounds) }
   }
 
   func render(_ marks: [PlacedMark]) {
