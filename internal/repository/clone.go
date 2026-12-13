@@ -24,10 +24,10 @@ var commitID = regexp.MustCompile("^[0-9a-f]{40}$")
 // The host brokers requests to fixed GitHub endpoints. The Git indexer,
 // checkout filters and all student files stay in the offline attempt container.
 func (repos Reader) CheckoutPack(ctx context.Context, name, ref string) (string, []byte, error) {
-	return repos.checkoutPack(ctx, name, ref, client)
+	return repos.checkoutPack(ctx, name, ref, github)
 }
 
-func (repos Reader) checkoutPack(ctx context.Context, name, ref string, c *http.Client) (string, []byte, error) {
+func (repos Reader) checkoutPack(ctx context.Context, name, ref string, c httpDoer) (string, []byte, error) {
 	name = strings.ToLower(name)
 	if !slices.Contains(repos, name) {
 		return "", nil, errors.New("repository is not linked in this submission")
@@ -61,7 +61,7 @@ func (repos Reader) checkoutPack(ctx context.Context, name, ref string, c *http.
 	return sha, pack, err
 }
 
-func resolveCommit(ctx context.Context, c *http.Client, name, ref string) (string, error) {
+func resolveCommit(ctx context.Context, c httpDoer, name, ref string) (string, error) {
 	if sha := strings.ToLower(ref); commitID.MatchString(sha) {
 		return sha, nil
 	}
@@ -69,7 +69,7 @@ func resolveCommit(ctx context.Context, c *http.Client, name, ref string) (strin
 	if ref != "HEAD" {
 		query.Set("sha", ref)
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "https://api.github.com/repos/"+name+"/commits?"+query.Encode(), nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "https://"+apiHost+"/repos/"+name+"/commits?"+query.Encode(), nil)
 	if err != nil {
 		return "", err
 	}

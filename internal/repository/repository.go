@@ -52,7 +52,7 @@ type Reader []string
 func (repos Reader) Spec() map[string]any {
 	return map[string]any{
 		"type": "function", "name": ToolName,
-		"description": "Read a submitted public GitHub repository. An empty path lists the root directory. Read the relevant files to evaluate the hand-in. Use ref when the submission specifies a branch, tag or commit.",
+		"description": "Read a submitted public GitHub repository. An empty path lists the root directory. Read the relevant files to evaluate the hand-in. Use ref when the submission specifies a branch, tag or commit. If GitHub reports a rate limit, stop calling repository reads for this attempt and report what could not be verified.",
 		"inputSchema": map[string]any{
 			"type": "object", "properties": map[string]any{
 				"repository": map[string]any{"type": "string", "enum": repos},
@@ -67,7 +67,10 @@ func (repos Reader) Spec() map[string]any {
 var client = &http.Client{
 	Timeout: 20 * time.Second,
 	CheckRedirect: func(req *http.Request, via []*http.Request) error {
-		if req.URL.Scheme != "https" || req.URL.Host != "api.github.com" || len(via) >= 5 {
+		if req.URL.Scheme != "https" || req.URL.Host != apiHost || len(via) >= 5 {
+			return http.ErrUseLastResponse
+		}
+		if via[0].Header.Get("Authorization") != "" && req.URL.Path != via[0].URL.Path {
 			return http.ErrUseLastResponse
 		}
 		return nil
@@ -75,10 +78,10 @@ var client = &http.Client{
 }
 
 func (repos Reader) Read(ctx context.Context, args json.RawMessage) (string, error) {
-	return repos.read(ctx, args, client)
+	return repos.read(ctx, args, github)
 }
 
-func (repos Reader) read(ctx context.Context, args json.RawMessage, client *http.Client) (string, error) {
+func (repos Reader) read(ctx context.Context, args json.RawMessage, client httpDoer) (string, error) {
 	var query struct{ Repository, Path, Ref string }
 	if err := json.Unmarshal(args, &query); err != nil {
 		return "", err
@@ -90,7 +93,7 @@ func (repos Reader) read(ctx context.Context, args json.RawMessage, client *http
 	if query.Path != "" && (!fs.ValidPath(query.Path) || strings.ContainsAny(query.Path, "\\\x00")) {
 		return "", errors.New("invalid repository path")
 	}
-	u := url.URL{Scheme: "https", Host: "api.github.com", Path: "/repos/" + name + "/contents/" + query.Path}
+	u := url.URL{Scheme: "https", Host: apiHost, Path: "/repos/" + name + "/contents/" + query.Path}
 	if query.Ref != "" {
 		u.RawQuery = url.Values{"ref": {query.Ref}}.Encode()
 	}

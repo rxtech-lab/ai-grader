@@ -24,6 +24,7 @@ import (
 	"github.com/sirily11/ai-grader/internal/bootstrap"
 	"github.com/sirily11/ai-grader/internal/buildinfo"
 	"github.com/sirily11/ai-grader/internal/localfs"
+	"github.com/sirily11/ai-grader/internal/repository"
 	"github.com/sirily11/ai-grader/internal/runner"
 	"github.com/sirily11/ai-grader/internal/viewer"
 	"github.com/sirily11/ai-grader/internal/web"
@@ -135,6 +136,12 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 		return err
 	}
 	defer app.Close()
+	clientID := strings.TrimSpace(os.Getenv("GRADER_GITHUB_CLIENT_ID"))
+	if clientID == "" {
+		clientID = githubClientID
+	}
+	app.ConfigureGitHub(clientID, githubFallback)
+	repository.SetGitHubTokenSource(app.GitHubToken)
 	if *devUI {
 		target, _ := url.Parse("http://127.0.0.1:5173")
 		app.SetDevelopmentUI(httputil.NewSingleHostReverseProxy(target))
@@ -200,7 +207,16 @@ func printModels(ctx context.Context, out io.Writer, provider agent.Provider) er
 	return nil
 }
 
+// Public Client ID of the rxtech-lab AI Grader OAuth app. Builds can override it.
+var githubClientID = "Ov23li32tLtqkXnsYe6h"
+var githubFallback bool
+
 func main() {
+	// Keep the repository credential out of the environment inherited by grading agents.
+	githubToken := strings.TrimSpace(os.Getenv("GRADER_GITHUB_TOKEN"))
+	githubFallback = githubToken != ""
+	repository.ConfigureGitHubToken(githubToken)
+	os.Unsetenv("GRADER_GITHUB_TOKEN")
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	if err := run(ctx, os.Args[1:], os.Stdout); err != nil && !errors.Is(err, flag.ErrHelp) && ctx.Err() == nil {

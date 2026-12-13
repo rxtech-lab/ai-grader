@@ -5,6 +5,7 @@ enum SettingsCategory: String, CaseIterable, Identifiable {
   case general = "General"
   case agent = "Agent"
   case container = "Container"
+  case github = "GitHub"
   static let storageKey = "settings.category"
   var id: Self { self }
   var symbol: String {
@@ -12,6 +13,7 @@ enum SettingsCategory: String, CaseIterable, Identifiable {
     case .general: return "gearshape"
     case .agent: return "sparkles"
     case .container: return "shippingbox"
+    case .github: return "chevron.left.forwardslash.chevron.right"
     }
   }
 }
@@ -37,6 +39,7 @@ struct SettingsView: View {
         case .general: GeneralSettings(model: model)
         case .agent: AgentSettings(model: model)
         case .container: ContainerSettings(model: model)
+        case .github: GitHubSettings(model: model)
         }
       }
       .disabled(model.client == nil)
