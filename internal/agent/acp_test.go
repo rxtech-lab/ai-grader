@@ -161,9 +161,9 @@ func TestACPContinuesGradingInSameSession(t *testing.T) {
 	}
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
-	req := Request{AskInstructor: func(_ context.Context, issue string) (string, error) {
-		if issue != "Does the appendix count?" {
-			t.Fatalf("unexpected question %q", issue)
+	req := Request{AskInstructor: func(_ context.Context, issue InstructorQuestion) (string, error) {
+		if issue.Unresolved != "Does the appendix count?" {
+			t.Fatalf("unexpected question %+v", issue)
 		}
 		return "Use the appendix", nil
 	}}

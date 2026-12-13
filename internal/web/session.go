@@ -3,7 +3,6 @@ package web
 import (
 	"context"
 	"fmt"
-	"maps"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -65,19 +64,21 @@ type job struct {
 }
 
 type jobDTO struct {
-	Issue        string                        `json:"issue,omitempty"`
-	QuestionID   uint64                        `json:"questionId,omitempty"`
-	IdentifyOnly bool                          `json:"identifyOnly,omitempty"`
-	AttemptID    string                        `json:"attemptId,omitempty"`
-	Index        int                           `json:"index"`
-	Status       string                        `json:"status"`
-	Error        string                        `json:"error,omitempty"`
-	Log          []logLine                     `json:"log"`
-	Grades       []grader.Grade                `json:"grades"`
-	Drawings     map[int]grader.PDFAnnotations `json:"drawings"`
-	Question     *int                          `json:"question"`
-	StartedAt    int64                         `json:"startedAt,omitempty"`
-	FinishedAt   int64                         `json:"finishedAt,omitempty"`
+	Issue           string                        `json:"issue,omitempty"`
+	QuestionOptions []string                      `json:"questionOptions,omitempty"`
+	MultiSelect     bool                          `json:"multiSelect,omitempty"`
+	QuestionID      uint64                        `json:"questionId,omitempty"`
+	IdentifyOnly    bool                          `json:"identifyOnly,omitempty"`
+	AttemptID       string                        `json:"attemptId,omitempty"`
+	Index           int                           `json:"index"`
+	Status          string                        `json:"status"`
+	Error           string                        `json:"error,omitempty"`
+	Log             []logLine                     `json:"log"`
+	Grades          []grader.Grade                `json:"grades"`
+	Drawings        map[int]grader.PDFAnnotations `json:"drawings"`
+	Question        *int                          `json:"question"`
+	StartedAt       int64                         `json:"startedAt,omitempty"`
+	FinishedAt      int64                         `json:"finishedAt,omitempty"`
 }
 
 // row is one identity in the student list. Group hand-ins list each member.
@@ -565,29 +566,6 @@ func (sess *session) snapshot() map[string]any {
 			roster = append(roster, grader.Student{ID: m.DisplayID(), Name: m.Name})
 		}
 		out["groupRoster"] = roster
-	}
-	return out
-}
-
-func (sess *session) jobView(i int) jobDTO {
-	j := sess.jobs[i]
-	// Copy mutable state; the snapshot is encoded after mu is released.
-	out := jobDTO{Index: i, Issue: j.issue, IdentifyOnly: j.identifyOnly, Status: j.status, Error: j.err, Log: append([]logLine{}, j.log...), Drawings: maps.Clone(j.drawings),
-		StartedAt: j.startedAt, FinishedAt: j.finishedAt, Grades: []grader.Grade{}}
-	if j.instructor != nil {
-		out.QuestionID = j.instructor.id
-	}
-	if j.attempt != nil {
-		out.AttemptID = j.attempt.ID
-	}
-	if j.question != nil {
-		q := *j.question
-		out.Question = &q
-	}
-	for q := range sess.hw.Questions {
-		if g, ok := j.grades[q]; ok {
-			out.Grades = append(out.Grades, g)
-		}
 	}
 	return out
 }

@@ -44,17 +44,30 @@ func (req Request) clarificationPrompt(prompt, schema string) (string, string) {
 	if schema == outputSchema {
 		schema = `{"type":"object","additionalProperties":false,"required":["unresolved","grades","feedback"],"properties":{"unresolved":{"type":"string"},` + assessmentProperties + `}}`
 	}
+	// Both individual and group schemas require every property in strict mode.
+	schema = strings.Replace(schema, `"unresolved"`, `"unresolved","options","multiSelect"`, 1)
+	schema = strings.Replace(schema, `"unresolved":{"type":"string"}`, `"unresolved":{"type":"string"},"options":{"type":"array","items":{"type":"string"}},"multiSelect":{"type":"boolean"}`, 1)
 	return prompt + `
-If a decision from the instructor is necessary, put one specific question in unresolved and leave unfinished results empty. Wait for the instructor's reply in this conversation before continuing. Keep earlier assessments unless the reply changes them. Set unresolved to an empty string when you can deliver the final result.`, schema
+If a decision from the instructor is necessary, put one specific question in unresolved and leave unfinished results empty. Wait for the instructor's reply in this conversation before continuing. Keep earlier assessments unless the reply changes them. For a fill-in answer use options: [] and multiSelect: false. For a choice, supply distinct self-contained answer strings in options. Set multiSelect true only if several can apply. The instructor can always write a custom answer, so omit Other. For final results set unresolved to "", options to [] and multiSelect to false.`, schema
 }
 
 func (req Request) continueGrading(ctx context.Context, text string, next func(string) (string, error)) (string, error) {
 	for req.AskInstructor != nil {
-		var response struct{ Unresolved string }
+		var response InstructorQuestion
 		if err := json.Unmarshal([]byte(text), &response); err != nil || strings.TrimSpace(response.Unresolved) == "" {
 			break // Let the result parser handle the final output or its validation error.
 		}
-		answer, err := req.AskInstructor(ctx, strings.TrimSpace(response.Unresolved))
+		response.Unresolved = strings.TrimSpace(response.Unresolved)
+		seen := make(map[string]bool)
+		options := response.Options[:0]
+		for _, raw := range response.Options {
+			if label := strings.TrimSpace(raw); label != "" && !seen[label] {
+				options = append(options, label)
+				seen[label] = true
+			}
+		}
+		response.Options = options
+		answer, err := req.AskInstructor(ctx, response)
 		if err != nil {
 			return "", err
 		}
@@ -130,7 +143,9 @@ func parseMembership(text string, usage grader.Usage) (grader.Result, error) {
 			}
 			Evidence string
 		}
-		Unresolved *string
+		Unresolved  *string
+		Options     []string
+		MultiSelect bool
 	}
 	decoder := json.NewDecoder(strings.NewReader(text))
 	decoder.DisallowUnknownFields()

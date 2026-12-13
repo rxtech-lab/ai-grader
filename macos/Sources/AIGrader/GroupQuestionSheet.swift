@@ -10,7 +10,23 @@ struct GroupQuestionSheet: View {
     self.model = model
     _selected = State(initialValue: start ?? "")
   }
-  @State private var answers: [String: String] = [:]
+  private struct Draft {
+    var choices: Set<String> = []
+    var custom = false
+    var text = ""
+
+    func answer(for question: GroupQuestion) -> String {
+      var parts = question.options.filter(choices.contains)
+      if question.options.isEmpty || custom {
+        let value = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !value.isEmpty else { return "" }
+        parts.append(value)
+      }
+      return parts.joined(separator: "\n")
+    }
+  }
+
+  @State private var answers: [String: Draft] = [:]
   @State private var search = ""
   @State private var sending = false
   @State private var failure = ""
@@ -43,12 +59,12 @@ struct GroupQuestionSheet: View {
             rosterSearch(roster, question: question)
           }
           Section {
-            TextField("Answer",
-              text: Binding(get: { answers[question.id] ?? "" }, set: { answers[question.id] = $0 }),
-              axis: .vertical)
-              .labelsHidden().lineLimit(4...9)
+            answerFields(question, draft: Binding(
+              get: { answers[question.id] ?? Draft(custom: !question.multiSelect) },
+              set: { answers[question.id] = $0 }))
           } header: {
-            Text("Your answer")
+            Text(question.options.isEmpty ? "Your answer"
+              : question.multiSelect ? "Select all that apply" : "Select one")
           } footer: {
             Text(question.liveID == nil
               ? "The answer will be used to review this submission again."
@@ -63,7 +79,7 @@ struct GroupQuestionSheet: View {
         ToolbarItem(placement: .cancellationAction) { Button("Later") { dismiss() } }
         ToolbarItem(placement: .confirmationAction) {
           Button("Send Answer") { if let question = current { submit(question) } }
-            .disabled((answers[current?.id ?? ""] ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            .disabled(current.map { answer(for: $0).isEmpty } ?? true)
         }
       }
     }
@@ -78,6 +94,47 @@ struct GroupQuestionSheet: View {
     }
   }
 
+  private func answer(for question: GroupQuestion) -> String {
+    answers[question.id]?.answer(for: question) ?? ""
+  }
+
+  @ViewBuilder
+  private func answerFields(_ question: GroupQuestion, draft: Binding<Draft>) -> some View {
+    if !question.options.isEmpty {
+      if question.multiSelect {
+        ForEach(question.options, id: \.self) { option in
+          Toggle(option, isOn: Binding(
+            get: { draft.wrappedValue.choices.contains(option) },
+            set: { checked in
+              if checked {
+                draft.wrappedValue.choices.insert(option)
+              } else {
+                draft.wrappedValue.choices.remove(option)
+              }
+            }))
+            .toggleStyle(.checkbox)
+        }
+        Toggle("Other", isOn: draft.custom).toggleStyle(.checkbox)
+      } else {
+        Picker("Answer", selection: Binding(
+          get: { draft.wrappedValue.custom ? "" : draft.wrappedValue.choices.first ?? "" },
+          set: { value in
+            draft.wrappedValue.custom = value.isEmpty
+            draft.wrappedValue.choices = value.isEmpty ? [] : [value]
+          })) {
+          ForEach(question.options, id: \.self) { Text($0).tag($0) }
+          Text("Other").tag("")
+        }
+        .labelsHidden().pickerStyle(.radioGroup)
+      }
+    }
+    if question.options.isEmpty || draft.wrappedValue.custom {
+      TextField(question.options.isEmpty ? "Answer" : "Custom answer", text: draft.text,
+        prompt: Text("Type your answer"), axis: .vertical)
+        .labelsHidden().lineLimit(3...9)
+    }
+  }
+
   private func rosterSearch(_ roster: [RosterIdentity], question: GroupQuestion) -> some View {
     Section("Class roster") {
       TextField("Student", text: $search, prompt: Text("Search by name or roster ID")).labelsHidden()
@@ -86,9 +143,12 @@ struct GroupQuestionSheet: View {
         if matches.isEmpty { Text("No matching students").foregroundStyle(.secondary) }
         ForEach(matches.prefix(6).indices, id: \.self) { index in
           Button {
-            var answer = answers[question.id, default: ""]
-            if !answer.isEmpty { answer += "\n" }
-            answers[question.id] = answer + matches[index].label
+            var draft = answers[question.id] ?? Draft()
+            if !question.multiSelect { draft.choices.removeAll() }
+            draft.custom = true
+            if !draft.text.isEmpty { draft.text += "\n" }
+            draft.text += matches[index].label
+            answers[question.id] = draft
             search = ""
           } label: {
             Label(matches[index].label, systemImage: "plus.circle")
@@ -99,7 +159,8 @@ struct GroupQuestionSheet: View {
   }
 
   private func submit(_ question: GroupQuestion) {
-    guard let snapshot = model.review.session, let answer = answers[question.id] else { return }
+    let answer = answer(for: question)
+    guard let snapshot = model.review.session, !answer.isEmpty else { return }
     sending = true
     let route = model.activeRoute
     Task {

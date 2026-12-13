@@ -51,7 +51,7 @@ func TestAnswerGradingQuestionContinuesActiveJob(t *testing.T) {
 			return grader.Result{}, err
 		}
 		for _, want := range []string{"Use the appendix", "Only page two"} {
-			answer, err := req.AskInstructor(ctx, issue)
+			answer, err := req.AskInstructor(ctx, agent.InstructorQuestion{Unresolved: issue, Options: []string{"Use the appendix", "Ignore it"}, MultiSelect: true})
 			if err != nil {
 				return grader.Result{}, err
 			}
@@ -106,7 +106,7 @@ func TestAnswerGradingQuestionContinuesActiveJob(t *testing.T) {
 	request("POST", "/grade", map[string]any{}, nil, 200)
 	first := wait(func(j jobDTO) bool { return j.QuestionID != 0 })
 	j := first.Jobs[0]
-	if first.Running != 1 || first.Queued != 0 || j.Status != jobGrading || j.Issue != issue || j.Question == nil {
+	if first.Running != 1 || first.Queued != 0 || j.Status != jobGrading || j.Issue != issue || j.Question == nil || len(j.QuestionOptions) != 2 || !j.MultiSelect {
 		t.Fatalf("question replaced or lost state from the active job: %+v", first)
 	}
 	reply := map[string]any{"homeworkGeneration": first.Generation, "index": j.Index, "issue": issue, "questionId": j.QuestionID, "answer": "Use the appendix"}

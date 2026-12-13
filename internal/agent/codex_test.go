@@ -89,8 +89,8 @@ if [ "$CASE" = failed ]; then
   exit
 fi
 if [ "$CASE" = clarify ]; then
-  require '"unresolved"'
-  echo '{"method":"turn/completed","params":{"threadId":"th","turn":{"id":"tu","status":"completed","items":[{"type":"agentMessage","text":"{\"unresolved\":\"Does the appendix count?\",\"grades\":[],\"feedback\":\"\"}"}]}}}'
+  require '"unresolved"'; require '"options"'; require '"multiSelect"'
+  echo '{"method":"turn/completed","params":{"threadId":"th","turn":{"id":"tu","status":"completed","items":[{"type":"agentMessage","text":"{\"unresolved\":\"Does the appendix count?\",\"options\":[\" Use the appendix \",\"Use the appendix\",\"\",\"Skip it\"],\"multiSelect\":true,\"grades\":[],\"feedback\":\"\"}"}]}}}'
   read_line; require '"method":"turn/start"'; require '"threadId":"th"'; require 'Use the appendix'; require '"outputSchema"'
   case "$line" in *'SUBMITTED ANSWER'*) echo 'resent submission' >&2; exit 1;; esac
   echo '{"id":5,"result":{"turn":{"id":"follow-up"}}}'
@@ -137,9 +137,9 @@ func TestCodexContinuesGradingInSameThread(t *testing.T) {
 	req := Request{
 		Model: "fixture-model", Submission: grader.Submission{Path: path},
 		Homework: grader.Homework{ID: "hw", Title: "Homework", TotalPoints: 5, Questions: []grader.Question{{Title: "Q", TotalPoints: 5}}},
-		AskInstructor: func(_ context.Context, issue string) (string, error) {
-			if issue != "Does the appendix count?" {
-				t.Fatalf("unexpected question %q", issue)
+		AskInstructor: func(_ context.Context, issue InstructorQuestion) (string, error) {
+			if issue.Unresolved != "Does the appendix count?" || !issue.MultiSelect || len(issue.Options) != 2 || issue.Options[0] != "Use the appendix" {
+				t.Fatalf("unexpected question %+v", issue)
 			}
 			return "Use the appendix", nil
 		},

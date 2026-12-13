@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"net/http"
 	"slices"
 	"strings"
@@ -220,7 +221,7 @@ func (sess *session) run(ctx context.Context, queued queuedGrade, j *job, req ag
 		return nil
 	}
 	progress := func(text string) { update(func() { applyEvent(j, req.Homework, text, agent.Event{}) }) }
-	req.AskInstructor = func(ctx context.Context, issue string) (string, error) {
+	req.AskInstructor = func(ctx context.Context, issue agent.InstructorQuestion) (string, error) {
 		return sess.waitForInstructor(ctx, j, issue)
 	}
 	var result grader.Result
@@ -457,4 +458,29 @@ func (s *Server) cancel(r *http.Request, in struct {
 	}
 	sess.touch()
 	return nil, nil
+}
+
+func (sess *session) jobView(i int) jobDTO {
+	j := sess.jobs[i]
+	// Copy mutable state; the snapshot is encoded after mu is released.
+	out := jobDTO{Index: i, Issue: j.issue, IdentifyOnly: j.identifyOnly, Status: j.status, Error: j.err, Log: append([]logLine{}, j.log...), Drawings: maps.Clone(j.drawings),
+		StartedAt: j.startedAt, FinishedAt: j.finishedAt, Grades: []grader.Grade{}}
+	if j.instructor != nil {
+		out.QuestionID = j.instructor.id
+		out.QuestionOptions = j.instructor.options
+		out.MultiSelect = j.instructor.multiSelect
+	}
+	if j.attempt != nil {
+		out.AttemptID = j.attempt.ID
+	}
+	if j.question != nil {
+		q := *j.question
+		out.Question = &q
+	}
+	for q := range sess.hw.Questions {
+		if g, ok := j.grades[q]; ok {
+			out.Grades = append(out.Grades, g)
+		}
+	}
+	return out
 }

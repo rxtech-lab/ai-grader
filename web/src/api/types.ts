@@ -133,6 +133,8 @@ export interface LogLine {
 export interface Job {
   issue?: string;
   questionId?: number;
+  questionOptions?: string[];
+  multiSelect?: boolean;
   attemptId?: string;
   identifyOnly?: boolean;
   index: number;
