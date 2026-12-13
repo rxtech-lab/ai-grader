@@ -195,7 +195,12 @@ func (p *ACPProvider) Grade(ctx context.Context, req Request, progress func(stri
 		return grader.Result{}, err
 	}
 	if req.IdentifyOnly {
-		text, err := runACPSubmission(ctx, spec, req, identifyInstructions, membershipSchema, contextText, parts, nil, progress)
+		tools, closeTools, err := req.identificationTools(ctx, parts)
+		if err != nil {
+			return grader.Result{}, err
+		}
+		defer closeTools()
+		text, err := runACPSubmission(ctx, spec, req, identifyInstructions, membershipSchema, contextText, parts, tools, progress)
 		if err != nil {
 			return grader.Result{}, err
 		}
@@ -224,7 +229,7 @@ func (p *ACPProvider) Grade(ctx context.Context, req Request, progress func(stri
 	if req.Homework.GroupWork {
 		schema, guidance = groupSchema, groupInstructions
 	}
-	prompt := instructions + " " + guidance
+	prompt := instructions + gradingToolInstructions + "\n" + guidance
 
 	if len(sources) > 0 {
 		tools = append(tools, specToChatTool(drawPDFSpec(len(req.Homework.Questions)), drawn.tool(req.Homework, sources, req.Events)))
@@ -243,7 +248,7 @@ func (p *ACPProvider) Grade(ctx context.Context, req Request, progress func(stri
 		tools = append(tools, sandboxTools...)
 		prompt += " Use the offline attempt workspace to verify coding questions. Clone the student's selected repository and ref when supplied. Inspect and edit files, install locked dependencies and run representative tests there. Report observed results."
 	} else {
-		prompt += " Review code statically and explain any limits to verification."
+		prompt += " Assess submitted code statically and explain any limits to verification."
 	}
 	if req.Events != nil {
 		tools = append(tools,
@@ -303,6 +308,7 @@ func runACPSubmission(ctx context.Context, spec ACPLaunchSpec, req Request, prom
 		return "", err
 	}
 	defer conn.close()
+	conn.grading = true
 	conn.events = func(e Event) error {
 		if req.Events == nil {
 			return nil

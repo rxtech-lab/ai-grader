@@ -18,7 +18,7 @@ func (p Codex) SuggestClassName(ctx context.Context, req ClassNameRequest) (stri
 	}
 	defer os.RemoveAll(dir)
 	var suggestion struct{ Name string }
-	err = p.withSession(ctx, dir, func(rpc *session) error {
+	err = p.withSession(ctx, dir, false, func(rpc *session) error {
 		params, err := rpc.threadParams(dir, req.Model)
 		if err != nil {
 			return err

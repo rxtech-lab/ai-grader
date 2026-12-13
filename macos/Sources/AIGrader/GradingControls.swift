@@ -32,7 +32,7 @@ extension MainView {
           }
         }
       }
-      Section { gradingActions(snapshot, route: target.route) }
+      Section { gradingActions(snapshot) }
       Button("Grading Team…", systemImage: "person.2.gearshape") { showGradingTeam = true }
     } label: {
       Label("Grading", systemImage: active ? "stop.circle" : "play.circle")
@@ -43,7 +43,7 @@ extension MainView {
     .help(paused ? "Grading paused" : (active ? "Grading in progress" : "Grading actions"))
   }
 
-  @ViewBuilder private func gradingActions(_ snapshot: Snapshot, route: String) -> some View {
+  @ViewBuilder private func gradingActions(_ snapshot: Snapshot) -> some View {
     let group = snapshot.homework.groupWork == true
     let regrade = model.review.current.map { model.review.isRegrade($0) } == true
     Button(
@@ -71,14 +71,8 @@ extension MainView {
     Button("Grade Selected Submissions…", systemImage: "checklist") {
       model.sheet = snapshot.prepared ? .batchGrade : .source
     }
-    Button("Grade All Pending", systemImage: "bolt") {
-      guard snapshot.prepared else {
-        model.sheet = .source
-        return
-      }
-      model.perform("Queuing submissions…") {
-        try await model.action(route + "/grade", values: ["skipCompleted": true])
-      }
+    Button(group ? "Grade All Pending Groups…" : "Grade All Pending…", systemImage: "bolt") {
+      model.sheet = snapshot.prepared ? .gradePending : .source
     }
   }
 

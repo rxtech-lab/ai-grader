@@ -131,10 +131,27 @@ for raw in sys.stdin:
             fence = chr(96) * 3
             reply = fence + "json\n{\"message\":\"Prepared roster export.\",\"ready\":true,\"plan\":{\"classIds\":[1],\"rosterOnly\":true,\"homeworkIds\":[],\"normalize\":[]}}\n" + fence
         elif "Identify the members" in text:
-            assert not tools and "Do not grade" in text and "Authors: Ada and Blair" in text
-            assert "classRoster" in text and "Instructor group reference" not in text and "Superseded" not in text
-            reply = json.dumps({"unresolved": "", "members": [
-                {"student": {"name": "Ada", "studentId": "0042"}, "evidence": "Group7.md byline"},
+            assert "Do not grade" in text and "Authors: Ada and Blair" in text
+            assert "classRoster" in text and "Superseded" not in text
+            print(json.dumps({"jsonrpc": "2.0", "id": "permission", "method": "session/request_permission", "params": {
+                "sessionId": "sess-1", "toolCall": {"title": "Inspect local spreadsheet", "kind": "execute"},
+                "options": [
+                    {"optionId": "always", "kind": "allow_always"},
+                    {"optionId": "once", "kind": "allow_once"},
+                    {"optionId": "reject", "kind": "reject_once"}
+                ]
+            }}), flush=True)
+            permission = json.loads(sys.stdin.readline())
+            assert permission["id"] == "permission" and permission["result"]["outcome"]["optionId"] == "once", permission
+            group = ""
+            evidence = "Group7.md byline"
+            if "Instructor group reference" in text:
+                assert len(tools) == 1 and tools[0]["type"] == "http" and "7,0042,Ada" in text
+                group, evidence = "Group 7", "teams.csv row 2"
+            else:
+                assert not tools
+            reply = json.dumps({"groupName": group, "unresolved": "", "members": [
+                {"student": {"name": "Ada", "studentId": "0042"}, "evidence": evidence},
                 {"student": {"name": "Blair", "studentId": ""}, "evidence": "Group7.md byline"}
             ]})
         elif "Instructor rubric:" in text:

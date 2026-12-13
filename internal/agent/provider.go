@@ -27,7 +27,7 @@ type Request struct {
 	Clarification      string           // Instructor answers to questions about this hand-in.
 	GroupReference     string           // Optional instructor-selected file or HTTPS URL.
 	GroupMembers       []grader.Student // Previously identified members of this hand-in, if known.
-	IdentifyOnly       bool             // Identify members without grading or running tools.
+	IdentifyOnly       bool             // Identify members without assessing work or recording scores.
 	RoleInstructions   string
 	ReviewContext      string
 	PeerReview         bool

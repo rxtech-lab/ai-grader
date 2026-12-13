@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -56,7 +57,11 @@ func TestMultipleTeamUploadsAndClarification(t *testing.T) {
 			if err := db.PrepareBatch(ctx, storage.Batch{Homework: hw, ClassID: class.ID}); err != nil {
 				t.Fatal(err)
 			}
-			var graded, identified atomic.Int32
+			team := gradingTeam{Enabled: true, Reviewers: []gradingReviewer{
+				{Agent: "codex", Model: "first", Instructions: "check citations"},
+				{Agent: "codex", Model: "second", Instructions: "check contributions"},
+			}}
+			var graded, identified, reviewed atomic.Int32
 			provider := groupTurn(func(req agent.Request) (grader.Result, error) {
 				if len(req.ClassMembers) != 3 {
 					t.Errorf("missing database roster: %+v", req.ClassMembers)
@@ -72,7 +77,15 @@ func TestMultipleTeamUploadsAndClarification(t *testing.T) {
 					{Student: grader.Student{Name: "Bo Wu", ID: "002"}, Evidence: "Data, Table 2"},
 				}}
 				if !req.IdentifyOnly {
-					graded.Add(1)
+					if req.PeerReview {
+						index := int(reviewed.Add(1)) - 1
+						if index >= len(team.Reviewers) || req.Model != team.Reviewers[index].Model ||
+							req.RoleInstructions != team.Reviewers[index].Instructions {
+							t.Errorf("unexpected reviewer %d: %s, %s", index, req.Model, req.RoleInstructions)
+						}
+					} else if !req.ReconcileReviews {
+						graded.Add(1)
+					}
 					wantFiles := 1
 					if scenario == "distinct" {
 						wantFiles = 2
@@ -125,7 +138,11 @@ func TestMultipleTeamUploadsAndClarification(t *testing.T) {
 				}
 			}
 			post("/source", sourceInput{Path: dir}, 200)
-			post("/grade", map[string]any{"skipCompleted": true}, 200)
+			input := map[string]any{"skipCompleted": true}
+			if scenario == "distinct" {
+				input["gradingTeam"] = team
+			}
+			post("/grade", input, 200)
 			snap := wait()
 			if strings.Contains(scenario, "question") {
 				if len(snap.Records) != 0 || snap.Jobs[0].Issue == "" {
@@ -154,12 +171,24 @@ func TestMultipleTeamUploadsAndClarification(t *testing.T) {
 				}
 			}
 			check(snap)
-			if scenario == "distinct" && identified.Load() != 2 {
-				t.Fatal("expected identification before grading")
+			if scenario == "distinct" {
+				if identified.Load() != 2 || reviewed.Load() != int32(len(team.Reviewers)) {
+					t.Fatal("expected identification followed by one grading run with both reviewers")
+				}
 			}
 			post("/source", sourceInput{Path: dir, IdentifyGroups: true}, 200)
-			post("/grade", map[string]any{"skipCompleted": true}, 200)
+			post("/grade", map[string]any{"skipCompleted": true, "gradingTeam": gradingTeam{}}, 200)
 			check(wait())
+			if scenario == "distinct" {
+				// A no-op bulk request must not replace the last panel.
+				persisted := loadPreferences(root).LastReviewers()
+				var settings settingsDTO
+				if code := c.do("GET", "/api/settings", nil, &settings); code != 200 ||
+					persisted == nil || !persisted.Enabled || !reflect.DeepEqual(persisted.Reviewers, team.Reviewers) ||
+					!reflect.DeepEqual(settings.LastReviewers, persisted) || settings.Team.Enabled {
+					t.Fatalf("expected the previous reviewer panel in workspace settings: %+v", settings.LastReviewers)
+				}
+			}
 		})
 	}
 }

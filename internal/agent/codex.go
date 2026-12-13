@@ -53,7 +53,7 @@ func (p Codex) Grade(ctx context.Context, req Request, progress func(string)) (g
 	}
 	progress("Starting Codex")
 	var result grader.Result
-	err = p.withSession(ctx, dir, func(rpc *session) error {
+	err = p.withSession(ctx, dir, true, func(rpc *session) error {
 		rpc.progress = progress
 		rpc.events = req.Events
 		var err error
@@ -80,6 +80,20 @@ func (p Codex) gradeTurn(rpc *session, dir string, req Request, parts []input) (
 		rpc.identifyOnly = true
 		rpc.progress("Identifying group members")
 		prompt, schema := req.clarificationPrompt(identifyInstructions, membershipSchema)
+		tools, closeTools, err := req.identificationTools(rpc.ctx, parts)
+		if err != nil {
+			return grader.Result{}, err
+		}
+		defer closeTools()
+		if len(tools) > 0 {
+			specs := make([]any, 0, len(tools))
+			rpc.tools = make(map[string]gradingTool, len(tools))
+			for _, tool := range tools {
+				specs = append(specs, map[string]any{"type": "function", "name": tool.Name, "description": tool.Description, "inputSchema": tool.InputSchema})
+				rpc.tools[tool.Name] = gradingTool{"Using " + strings.ReplaceAll(tool.Name, "_", " "), tool.Call}
+			}
+			params["dynamicTools"] = specs
+		}
 		params["developerInstructions"] = prompt
 		text, usage, err := rpc.runGradingTurn(req, params, append(contextParts, parts...), schema)
 		if err != nil {
@@ -101,7 +115,7 @@ func (p Codex) gradeTurn(rpc *session, dir string, req Request, parts []input) (
 	if req.Homework.GroupWork {
 		schema, guidance = groupSchema, groupInstructions
 	}
-	prompt := instructions + " " + guidance
+	prompt := instructions + gradingToolInstructions + "\n" + guidance
 	sources := annotationSources{}
 	for _, part := range parts {
 		if part.file != "" {
@@ -132,7 +146,7 @@ func (p Codex) gradeTurn(rpc *session, dir string, req Request, parts []input) (
 		}
 		prompt += " Use the offline attempt workspace to verify coding questions. Clone the student's selected repository and ref when supplied. Inspect and edit files, install locked dependencies and run representative tests there. Report observed results."
 	} else {
-		prompt += " Review code statically and explain any limits to verification."
+		prompt += " Assess submitted code statically and explain any limits to verification."
 	}
 	if req.Events != nil {
 		specs = append(specs, beginQuestionSpec(len(req.Homework.Questions)), questionGradeSpec(req.Homework))
@@ -199,6 +213,9 @@ func (rpc *session) threadParams(dir, model string) (map[string]any, error) {
 		return nil, err
 	}
 	params := map[string]any{"cwd": dir, "approvalPolicy": "never", "sandbox": "read-only", "ephemeral": true}
+	if rpc.grading {
+		params["sandbox"] = "workspace-write"
+	}
 	if model != "" && model != "codex" { // "codex" was the original CLI's provider key.
 		params["model"] = model
 	}
@@ -263,7 +280,7 @@ func (p Codex) Models(ctx context.Context) ([]Model, error) {
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
 	var choices []Model
-	err := p.withSession(ctx, os.TempDir(), func(rpc *session) error {
+	err := p.withSession(ctx, os.TempDir(), false, func(rpc *session) error {
 		params := map[string]any{"limit": 100}
 		seen := map[string]bool{}
 		for {
@@ -297,7 +314,7 @@ func (p Codex) Models(ctx context.Context) ([]Model, error) {
 
 // withSession owns the subprocess, both ends of the RPC conversation and the
 // initialize/initialized handshake. Each submission gets a fresh thread.
-func (p Codex) withSession(ctx context.Context, dir string, work func(*session) error) (err error) {
+func (p Codex) withSession(ctx context.Context, dir string, grading bool, work func(*session) error) (err error) {
 	binary := p.Binary
 	if binary == "" {
 		binary = "codex"
@@ -309,9 +326,12 @@ func (p Codex) withSession(ctx context.Context, dir string, work func(*session) 
 	}
 	childCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	cmd := CLICommand(childCtx, binary, "codex", "app-server", "--listen", "stdio://",
-		"-c", "web_search=\"disabled\"", "-c", "mcp_servers={}",
-		"-c", "features={shell_tool=false,unified_exec=false,apps=false,plugins=false,hooks=false,multi_agent=false,browser_use=false,computer_use=false,view_image=false,image_generation=false,code_mode=false}")
+	args := []string{"app-server", "--listen", "stdio://", "-c", "mcp_servers={}"}
+	if !grading {
+		args = append(args, "-c", "web_search=\"disabled\"",
+			"-c", "features={shell_tool=false,unified_exec=false,apps=false,plugins=false,hooks=false,multi_agent=false,browser_use=false,computer_use=false,view_image=false,image_generation=false,code_mode=false}")
+	}
+	cmd := CLICommand(childCtx, binary, "codex", args...)
 	cmd.Dir = dir
 	cmd.WaitDelay = 2 * time.Second
 	in, err := cmd.StdinPipe()
@@ -341,7 +361,7 @@ func (p Codex) withSession(ctx context.Context, dir string, work func(*session) 
 			err = fmt.Errorf("Codex app-server closed the connection: %w %s", err, strings.TrimSpace(string(diagnostics.data)))
 		}
 	}()
-	rpc := &session{encode: json.NewEncoder(in), scan: bufio.NewScanner(out), ctx: ctx}
+	rpc := &session{encode: json.NewEncoder(in), scan: bufio.NewScanner(out), ctx: ctx, grading: grading}
 	rpc.scan.Buffer(make([]byte, 64<<10), 16<<20)
 	if err := rpc.call("initialize", map[string]any{
 		"clientInfo":   map[string]string{"name": "ai-grader", "title": "AI Grader", "version": "1"},

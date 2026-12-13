@@ -85,6 +85,7 @@ func (s *Server) routes(mux *http.ServeMux) {
 
 type settingsDTO struct {
 	Team             gradingTeam              `json:"gradingTeam"`
+	LastReviewers    *gradingTeam             `json:"lastGradingReviewers,omitempty"`
 	GradingAgent     string                   `json:"gradingAgent"`
 	Model            string                   `json:"model"`
 	Concurrency      int                      `json:"concurrency"`
@@ -108,13 +109,14 @@ type settingsDTO struct {
 func (s *Server) getSettings(*http.Request, none) (any, error) {
 	gradingAgent, model, concurrency, team := s.gradingPlan()
 	out := settingsDTO{Team: team,
-		GradingAgent: gradingAgent,
-		Model:        model,
-		Concurrency:  concurrency,
-		RunCode:      s.runCode,
-		Workspace:    s.workspace,
-		Separator:    string(os.PathSeparator),
-		ACPClients:   []agent.ACPClientSummary{},
+		LastReviewers: s.prefs.LastReviewers(),
+		GradingAgent:  gradingAgent,
+		Model:         model,
+		Concurrency:   concurrency,
+		RunCode:       s.runCode,
+		Workspace:     s.workspace,
+		Separator:     string(os.PathSeparator),
+		ACPClients:    []agent.ACPClientSummary{},
 	}
 	if s.sandboxes != nil {
 		out.RunCode = s.sandboxes.Settings().Enabled

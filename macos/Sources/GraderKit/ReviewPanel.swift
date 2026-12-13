@@ -17,8 +17,9 @@ package struct ReviewPanel {
   package var enabled: Bool
   package private(set) var members: [GradingReviewer]
 
-  package init(settings: [String: Any] = [:], required: Bool = false) {
-    let team = settings["gradingTeam"] as? [String: Any] ?? [:]
+  package init(settings: [String: Any] = [:], required: Bool = false, useLastReviewers: Bool = false) {
+    let previous = useLastReviewers ? settings["lastGradingReviewers"] as? [String: Any] : nil
+    let team = previous ?? settings["gradingTeam"] as? [String: Any] ?? [:]
     enabled = required || team["enabled"] as? Bool == true
     if let list = team["reviewers"] as? [[String: String]], !list.isEmpty {
       members = list.map {

@@ -19,6 +19,11 @@ import (
 // tool requests, turn scoping, and structured output without model credentials.
 const fixture = `#!/bin/sh
 set -eu
+case "$CASE" in
+  name|export|list) sandbox=read-only ;;
+  *) sandbox=workspace-write
+     case "$*" in *shell_tool=false*|*unified_exec=false*) echo 'built-in tools disabled for grading' >&2; exit 1;; esac ;;
+esac
 read_line() { IFS= read -r line; }
 require() { case "$line" in *"$1"*) ;; *) echo "unexpected wire message (expected $1)" >&2; exit 1;; esac; }
 read_line; require '"method":"initialize"'
@@ -33,7 +38,7 @@ if [ "$CASE" = list ]; then
 fi
 read_line; require '"method":"config/read"'
 echo '{"id":2,"result":{"config":{"mcp_servers":{"user-server":{"command":"external","tool_timeout_sec":"","enabled":true}}}}}'
-read_line; require '"method":"thread/start"'; require '"sandbox":"read-only"'; require '"mcp_servers":{"user-server":{"enabled":false}}'; require '"ephemeral":true'; require '"model":"fixture-model"'
+read_line; require '"method":"thread/start"'; require "\"sandbox\":\"$sandbox\""; require '"mcp_servers":{"user-server":{"enabled":false}}'; require '"ephemeral":true'; require '"model":"fixture-model"'
 if [ "$CASE" = regrade ]; then
   require 'regrade instructions below'; require 'Check equivalent proofs.\nCheck the final step.'
 else
@@ -42,7 +47,7 @@ fi
 if [ "$CASE" = group ]; then require 'shared group submission'; require 'contribution evidence'; fi
 if [ "$CASE" = identify ]; then
   require 'Identify the members'; require 'Do not grade'
-  case "$line" in *dynamicTools*) echo 'unexpected tools' >&2; exit 1;; esac
+  require '"name":"search_group_reference"'
 fi
 if [ "$CASE" = live ]; then require '"name":"record_question_grade"'; else case "$line" in *record_question_grade*) echo 'unexpected grade tool' >&2; exit 1;; esac; fi
 echo '{"id":3,"result":{"thread":{"id":"th"},"model":"fixture-model"}}'
@@ -50,6 +55,8 @@ if [ "$CASE" = identify ]; then
   read_line; require '"method":"turn/start"'; require 'Authors: Ada and Blair'; require 'Instructor group reference'; require '7,0042,Ada'; require 'classRoster'; require '"evidence"'; require '"unresolved"'
   case "$line" in *example.test*|*Superseded*|*'"grades"'*) echo 'unexpected fields' >&2; exit 1;; esac
   echo '{"id":4,"result":{"turn":{"id":"tu"}}}'
+  echo '{"id":"ref","method":"item/tool/call","params":{"threadId":"th","turnId":"tu","tool":"search_group_reference","arguments":{"query":"Ada"}}}'
+  read_line; require '"id":"ref"'; require '"success":true'; require '7,0042,Ada'
   printf '%s\n' '{"method":"item/agentMessage/delta","params":{"threadId":"th","turnId":"tu","itemId":"m2","delta":"{\"members\":"}}'
   printf '%s\n' '{"method":"turn/completed","params":{"threadId":"th","turn":{"id":"tu","status":"completed","items":[{"type":"agentMessage","text":"{\"groupName\":\"Group 7\",\"unresolved\":\"\",\"members\":[{\"student\":{\"name\":\"Ada\",\"studentId\":\"0042\"},\"evidence\":\"teams.csv row 2\"},{\"student\":{\"name\":\"Blair\",\"studentId\":\"\"},\"evidence\":\"Group7.md byline\"}]}"}]}}}'
   exit

@@ -43,6 +43,7 @@ type session struct {
 	streams          map[string]*stream // Agent output items seen during this turn, by item ID.
 	streamFinal      bool               // Chat turns stream their plain-text final answer.
 	identifyOnly     bool               // A membership turn produces no grades.
+	grading          bool               // Grading turns expose Codex's built-in tools.
 }
 
 // stream tracks one streamed item so final JSON answers stay out of the live
