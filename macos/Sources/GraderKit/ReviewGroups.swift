@@ -91,6 +91,11 @@ extension Review {
   }
 
   /// A shared run replaces marks for everyone, including a previously scored teammate.
+  package func hasSavedGrades(_ row: Row) -> Bool {
+    guard let team = group(containing: row.id) else { return record(row)?.complete == true }
+    return !team.rows.isEmpty && team.rows.allSatisfy { record($0)?.complete == true }
+  }
+
   package func isRegrade(_ row: Row) -> Bool {
     guard let team = group(containing: row.id) else { return record(row)?.complete == true }
     return team.rows.contains { record($0)?.grades.isEmpty == false }

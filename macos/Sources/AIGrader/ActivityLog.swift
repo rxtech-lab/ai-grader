@@ -60,7 +60,8 @@ private struct ActivityHeader: View {
   }
   private var state: Badge {
     switch job.status {
-    case "grading": return Badge(label: "Grading", symbol: nil, tint: .accentColor)
+    case "grading":
+      return Badge(label: job.reviewing == true ? "Reviewing" : "Grading", symbol: nil, tint: .accentColor)
     case "canceling": return Badge(label: "Canceling", symbol: nil, tint: .orange)
     case "queued": return Badge(label: "Queued", symbol: "clock", tint: .secondary)
     case "done": return Badge(label: "Done", symbol: "checkmark.circle.fill", tint: .green)

@@ -48,6 +48,7 @@ type job struct {
 	retry        *queuedGrade
 	instructor   *instructorQuestion
 	issue        string
+	reviewing    bool
 	identifyOnly bool
 	status       string
 	attempt      *runner.Handle
@@ -68,6 +69,7 @@ type jobDTO struct {
 	QuestionOptions []string                      `json:"questionOptions,omitempty"`
 	MultiSelect     bool                          `json:"multiSelect,omitempty"`
 	QuestionID      uint64                        `json:"questionId,omitempty"`
+	Reviewing       bool                          `json:"reviewing,omitempty"`
 	IdentifyOnly    bool                          `json:"identifyOnly,omitempty"`
 	AttemptID       string                        `json:"attemptId,omitempty"`
 	Index           int                           `json:"index"`
@@ -112,6 +114,8 @@ type pendingMatch struct {
 }
 
 type queuedGrade struct {
+	team               *gradingTeam
+	reviewSaved        bool
 	gradeAfter         bool
 	clarification      string
 	skipCompleted      bool

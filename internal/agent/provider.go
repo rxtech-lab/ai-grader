@@ -30,6 +30,8 @@ type Request struct {
 	IdentifyOnly       bool             // Identify members without grading or running tools.
 	RoleInstructions   string
 	ReviewContext      string
+	PeerReview         bool
+	ReconcileReviews   bool
 	RegradeInstruction string // Optional instructor guidance for this run.
 	// AskInstructor waits for a reply while this grading conversation stays open.
 	AskInstructor func(context.Context, InstructorQuestion) (string, error)

@@ -102,6 +102,7 @@ package struct Job: Decodable {
   package let grades: [Grade]?
   package let log: [LogLine]?
   package let drawings: [String: [Mark]]?
+  package var reviewing: Bool?
   package var identifyOnly: Bool?
   package var question: Int?
   package var startedAt: Double?

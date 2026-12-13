@@ -245,7 +245,7 @@ extension MainView {
     if row.queue >= 0 {
       let job = model.review.jobs[row.queue]
       if job?.active == true || job?.status == "queued" {
-        let action = job?.identifyOnly == true ? "Identification" : "Grading"
+        let action = job?.identifyOnly == true ? "Identification" : job?.reviewing == true ? "Review" : "Grading"
         Button(job?.status == "canceling" ? "Canceling \(action)…" : "Cancel \(action)", systemImage: "stop.circle") {
           cancelGrading(row)
         }
@@ -256,6 +256,9 @@ extension MainView {
           : (regrade ? "Regrade…" : "Grade…")
         Button(label, systemImage: regrade ? "arrow.clockwise" : "play") {
           if model.selectRow(row.id) { model.grade() }
+        }
+        Button("Review Grading…", systemImage: "checkmark.bubble") {
+          if model.selectRow(row.id) { model.sheet = .reviewGrading }
         }
       }
     }

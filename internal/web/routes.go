@@ -145,6 +145,23 @@ func (s *Server) getSettings(*http.Request, none) (any, error) {
 	return out, nil
 }
 
+func (s *Server) validateGradingAgent(selectedAgent string) (string, error) {
+	if selectedAgent == "" || selectedAgent == "codex" {
+		return selectedAgent, nil
+	}
+	id, ok := agent.ParseACPAgent(selectedAgent)
+	if !ok {
+		return "", fmt.Errorf("unsupported grading agent %q", selectedAgent)
+	}
+	if s.runtimes == nil || s.runtimes.ACP == nil {
+		return "", errors.New("ACP clients are unavailable")
+	}
+	if _, err := s.runtimes.ACP.ResolveLaunch(id); err != nil {
+		return "", err
+	}
+	return agent.ACPAgentKey(id), nil
+}
+
 func (s *Server) putSettings(r *http.Request, in struct {
 	Team         *gradingTeam `json:"gradingTeam"`
 	GradingAgent string       `json:"gradingAgent"`
@@ -155,34 +172,12 @@ func (s *Server) putSettings(r *http.Request, in struct {
 		return nil, fmt.Errorf("choose between 1 and %d parallel submissions", maxConcurrency)
 	}
 	selectedAgent := strings.TrimSpace(in.GradingAgent)
-	validate := func(selectedAgent string) (string, error) {
-		if selectedAgent == "" || selectedAgent == "codex" {
-			return selectedAgent, nil
-		}
-		id, ok := agent.ParseACPAgent(selectedAgent)
-		if !ok {
-			return "", fmt.Errorf("unsupported grading agent %q", selectedAgent)
-		}
-		if s.runtimes == nil || s.runtimes.ACP == nil {
-			return "", errors.New("ACP clients are unavailable")
-		}
-		if _, err := s.runtimes.ACP.ResolveLaunch(id); err != nil {
-			return "", err
-		}
-		return agent.ACPAgentKey(id), nil
-	}
-	selectedAgent, err := validate(selectedAgent)
+	selectedAgent, err := s.validateGradingAgent(selectedAgent)
 	if err != nil {
 		return nil, err
 	}
-	if in.Team != nil && in.Team.Enabled {
-		in.Team.Reviewer, err = validate(strings.TrimSpace(in.Team.Reviewer))
-		if err != nil {
-			return nil, err
-		}
-		if in.Team.Reviewer == "" {
-			return nil, errors.New("choose a reviewer")
-		}
+	if err := s.validateReviewers(in.Team); err != nil {
+		return nil, err
 	}
 	s.settingsMu.Lock()
 	if selectedAgent == "" {

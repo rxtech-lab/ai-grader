@@ -5,10 +5,7 @@ struct AgentSettings: View {
   @ObservedObject var model: Workspace
   var teamOnly = false
   @State private var instructions = ""
-  @State private var reviewEnabled = false
-  @State private var reviewer = "codex"
-  @State private var reviewerModel = ""
-  @State private var reviewerInstructions = ""
+  @State private var reviewers = ReviewPanel()
   @State private var gradingAgent = "codex"
   @State private var modelName = ""
   @State private var concurrency = 3
@@ -28,15 +25,6 @@ struct AgentSettings: View {
   private var featuredAndInstalled: [ACPClientInfo] {
     acpClients.filter { $0.firstClass || $0.installed }
   }
-  private var gradingAgentOptions: [(String, String)] {
-    var list: [(String, String)] = [("codex", "Codex")]
-    for client in model.acpClients {
-      let suffix = client.firstClass == true ? " (First-class ACP)" : " (ACP)"
-      list.append((client.agentKey, client.name + suffix))
-    }
-    return list
-  }
-
   var body: some View {
     Form {
       gradingSection
@@ -48,7 +36,7 @@ struct AgentSettings: View {
     .formStyle(.grouped)
     .activity($state)
     .task { await loadAll(refresh: false) }
-    .task(id: [gradingAgent, reviewEnabled ? reviewer : ""]) {
+    .task(id: gradingAgent) {
       if loaded { await loadModels() }
     }
     .sheet(isPresented: $showingRegistry) {
@@ -93,44 +81,11 @@ struct AgentSettings: View {
     }
   }
 
-  @ViewBuilder
-  private func roleFields(agent: Binding<String>, selection: Binding<String>, guidance: Binding<String>) -> some View {
-    let key = agent.wrappedValue
-    let models = model.modelCatalog[key] ?? []
-    Picker("Agent", selection: Binding(get: { key }, set: {
-      if $0 != key { selection.wrappedValue = "" }
-      agent.wrappedValue = $0
-    })) {
-      ForEach(gradingAgentOptions, id: \.0) { Text($0.1).tag($0.0) }
-      if !gradingAgentOptions.contains(where: { $0.0 == key }) {
-        Text(key + " (unavailable)").tag(key)
-      }
-    }
-    Picker("Model", selection: selection) {
-      Text("Agent default").tag("")
-      ForEach(models) { Text($0.label).tag($0.id) }
-      if !selection.wrappedValue.isEmpty && !models.contains(where: { $0.id == selection.wrappedValue }) {
-        Text(selection.wrappedValue).tag(selection.wrappedValue)
-      }
-    }
-    TextField("Instructions", text: guidance, prompt: Text("Optional instructions for this role"), axis: .vertical)
-      .lineLimit(2...6)
-  }
-
   @ViewBuilder private var gradingSection: some View {
     Section("Main Grader") {
-      roleFields(agent: $gradingAgent, selection: $modelName, guidance: $instructions)
+      GradingRoleFields(model: model, agent: $gradingAgent, selection: $modelName, guidance: $instructions)
     }
-    Section {
-      Toggle("Review before saving", isOn: $reviewEnabled)
-      if reviewEnabled {
-        roleFields(agent: $reviewer, selection: $reviewerModel, guidance: $reviewerInstructions)
-      }
-    } header: {
-      Text("Reviewer")
-    } footer: {
-      Text("The reviewer checks the submission, draft grades and instructor replies before saving final grades.")
-    }
+    ReviewerSection(model: model, panel: $reviewers)
     Section {
       Stepper(value: $concurrency, in: 1...16) {
         LabeledContent("Parallel submissions", value: "\(concurrency)")
@@ -320,10 +275,7 @@ private extension AgentSettings {
       concurrency = payload["concurrency"] as? Int ?? 3
       if let team = payload["gradingTeam"] as? [String: Any] {
         instructions = team["instructions"] as? String ?? ""
-        reviewEnabled = team["enabled"] as? Bool ?? false
-        if let key = team["reviewer"] as? String, !key.isEmpty { reviewer = key }
-        reviewerModel = team["reviewerModel"] as? String ?? ""
-        reviewerInstructions = team["reviewerInstructions"] as? String ?? ""
+        reviewers = ReviewPanel(settings: payload)
       }
       loaded = true
     }
@@ -344,9 +296,6 @@ private extension AgentSettings {
     catalogError = ""
     do {
       try await model.loadModels(gradingAgent, reload: reload)
-      if reviewEnabled && reviewer != gradingAgent {
-        try await model.loadModels(reviewer, reload: reload)
-      }
     } catch {
       catalogError = error.localizedDescription
     }
@@ -357,9 +306,7 @@ private extension AgentSettings {
       try await model.action(
         "/api/settings",
         values: ["gradingAgent": gradingAgent, "model": modelName, "concurrency": concurrency,
-          "gradingTeam": ["instructions": instructions, "enabled": reviewEnabled,
-            "reviewer": reviewer, "reviewerModel": reviewerModel,
-            "reviewerInstructions": reviewerInstructions] as [String: Any]],
+          "gradingTeam": reviewers.payload.merging(["instructions": instructions]) { _, new in new }],
         method: "PUT")
       await model.refreshAgentCatalog()
     }
@@ -640,4 +587,44 @@ private struct ACPSignInSheet: View {
       }
     }
   }
+}
+
+struct GradingRoleFields: View {
+  @ObservedObject var model: Workspace
+  let agent: Binding<String>
+  let selection: Binding<String>
+  let guidance: Binding<String>
+
+  private var gradingAgentOptions: [(String, String)] {
+    var list: [(String, String)] = [("codex", "Codex")]
+    for client in model.acpClients {
+      let suffix = client.firstClass == true ? " (First-class ACP)" : " (ACP)"
+      list.append((client.agentKey, client.name + suffix))
+    }
+    return list
+  }
+
+  var body: some View {
+    let key = agent.wrappedValue
+    let models = model.modelCatalog[key] ?? []
+    Picker("Agent", selection: Binding(get: { key }, set: {
+      if $0 != key { selection.wrappedValue = "" }
+      agent.wrappedValue = $0
+    })) {
+      ForEach(gradingAgentOptions, id: \.0) { Text($0.1).tag($0.0) }
+      if !gradingAgentOptions.contains(where: { $0.0 == key }) {
+        Text(key + " (unavailable)").tag(key)
+      }
+    }
+    Picker("Model", selection: selection) {
+      Text("Agent default").tag("")
+      ForEach(models) { Text($0.label).tag($0.id) }
+      if !selection.wrappedValue.isEmpty && !models.contains(where: { $0.id == selection.wrappedValue }) {
+        Text(selection.wrappedValue).tag(selection.wrappedValue)
+      }
+    }
+    TextField("Instructions", text: guidance, prompt: Text("Optional instructions for this role"), axis: .vertical)
+      .lineLimit(2...6)
+  }
+
 }

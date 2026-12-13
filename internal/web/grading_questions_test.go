@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -48,6 +49,12 @@ func TestAnswerGradingQuestionContinuesActiveJob(t *testing.T) {
 	var phase atomic.Int32
 	provider := askingGrader(func(ctx context.Context, req agent.Request) (grader.Result, error) {
 		calls.Add(1)
+		if phase.Load() == 4 {
+			if req.Model != "override" || req.RoleInstructions != "check math" || !strings.Contains(req.ReviewContext, "reviewed") {
+				return grader.Result{}, fmt.Errorf("invalid saved review context")
+			}
+			return grader.Result{Grades: []grader.Grade{{Index: 0, Score: 0.75, Feedback: "corrected"}}}, nil
+		}
 		if phase.Load() > 0 {
 			draft := grader.Grade{Index: 0, Score: 0, Feedback: "draft deduction"}
 			if err := req.Events(agent.Event{Kind: agent.EventGrade, Grade: draft}); err != nil {
@@ -168,7 +175,7 @@ func TestAnswerGradingQuestionContinuesActiveJob(t *testing.T) {
 	put := httptest.NewRequest("PUT", "http://127.0.0.1/api/settings", bytes.NewReader(raw))
 	put.Header.Set("Content-Type", "application/json")
 	handler.ServeHTTP(resp, put)
-	if resp.Code != 200 || loadPreferences(root).data.Team != team {
+	if resp.Code != 200 || !reflect.DeepEqual(loadPreferences(root).data.Team, team) {
 		t.Fatalf("settings: %s", resp.Body)
 	}
 	for n := int32(1); n <= 3; n++ {
@@ -179,7 +186,7 @@ func TestAnswerGradingQuestionContinuesActiveJob(t *testing.T) {
 		request("POST", "/answer-group-question", reply, nil, 200)
 		status := jobError
 		if n == 2 {
-			wait(func(j jobDTO) bool { return j.Issue == "Review?" })
+			wait(func(j jobDTO) bool { return j.Reviewing && j.Issue == "Review?" })
 			request("POST", "/cancel", map[string]any{}, nil, 200)
 			status = jobCanceled
 		}
@@ -190,6 +197,123 @@ func TestAnswerGradingQuestionContinuesActiveJob(t *testing.T) {
 		record := snap.Records[0]
 		if n < 3 && record.Raw != 1 || n == 3 && (record.Raw != 0.5 || record.Usage.InputTokens != 7) {
 			t.Fatalf("phase %d: %+v", n, record)
+		}
+	}
+
+	phase.Store(4)
+	before := calls.Load()
+	override := gradingTeam{Enabled: true, Reviewer: "codex", ReviewerModel: "override", ReviewerInstructions: "check math"}
+	request("POST", "/grade", map[string]any{"indices": []int{0}, "gradingTeam": override, "reviewSaved": true}, nil, 200)
+	reviewed := wait(func(j jobDTO) bool { return j.Status == jobDone && j.Reviewing })
+	if reviewed.Records[0].Raw != 0.75 || calls.Load() != before+1 || !reflect.DeepEqual(loadPreferences(root).data.Team, team) {
+		t.Fatal("saved review must use only the reviewer and preserve defaults")
+	}
+}
+
+func TestSavedAssessmentUsesOnlyCompleteTeam(t *testing.T) {
+	sess := session{hw: grader.Homework{GroupWork: true}, queue: []grader.Submission{{Path: "team.pdf"}}, records: []grader.Record{
+		{GroupKey: "team.pdf", GroupName: "Team", Student: grader.Student{ID: "1", Name: "Lin", Email: "private"}, MemberEvidence: "author", Complete: true},
+		{GroupKey: "other.pdf", Student: grader.Student{ID: "3"}, Complete: true},
+		{GroupKey: "team.pdf", GroupName: "Team", Student: grader.Student{ID: "2", Name: "Sam"}, Feedback: "feedback"},
+	}}
+	if sess.savedAssessment(0) != nil {
+		t.Fatal("partial team cannot be reviewed as complete")
+	}
+	sess.records[2].Complete = true
+	saved := sess.savedAssessment(0)
+	if saved == nil || len(saved.Members) != 2 || saved.Members[0].Student.Email != "" || saved.Members[0].Evidence != "author" || saved.Members[1].Feedback != "feedback" {
+		t.Fatalf("unexpected draft: %+v", saved)
+	}
+}
+
+func TestDebateGrading(t *testing.T) {
+	for _, mode := range []string{"draft", "saved", "failure", "cancel"} {
+		t.Run(mode, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			team := gradingTeam{Enabled: true, Instructions: "main guidance", Reviewers: []gradingReviewer{
+				{Agent: "codex", Model: "first", Instructions: "check math"},
+				{Agent: "codex", Model: "second", Instructions: "check citations"},
+			}}
+			var calls []string
+			var saved *grader.Result
+			if mode == "saved" {
+				saved = &grader.Result{Feedback: "draft"}
+			}
+			server := &Server{provider: askingGrader(func(ctx context.Context, req agent.Request) (grader.Result, error) {
+				calls = append(calls, req.Model)
+				var h reviewHistory
+				if req.ReviewContext != "" {
+					if err := json.Unmarshal([]byte(req.ReviewContext), &h); err != nil || h.Draft.Feedback != "draft" {
+						t.Fatalf("invalid history %+v", h)
+					}
+				}
+				feedback := "draft"
+				switch req.Model {
+				case "first":
+					if !req.PeerReview || req.RoleInstructions != "check math" || len(h.Reviews) != 0 {
+						t.Fatal("first reviewer")
+					}
+					if _, err := req.AskInstructor(ctx, agent.InstructorQuestion{Unresolved: "round up?"}); err != nil {
+						t.Fatal(err)
+					}
+					feedback = "first opinion"
+					if mode == "cancel" {
+						cancel()
+					}
+				case "second":
+					if !req.PeerReview || req.RoleInstructions != "check citations" || len(h.Reviews) != 1 || h.Reviews[0].Feedback != "first opinion" || len(h.InstructorAnswers) != 1 || h.InstructorAnswers[0].Answer != "yes" {
+						t.Fatalf("second reviewer: %+v", h)
+					}
+					if mode == "failure" {
+						return grader.Result{}, fmt.Errorf("unavailable")
+					}
+					feedback = "second opinion"
+				case "main":
+					if req.RoleInstructions != "main guidance" || req.PeerReview {
+						t.Fatal("wrong grader")
+					}
+					if req.ReconcileReviews {
+						if len(h.Reviews) != 2 || h.Reviews[1].Feedback != "second opinion" {
+							t.Fatal("missing reviews")
+						}
+						feedback = "final"
+					}
+				}
+				return grader.Result{Feedback: feedback, Usage: grader.Usage{Model: req.Model, InputTokens: 3}}, nil
+			})}
+			if err := server.validateReviewers(&team); err != nil {
+				t.Fatal(err)
+			}
+			result, err := server.gradeWithTeam(ctx, agent.Request{Model: "main", AskInstructor: func(context.Context, agent.InstructorQuestion) (string, error) { return "yes", nil }}, "codex", team, saved, func(string) {}, func() {})
+			want := "main,first,second,main"
+			switch mode {
+			case "saved":
+				want = "first,second,main"
+			case "failure":
+				want = "main,first,second"
+			case "cancel":
+				want = "main,first"
+			}
+			if strings.Join(calls, ",") != want {
+				t.Fatalf("calls %v", calls)
+			}
+			if mode == "failure" || mode == "cancel" {
+				if err == nil || result.Feedback != "" {
+					t.Fatal("incomplete review returned grades")
+				}
+			} else if err != nil || result.Feedback != "final" || result.Usage.InputTokens != 3*len(calls) {
+				t.Fatalf("%+v %v", result, err)
+			}
+		})
+	}
+}
+
+func TestValidateReviewerList(t *testing.T) {
+	s := &Server{}
+	for _, panel := range [][]gradingReviewer{{}, {{Agent: "codex"}, {Agent: "invalid"}}} {
+		if s.validateReviewers(&gradingTeam{Enabled: true, Reviewers: panel}) == nil {
+			t.Fatal("invalid panel accepted")
 		}
 	}
 }
