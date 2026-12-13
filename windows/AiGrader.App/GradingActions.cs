@@ -104,7 +104,11 @@ internal sealed partial class MainWindow
         var picker = Options(
             form,
             "Submission",
-            pending.Select(j => session.Rows.First(r => r.Queue == j.Index).Name).ToArray(),
+            pending
+                .Select(j =>
+                    session.Rows.FirstOrDefault(r => r.Queue == j.Index)?.Name ?? "Submission"
+                )
+                .ToArray(),
             Math.Max(0, selected)
         );
         var prompt = Label(pending[picker.SelectedIndex].Issue!);
@@ -124,7 +128,7 @@ internal sealed partial class MainWindow
         await Form(
             "Grading Questions",
             form,
-            "Send and Retry",
+            "Send Answer",
             () =>
             {
                 var job = pending[picker.SelectedIndex];
@@ -135,6 +139,7 @@ internal sealed partial class MainWindow
                         homeworkGeneration = session.Generation,
                         index = job.Index,
                         issue = job.Issue,
+                        questionId = job.QuestionId,
                         answer = answer.Text,
                     }
                 );

@@ -12,18 +12,25 @@ import (
 	"unicode"
 )
 
+const (
+	// MaxChatAttachments is the maximum number of file snapshots per turn.
+	MaxChatAttachments = 10
+	// MaxChatAttachmentBytes bounds the combined size of those snapshots.
+	MaxChatAttachmentBytes = 4 << 20
+)
+
 // ChatAttachment is a snapshot selected by the instructor for this turn.
-// The filename is only a label. Neither chat tools nor clients pass host paths.
+// The filename is only a label, never a path to open.
 type ChatAttachment struct {
 	Name string `json:"name"`
 	Data []byte `json:"data"`
 }
 
 func chatFileInputs(ctx context.Context, dir string, files []ChatAttachment) ([]input, error) {
-	if len(files) > 10 {
+	if len(files) > MaxChatAttachments {
 		return nil, errors.New("attach up to 10 files per message")
 	}
-	a := attachments{ctx: ctx, dir: dir, label: "Instructor attachment", bytesLeft: 4 << 20, textLeft: maxTextBytes, pagesLeft: maxPages}
+	a := attachments{ctx: ctx, dir: dir, label: "Instructor attachment", bytesLeft: MaxChatAttachmentBytes, textLeft: maxTextBytes, pagesLeft: maxPages}
 	for _, file := range files {
 		if strings.TrimSpace(file.Name) == "" || strings.ContainsAny(file.Name, `/\`) || strings.ContainsFunc(file.Name, unicode.IsControl) {
 			return nil, errors.New("invalid attachment filename")

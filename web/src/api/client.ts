@@ -126,8 +126,8 @@ export const api = {
     post<{ needsMatch: boolean }>(`${hwPath(classId, id)}/source`, { path, reference, identifyGroups: identifyGroups || undefined }),
   confirmSource: (classId: number, id: string, matches: Record<string, number>) =>
     post(`${hwPath(classId, id)}/source/confirm`, { matches }),
-  answerGroupQuestion: (classId: number, id: string, homeworkGeneration: number, index: number, issue: string, answer: string) =>
-    post<{ queued: number }>(`${hwPath(classId, id)}/answer-group-question`, { homeworkGeneration, index, issue, answer }),
+  answerGradingQuestion: (classId: number, id: string, homeworkGeneration: number, index: number, issue: string, answer: string, questionId?: number) =>
+    post(`${hwPath(classId, id)}/answer-group-question`, { homeworkGeneration, index, issue, answer, questionId }),
   renameGroup: (hw: Homework, homeworkGeneration: number, groupId: string, original: string, name: string) =>
     put(`${hwPath(hw.classId, hw.id)}/group-name`, { homeworkGeneration, groupId, original, name }),
   identifyGroups: (classId: number, id: string, homeworkGeneration: number, rowIds: string[]) =>

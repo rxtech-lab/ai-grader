@@ -22,6 +22,8 @@ type Request struct {
 	GroupMembers       []grader.Student // Previously identified members of this hand-in, if known.
 	IdentifyOnly       bool             // Identify members without grading or running tools.
 	RegradeInstruction string           // Optional instructor guidance for this run.
+	// AskInstructor waits for a reply while this grading conversation stays open.
+	AskInstructor func(context.Context, string) (string, error)
 	// Events optionally receives streamed agent output and per-question grades
 	// while the turn runs. It is called synchronously from the grading goroutine.
 	// An error for an EventGrade is reported back to the agent as a failed tool call.

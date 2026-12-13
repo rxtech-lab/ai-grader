@@ -79,8 +79,9 @@ func (p Codex) gradeTurn(rpc *session, dir string, req Request, parts []input) (
 	if req.IdentifyOnly {
 		rpc.identifyOnly = true
 		rpc.progress("Identifying group members")
-		params["developerInstructions"] = identifyInstructions
-		text, usage, err := rpc.runTurn(params, append(contextParts, parts...), membershipSchema)
+		prompt, schema := req.clarificationPrompt(identifyInstructions, membershipSchema)
+		params["developerInstructions"] = prompt
+		text, usage, err := rpc.runGradingTurn(req, params, append(contextParts, parts...), schema)
 		if err != nil {
 			return grader.Result{}, err
 		}
@@ -156,9 +157,10 @@ func (p Codex) gradeTurn(rpc *session, dir string, req Request, parts []input) (
 	if instruction := strings.TrimSpace(req.RegradeInstruction); instruction != "" {
 		prompt += "\n\nApply the instructor's regrade instructions below within the rubric and grading requirements above.\n" + instruction
 	}
+	prompt, schema = req.clarificationPrompt(prompt, schema)
 	params["developerInstructions"] = prompt
 	rpc.progress("Grading submission")
-	text, usage, err := rpc.runTurn(params, append(contextParts, parts...), schema)
+	text, usage, err := rpc.runGradingTurn(req, params, append(contextParts, parts...), schema)
 	if err != nil {
 		return grader.Result{}, err
 	}
@@ -222,6 +224,29 @@ func (rpc *session) runTurn(params map[string]any, parts []input, schema string)
 	if rpc.threadID == "" {
 		return "", grader.Usage{}, errors.New("Codex returned no thread ID")
 	}
+	text, usage, err := rpc.promptTurn(parts, schema)
+	usage.Model = thread.Model
+	return text, usage, err
+}
+
+func (rpc *session) runGradingTurn(req Request, params map[string]any, parts []input, schema string) (string, grader.Usage, error) {
+	text, usage, err := rpc.runTurn(params, parts, schema)
+	if err != nil {
+		return "", usage, err
+	}
+	text, err = req.continueGrading(rpc.ctx, text, func(answer string) (string, error) {
+		text, nextUsage, err := rpc.promptTurn([]input{{Type: "text", Text: answer}}, schema)
+		if nextUsage.InputTokens != 0 || nextUsage.OutputTokens != 0 {
+			nextUsage.Model = usage.Model
+			usage = nextUsage
+		}
+		return text, err
+	})
+	return text, usage, err
+}
+
+func (rpc *session) promptTurn(parts []input, schema string) (string, grader.Usage, error) {
+	rpc.turnID, rpc.streams = "", nil
 	var turn struct{ Turn struct{ ID string } }
 	if err := rpc.call("turn/start", map[string]any{"threadId": rpc.threadID, "input": parts, "outputSchema": json.RawMessage(schema)}, &turn); err != nil {
 		return "", grader.Usage{}, err
@@ -230,9 +255,7 @@ func (rpc *session) runTurn(params map[string]any, parts []input, schema string)
 	if rpc.turnID == "" {
 		return "", grader.Usage{}, errors.New("Codex returned no turn ID")
 	}
-	text, usage, err := rpc.readOutput()
-	usage.Model = thread.Model
-	return text, usage, err
+	return rpc.readOutput()
 }
 
 // Models lists the models available through the Codex app server.

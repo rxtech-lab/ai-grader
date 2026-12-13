@@ -34,6 +34,7 @@ func TestConnectingGitHubUsesAuthenticatedQuota(t *testing.T) {
 			return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(body))}, nil
 		})},
 	}
+	g.git = g.http
 	read := func() error {
 		_, err := (Reader{"school/hand-in"}).read(t.Context(), []byte(`{"repository":"school/hand-in","path":""}`), g)
 		return err

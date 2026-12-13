@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"os"
 	"strings"
 	"time"
 
@@ -19,6 +20,7 @@ import (
 // ToolName is the name exposed to agents for running code in a grading container.
 const ToolName = "run_grading_code"
 const helper = "/opt/grader/workspace.py"
+const cloneRepositoryTool = "clone_submission_repository"
 
 type attemptExecutor interface {
 	Alive() error
@@ -70,6 +72,11 @@ func newToolServer(h attemptExecutor, repos repository.Reader, workspaceTools bo
 	path := textProperty(4096)
 	content := textProperty(256 << 10)
 	add := func(name, description string, schema any, call func(context.Context, json.RawMessage) (string, error)) {
+		timeout := 2 * time.Minute
+		if name == cloneRepositoryTool {
+			// Leave time for ref resolution and offline checkout around the five-minute download.
+			timeout = 7 * time.Minute
+		}
 		mcp.AddTool(s, &mcp.Tool{Name: name, Description: description, InputSchema: schema},
 			func(ctx context.Context, _ *mcp.CallToolRequest, in json.RawMessage) (*mcp.CallToolResult, any, error) {
 				if err := h.Alive(); err != nil {
@@ -77,7 +84,7 @@ func newToolServer(h attemptExecutor, repos repository.Reader, workspaceTools bo
 				}
 				bound, cancel := h.Context(ctx)
 				defer cancel()
-				ctx, stop := context.WithTimeout(bound, 2*time.Minute)
+				ctx, stop := context.WithTimeout(bound, timeout)
 				defer stop()
 				output, err := call(ctx, in)
 				if err != nil {
@@ -120,7 +127,7 @@ func newToolServer(h attemptExecutor, repos repository.Reader, workspaceTools bo
 			return installPackages(ctx, h, req.Manager, req.Cwd)
 		})
 	if len(repos) > 0 {
-		add("clone_submission_repository", "Make a shallow checkout of the selected commit, branch or tag from a submitted public GitHub repository. Use HEAD for a link to its default branch. Select a new workspace directory.",
+		add(cloneRepositoryTool, "Make a shallow checkout of the selected commit, branch or tag from a submitted public GitHub repository. Use HEAD for a link to its default branch. Select a new workspace directory.",
 			object(map[string]any{"repository": map[string]any{"type": "string", "enum": []string(repos)}, "ref": textProperty(255), "path": path}, "repository", "ref", "path"),
 			func(ctx context.Context, in json.RawMessage) (string, error) {
 				var args struct{ Repository, Ref, Path string }
@@ -130,11 +137,20 @@ func newToolServer(h attemptExecutor, repos repository.Reader, workspaceTools bo
 				if args.Path == "." || !fs.ValidPath(args.Path) || strings.ContainsAny(args.Path, "\\\x00") {
 					return "", errors.New("choose a relative checkout directory")
 				}
-				sha, pack, err := repos.CheckoutPack(ctx, args.Repository, args.Ref)
+				pack, err := os.CreateTemp("", "grader-repository-*.pack")
+				if err != nil {
+					return "", errors.New("could not prepare the repository download")
+				}
+				defer os.Remove(pack.Name())
+				defer pack.Close()
+				sha, err := repos.CheckoutPack(ctx, args.Repository, args.Ref, pack)
 				if err != nil {
 					return "", err
 				}
-				return h.Exec(ctx, append(helperArgs("checkout"), args.Path, sha), bytes.NewReader(pack))
+				if _, err := pack.Seek(0, io.SeekStart); err != nil {
+					return "", errors.New("could not open the downloaded repository pack")
+				}
+				return h.Exec(ctx, append(helperArgs("checkout"), args.Path, sha), pack)
 			})
 	}
 	return s

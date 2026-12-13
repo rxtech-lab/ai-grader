@@ -81,6 +81,36 @@ func (s *Server) grade(r *http.Request, in struct {
 	return map[string]int{"queued": added}, nil
 }
 
+func (s *Server) setGradingPaused(r *http.Request, in struct {
+	Paused             *bool  `json:"paused"`
+	HomeworkGeneration uint64 `json:"homeworkGeneration"`
+}) (any, error) {
+	if in.Paused == nil {
+		return nil, httpError(http.StatusBadRequest, "specify whether to pause grading")
+	}
+	sess, err := s.session(r)
+	if err != nil {
+		return nil, err
+	}
+	sess.mu.Lock()
+	if sess.closed || sess.generation != in.HomeworkGeneration {
+		sess.mu.Unlock()
+		return nil, httpError(http.StatusConflict, "the submissions changed; reopen the grading controls")
+	}
+	paused := *in.Paused
+	if paused == sess.gradingPaused || (paused && sess.running == 0 && len(sess.pending) == 0) {
+		sess.mu.Unlock()
+		return nil, nil
+	}
+	sess.gradingPaused = paused
+	sess.touch()
+	sess.mu.Unlock()
+	if !paused {
+		sess.pump()
+	}
+	return nil, nil
+}
+
 func (sess *session) alreadyGraded(i int) bool {
 	sub := sess.queue[i]
 	if sess.hw.GroupWork {
@@ -108,7 +138,7 @@ func (sess *session) pump() {
 	model, limit := sess.srv.gradingSettings()
 	sess.mu.Lock()
 	defer sess.mu.Unlock()
-	for !sess.closed && sess.running < limit && len(sess.pending) > 0 {
+	for !sess.closed && !sess.gradingPaused && sess.running < limit && len(sess.pending) > 0 {
 		if sess.hw.GroupWork && !sess.nextGroupJob() {
 			break
 		}
@@ -190,6 +220,9 @@ func (sess *session) run(ctx context.Context, queued queuedGrade, j *job, req ag
 		return nil
 	}
 	progress := func(text string) { update(func() { applyEvent(j, req.Homework, text, agent.Event{}) }) }
+	req.AskInstructor = func(ctx context.Context, issue string) (string, error) {
+		return sess.waitForInstructor(ctx, j, issue)
+	}
 	var result grader.Result
 	var err error
 	if j.attempt != nil {
@@ -269,7 +302,7 @@ func (sess *session) run(ctx context.Context, queued queuedGrade, j *job, req ag
 		if result.Usage.Model != "" || result.Usage.InputTokens > 0 {
 			j.log = append(j.log, logLine{Kind: "status", Text: fmt.Sprintf("Finished · %d input, %d output tokens", result.Usage.InputTokens, result.Usage.OutputTokens)})
 		}
-	case errors.Is(err, context.Canceled):
+	case canceled || errors.Is(err, context.Canceled):
 		j.status = jobCanceled
 	default:
 		j.status, j.err = jobError, err.Error()
@@ -380,7 +413,8 @@ func applyEvent(j *job, hw grader.Homework, status string, e agent.Event) {
 }
 
 func (s *Server) cancel(r *http.Request, in struct {
-	Indices []int `json:"indices"`
+	Indices            []int   `json:"indices"`
+	HomeworkGeneration *uint64 `json:"homeworkGeneration"`
 }) (any, error) {
 	sess, err := s.session(r)
 	if err != nil {
@@ -388,7 +422,13 @@ func (s *Server) cancel(r *http.Request, in struct {
 	}
 	sess.mu.Lock()
 	defer sess.mu.Unlock()
+	if sess.closed || (in.HomeworkGeneration != nil && *in.HomeworkGeneration != sess.generation) {
+		return nil, httpError(http.StatusConflict, "the submissions changed; reopen the grading controls")
+	}
 	all := len(in.Indices) == 0
+	if all {
+		sess.gradingPaused = false
+	}
 	want := map[int]bool{}
 	for _, i := range in.Indices {
 		want[i] = true

@@ -315,89 +315,26 @@ extension MainView {
     }
   }
 
-  private func cancelGrading(_ row: Row) {
-    let route = model.activeRoute + "/cancel"
-    model.perform("Canceling submission…") {
-      try await model.action(route, values: ["indices": [row.queue]])
-    }
-  }
-
   @ToolbarContentBuilder var workspaceToolbar: some ToolbarContent {
     if !model.activeRoute.isEmpty {
-      ToolbarItem {
-        Menu {
-          Section {
-            ForEach([Editor.source, .rubric, .export], id: \.self) { item in
-              Button(item.rawValue + "…", systemImage: item.symbol) { model.sheet = item }
-            }
-          }
-          Section("Grading") {
-            let group = model.review.session?.homework.groupWork == true
-            let regrade = model.review.current.map { model.review.isRegrade($0) } == true
-            Button(
-              group ? (regrade ? "Regrade Group…" : "Grade Group…")
-                : (regrade ? "Regrade Selected Student…" : "Grade Selected Student…"),
-              systemImage: regrade ? "arrow.clockwise" : "checkmark.seal"
-            ) {
-              model.grade()
-            }
-            .disabled((model.review.current?.queue ?? -1) < 0)
-            if model.review.session?.homework.groupWork == true {
-              let count = model.review.groupQuestions.count
-              if count > 0 {
-                Button("Grading Questions (\(count))", systemImage: "questionmark.bubble") {
-                  groupQuestionStart = nil
-                  showGroupQuestions = true
-                }
-              }
-              let reports = model.review.unidentifiedReports
-              Button("Identify Group Members (\(reports.count))", systemImage: "person.2") {
-                model.identifyGroupMembers(reports)
-              }
-              .disabled(reports.isEmpty || !model.status.isEmpty)
-            }
-            Button("Grade Selected Submissions…", systemImage: "checklist") {
-              model.sheet = model.review.session?.prepared == true ? .batchGrade : .source
-            }
-            Button("Grade All Pending", systemImage: "bolt") {
-              guard model.review.session?.prepared == true else {
-                model.sheet = .source
-                return
-              }
-              model.perform("Queuing submissions…") {
-                try await model.action(
-                  model.activeRoute + "/grade", values: ["skipCompleted": true])
-              }
-            }
-            if model.review.gradingActive {
-              Button("Cancel All Jobs", systemImage: "stop.circle") {
-                model.perform("Canceling jobs…") {
-                  try await model.action(model.activeRoute + "/cancel")
-                }
-              }
-            }
-            if let row = model.review.current, model.review.cancellable(row) {
-              Button("Cancel Selected Submission", systemImage: "xmark.circle") {
-                cancelGrading(row)
-              }
-            }
-          }
-        } label: {
-          Label("Homework", systemImage: "doc.text")
-        }
-        .accessibilityLabel("Homework")
-        .help("Homework actions")
+      if let snapshot = model.review.session {
+        ToolbarItem { gradingControls(snapshot) }
       }
       GlassToolbarSpacer()
     }
     ToolbarItem {
       Menu {
-        Section {
+        if !model.activeRoute.isEmpty {
+          Section("Homework") {
+            ForEach([Editor.source, .rubric, .export], id: \.self) { item in
+              Button(item.rawValue + "…", systemImage: item.symbol) { model.sheet = item }
+            }
+          }
+        }
+        Section("Gradebook") {
           ForEach([Editor.database, .directory, .bin], id: \.self) { item in
             Button(item.rawValue + "…", systemImage: item.symbol) { model.sheet = item }
           }
-        }
-        Section {
           Button("Assistant…", systemImage: Editor.assistant.symbol) {
             openWindow(id: "assistant", value: Editor.assistant)
           }
@@ -417,9 +354,10 @@ extension MainView {
           }
         }
       } label: {
-        Label("Admin", systemImage: "ellipsis.circle")
+        Label("More Actions", systemImage: "ellipsis.circle")
       }
-      .help("Gradebook administration")
+      .accessibilityLabel("More Actions")
+      .help(model.activeRoute.isEmpty ? "Gradebook actions" : "Homework and gradebook actions")
     }
     if !model.activeRoute.isEmpty {
       GlassToolbarSpacer()

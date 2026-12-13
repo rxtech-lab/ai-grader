@@ -21,7 +21,10 @@ type httpDoer interface {
 	Do(*http.Request) (*http.Response, error)
 }
 
-var github = &githubClient{http: client}
+var github = &githubClient{
+	http: client,
+	git:  &http.Client{Timeout: 5 * time.Minute, CheckRedirect: client.CheckRedirect},
+}
 
 // ConfigureGitHubToken sets the optional REST credential before grading starts.
 func ConfigureGitHubToken(token string) {
@@ -35,6 +38,7 @@ func SetGitHubTokenSource(source func(context.Context) (string, error)) { github
 // Git smart HTTP endpoint is separate and always receives unauthenticated requests.
 type githubClient struct {
 	http   *http.Client
+	git    *http.Client
 	token  string
 	source func(context.Context) (string, error)
 
@@ -44,7 +48,7 @@ type githubClient struct {
 
 func (g *githubClient) Do(req *http.Request) (*http.Response, error) {
 	if req.URL.Host != apiHost || req.URL.Scheme != "https" {
-		return g.http.Do(req)
+		return g.git.Do(req)
 	}
 	token := g.token
 	if g.source != nil {

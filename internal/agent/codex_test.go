@@ -88,6 +88,15 @@ if [ "$CASE" = failed ]; then
   echo '{"method":"turn/completed","params":{"threadId":"th","turn":{"id":"tu","status":"failed","error":{"message":"authentication required"}}}}'
   exit
 fi
+if [ "$CASE" = clarify ]; then
+  require '"unresolved"'
+  echo '{"method":"turn/completed","params":{"threadId":"th","turn":{"id":"tu","status":"completed","items":[{"type":"agentMessage","text":"{\"unresolved\":\"Does the appendix count?\",\"grades\":[],\"feedback\":\"\"}"}]}}}'
+  read_line; require '"method":"turn/start"'; require '"threadId":"th"'; require 'Use the appendix'; require '"outputSchema"'
+  case "$line" in *'SUBMITTED ANSWER'*) echo 'resent submission' >&2; exit 1;; esac
+  echo '{"id":5,"result":{"turn":{"id":"follow-up"}}}'
+  echo '{"method":"turn/completed","params":{"threadId":"th","turn":{"id":"follow-up","status":"completed","items":[{"type":"agentMessage","text":"{\"unresolved\":\"\",\"feedback\":\"Overall\",\"grades\":[{\"index\":0,\"score\":4,\"feedback\":\"Good\"}]}"}]}}}'
+  exit
+fi
 if [ "$CASE" = live ]; then
   echo '{"method":"item/started","params":{"threadId":"th","turnId":"tu","item":{"id":"m1","type":"agentMessage","phase":"commentary","text":""}}}'
   echo '{"method":"item/agentMessage/delta","params":{"threadId":"th","turnId":"tu","itemId":"m1","delta":"Checking "}}'
@@ -112,6 +121,34 @@ echo '{"method":"item/completed","params":{"threadId":"th","turnId":"other","ite
 echo '{"method":"turn/completed","params":{"threadId":"other","turn":{"id":"tu","status":"failed"}}}'
 echo '{"method":"turn/completed","params":{"threadId":"th","turn":{"id":"tu","status":"completed","items":[]}}}'
 `
+
+func TestCodexContinuesGradingInSameThread(t *testing.T) {
+	dir := t.TempDir()
+	bin, path := filepath.Join(dir, "fake-codex"), filepath.Join(dir, "Ada_1001.txt")
+	if err := os.WriteFile(bin, []byte(fixture), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte("SUBMITTED ANSWER"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("CASE", "clarify")
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	req := Request{
+		Model: "fixture-model", Submission: grader.Submission{Path: path},
+		Homework: grader.Homework{ID: "hw", Title: "Homework", TotalPoints: 5, Questions: []grader.Question{{Title: "Q", TotalPoints: 5}}},
+		AskInstructor: func(_ context.Context, issue string) (string, error) {
+			if issue != "Does the appendix count?" {
+				t.Fatalf("unexpected question %q", issue)
+			}
+			return "Use the appendix", nil
+		},
+	}
+	result, err := (Codex{Binary: bin}).Grade(ctx, req, nil)
+	if err != nil || len(result.Grades) != 1 || result.Grades[0].Score != 4 || result.Usage.Model != req.Model {
+		t.Fatalf("unexpected continued result: %+v, %v", result, err)
+	}
+}
 
 func TestCodexGradeStreamsAndRecordsQuestionGrades(t *testing.T) {
 	dir := t.TempDir()

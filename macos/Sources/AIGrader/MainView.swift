@@ -80,6 +80,7 @@ struct MainView: View {
   @State var editingStudent: StudentEdit?
   @State var enrollmentRemoval: EnrollmentRemoval?
   @State var submissionRemoval: SubmissionRemoval?
+  @State var stopGradingTarget: GradingControlTarget?
   @State var showGroupQuestions = false
   @State var groupQuestionStart: String?
   @State var renamingGroup: GroupRename?
@@ -162,6 +163,17 @@ struct MainView: View {
       }
     }
     .animation(.smooth(duration: 0.25), value: model.status)
+    .alert(
+      "Stop grading?",
+      isPresented: Binding(
+        get: { stopGradingTarget != nil }, set: { if !$0 { stopGradingTarget = nil } }),
+      presenting: stopGradingTarget
+    ) { target in
+      Button("Stop Grading", role: .destructive) { changeGrading(target, paused: nil) }
+      Button("Keep Queue", role: .cancel) {}
+    } message: { _ in
+      Text("This cancels active jobs and clears the queue for this homework. Saved grades are kept.")
+    }
     .alert(
       "Grader",
       isPresented: Binding(get: { model.error != nil }, set: { if !$0 { model.error = nil } })

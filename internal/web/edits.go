@@ -408,6 +408,11 @@ func (s *Server) chat(w http.ResponseWriter, r *http.Request) {
 		respond(w, nil, errors.New("the selected assistant agent is unavailable"))
 		return
 	}
+	files, err := chatAttachments(r.Context(), in.Messages, in.Attachments)
+	if err != nil {
+		respond(w, nil, err)
+		return
+	}
 	flusher, ok := w.(http.Flusher)
 	if !ok {
 		http.Error(w, "streaming unavailable", http.StatusInternalServerError)
@@ -459,7 +464,7 @@ func (s *Server) chat(w http.ResponseWriter, r *http.Request) {
 		enc.Encode(v)
 		flusher.Flush()
 	}
-	reply, err := chatter.Chat(ctx, agent.ChatRequest{Model: model, Context: in.Context, Messages: in.Messages, Attachments: in.Attachments, Tools: tools,
+	reply, err := chatter.Chat(ctx, agent.ChatRequest{Model: model, Context: in.Context, Messages: in.Messages, Attachments: files, Tools: tools,
 		Events: func(e agent.Event) error {
 			kind := map[agent.EventKind]string{agent.EventMessage: "delta", agent.EventReasoning: "reasoning", agent.EventTool: "tool", agent.EventCommentary: "commentary"}[e.Kind]
 			if kind != "" {
