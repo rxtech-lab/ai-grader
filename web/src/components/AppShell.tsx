@@ -17,6 +17,7 @@ import { ContainersDialog } from "./ContainersDialog";
 import { AboutDialog } from "./AboutDialog";
 import { useSettingsContext } from "./SettingsContext";
 import { AssistantProvider } from "./AssistantWindow";
+import { useGradingNotifications } from "./gradingNotifications";
 
 const destinations = [
   { path: "/", label: "Classes", icon: <SchoolRounded />, match: (p: string) => p === "/" || p.startsWith("/classes") || p.startsWith("/legacy") },
@@ -48,6 +49,7 @@ export function AppShell({ children }: { children: ReactNode }) {
   }, [select]);
   useEffect(() => { void load(); }, [load]);
   const ready = state?.state === "Ready";
+  useGradingNotifications(ready, state?.generation);
   const closeDatabase = () => {
     setPanel(null);
     void database.state().then(s => { select(s); if (s.state === "Ready") { settings.refresh(); if (state?.generation !== s.generation) navigate("/"); } }).catch(e => setError(errorText(e)));

@@ -154,6 +154,7 @@ private struct GeneralSettings: View {
       } header: {
         Text("AI Grader")
       }
+      NotificationSettingsSection(notifier: model.notifier)
       Section {
         Toggle("Gradebook MCP server", isOn: $enabled)
         TextField("Port", value: $port, format: .number.grouping(.never))
@@ -191,6 +192,35 @@ private struct GeneralSettings: View {
       apply(
         try await SettingsAPI(model: model).object(
           "/api/mcp", method: "PUT", body: ["enabled": enabled, "port": port]))
+    }
+  }
+}
+
+private struct NotificationSettingsSection: View {
+  @ObservedObject var notifier: GradingNotifier
+
+  var body: some View {
+    Section {
+      Toggle("Notify when grading completes", isOn: $notifier.enabled)
+        .onChange(of: notifier.enabled) { _, isEnabled in
+          if isEnabled { Task { _ = await notifier.requestAuthorizationIfNeeded() } }
+        }
+      if notifier.enabled && notifier.authorizationStatus == .denied {
+        LabeledContent {
+          Button("Open System Settings…") { notifier.openSystemSettings() }
+        } label: {
+          Text("Notifications are disabled in System Settings.")
+            .foregroundStyle(.secondary)
+        }
+      }
+    } header: {
+      Text("Notifications")
+    } footer: {
+      Text("Sends a macOS notification when a grading or group identification batch finishes.")
+    }
+    .task { await notifier.refreshStatus() }
+    .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+      Task { await notifier.refreshStatus() }
     }
   }
 }

@@ -32,9 +32,12 @@ final class Workspace: ObservableObject {
   /// Installed ACP clients available for grading and assistant chat.
   @Published var acpClients: [ACPClientSummary] = []
   private(set) var assistant = AssistantSession()
+  let notifier = GradingNotifier()
   private var service: Service?
   private var startup: Task<Void, Never>?
   private var subscription: Task<Void, Never>?
+  private var gradingEvents: Task<Void, Never>?
+  private var gradingEventsGeneration = ""
   private var handoff: Task<Void, Never>?
   private var page = UUID()
   private var inflight: [EditKey: UUID] = [:]
@@ -47,6 +50,12 @@ final class Workspace: ObservableObject {
   var displayTotal: Double? { displayTotals[displayKey] }
   weak var window: NSWindow?
   var openWorkspace: (() -> Void)?
+
+  init() {
+    notifier.onOpenTarget = { [weak self] target in
+      self?.openNotificationTarget(target)
+    }
+  }
   private func showWorkspace() {
     NSApp.unhide(nil)
     NSApp.activate(ignoringOtherApps: true)
@@ -64,6 +73,9 @@ final class Workspace: ObservableObject {
   func stop() {
     assistant = AssistantSession()
     startup?.cancel()
+    gradingEvents?.cancel()
+    gradingEvents = nil
+    gradingEventsGeneration = ""
     cancelUnlock()
     leaveHomework()
     service?.stop()
@@ -123,6 +135,9 @@ final class Workspace: ObservableObject {
     let next: DatabaseState = try await client.get("/api/database")
     if next.generation != generation {
       assistant = AssistantSession()
+      gradingEvents?.cancel()
+      gradingEvents = nil
+      gradingEventsGeneration = ""
       leaveHomework()
       courses = []
       course = nil
@@ -141,6 +156,7 @@ final class Workspace: ObservableObject {
         }
       }
       await refreshAgentCatalog()
+      startGradingEvents(generation: next.generation)
     }
   }
   func refreshAgentCatalog() async {
@@ -263,6 +279,7 @@ extension Workspace {
   }
   func identifyGroupMembers(_ reports: [Row]) {
     guard let snapshot = review.session, !reports.isEmpty else { return }
+    Task { _ = await notifier.requestAuthorizationIfNeeded() }
     let route = activeRoute
     let gen = generation
     perform("Queuing group identification…") { [self] in
@@ -420,5 +437,71 @@ extension Workspace {
   func key(_ index: Int) -> EditKey? {
     guard let id = review.selected, !activeRoute.isEmpty else { return nil }
     return EditKey(book: book, route: activeRoute, row: id, criterion: index)
+  }
+
+  private func startGradingEvents(generation gen: String) {
+    guard let client, !gen.isEmpty, gradingEvents == nil || gradingEventsGeneration != gen else { return }
+    gradingEvents?.cancel()
+    gradingEventsGeneration = gen
+    gradingEvents = Task { [weak self] in
+      while !Task.isCancelled {
+        do {
+          try await client.events("/api/grading", generation: gen) { type, data in
+            guard type == "gradingComplete",
+              let event = try? JSONDecoder().decode(GradingCompletionEvent.self, from: data)
+            else { return }
+            await MainActor.run { [weak self] in
+              guard let self, self.generation == gen else { return }
+              self.handleGradingComplete(event)
+            }
+          }
+        } catch {
+          if Task.isCancelled { return }
+        }
+        let stillCurrent = await MainActor.run { [weak self] in self?.generation == gen }
+        guard stillCurrent else { return }
+        try? await Task.sleep(for: .seconds(1))
+      }
+    }
+  }
+
+  private func handleGradingComplete(_ event: GradingCompletionEvent) {
+    guard notifier.enabled else { return }
+    notifier.notify(event)
+    announce("\(event.title). \(event.body)")
+  }
+
+  private func openNotificationTarget(_ target: GradingNotificationTarget) {
+    showWorkspace()
+    guard state?.state == "Ready", let client else { return }
+    if activeRoute == target.route { return }
+    if course == target.classId,
+      let homework = homeworks.first(where: { $0.id == target.homeworkId }) {
+      open(homework)
+      return
+    }
+    let gen = generation
+    course = target.classId
+    Task {
+      do {
+        let result: [Homework]
+        if target.classId == 0 {
+          let catalog: Catalog = try await client.get("/api/classes", generation: gen)
+          result = catalog.legacy
+        } else {
+          let detail: CourseDetail = try await client.get(
+            "/api/classes/\(target.classId)", generation: gen)
+          result = detail.homeworks.map(\.homework)
+        }
+        guard gen == generation else { return }
+        course = target.classId
+        homeworks = result
+        if let homework = result.first(where: { $0.id == target.homeworkId }) {
+          open(homework)
+        }
+      } catch {
+        if gen == generation { self.error = error.localizedDescription }
+      }
+    }
   }
 }

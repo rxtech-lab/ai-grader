@@ -154,6 +154,8 @@ type session struct {
 	running        int
 	gradingPaused  bool
 	waiting        bool
+	runStats       gradingRunStats
+	runStopped     bool
 	generation     uint64
 	revision       uint64
 	changed        chan struct{}
@@ -356,6 +358,7 @@ func (sess *session) install(source, reference string, subs []grader.Submission,
 	}
 	sess.pending, sess.match = nil, nil
 	sess.gradingPaused = false
+	sess.runStats, sess.runStopped = gradingRunStats{}, false
 	sess.generation++
 	sess.files, sess.extras = files, nil
 	sess.rebuild()

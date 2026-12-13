@@ -23,6 +23,7 @@ import { Page } from "../components/AppShell";
 import { ResizeHandle, usePaneWidth } from "../components/ResizeHandle";
 import { useOpenAssistant } from "../components/AssistantWindow";
 import { useFeedback } from "../components/Feedback";
+import { requestBrowserNotificationPermission } from "../components/gradingNotifications";
 import { usePicker } from "../components/FilePicker";
 import { useSettingsContext } from "../components/SettingsContext";
 import { fmt, slug, today, useExportFlow } from "../components/common";
@@ -117,6 +118,7 @@ export function HomeworkPage() {
   }, [session, stats, searchParams, setSearchParams, feedback]);
 
   const prepare = useCallback(async (path: string, reference: string, then?: () => void, identifyGroups = false) => {
+    if (identifyGroups) void requestBrowserNotificationPermission();
     const result = await feedback.run("Loading submissions…", () => api.setSource(classId, id, path, reference, identifyGroups));
     if (!result) return;
     if (result.needsMatch) {
@@ -130,6 +132,7 @@ export function HomeworkPage() {
 
   const grade = (indices: number[], skipCompleted: boolean, instruction?: string) => {
     if (!session) return;
+    void requestBrowserNotificationPermission();
     const keyOf = (sub: HomeworkSession["submissions"][number]) => JSON.stringify([sub.student.studentId, sub.files]);
     const selectedFiles = session.submissions.filter((sub) => indices.includes(sub.index)).map(keyOf);
     const enqueue = async () => {
@@ -169,6 +172,7 @@ export function HomeworkPage() {
   const unidentified = session.rows.filter(r => r.kind === "group" && r.queue >= 0 &&
     !ACTIVE.has(jobs[r.queue]?.status) && jobs[r.queue]?.status !== "queued");
   const identify = async (rowIds: string[]) => {
+    void requestBrowserNotificationPermission();
     const result = await feedback.run("Queuing group identification…", () =>
       api.identifyGroups(classId, id, session.generation, rowIds));
     if (result?.queued === 0) feedback.toast("No reports need identification.", "info");

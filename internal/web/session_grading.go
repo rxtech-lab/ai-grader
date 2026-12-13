@@ -88,6 +88,9 @@ func (s *Server) grade(r *http.Request, in struct {
 		sess.pending = append(sess.pending, queuedGrade{team: in.Team, reviewSaved: in.ReviewSaved, index: i, gradeAfter: preflight, regradeInstruction: instruction, skipCompleted: in.SkipCompleted})
 		added++
 	}
+	if added > 0 {
+		sess.runStopped = false
+	}
 	sess.touch()
 	sess.mu.Unlock()
 	if added > 0 && in.Team != nil {
@@ -324,6 +327,7 @@ func (sess *session) run(ctx context.Context, queued queuedGrade, j *job, req ag
 	j.cancel()
 	j.finishedAt = time.Now().UnixMilli()
 	settleTools(j, err == nil)
+	enqueuedFollowup := false
 	switch {
 	case err == nil:
 		j.status = jobDone
@@ -346,6 +350,7 @@ func (sess *session) run(ctx context.Context, queued queuedGrade, j *job, req ag
 					target.status, target.identifyOnly = jobQueued, false
 					target.rev++
 					sess.pending = append(sess.pending, queued)
+					enqueuedFollowup = true
 				}
 			}
 		}
@@ -365,11 +370,32 @@ func (sess *session) run(ctx context.Context, queued queuedGrade, j *job, req ag
 		}
 	}
 	j.rev++
+	var completed *gradingCompleteEvent
 	if sess.generation == generation {
+		switch {
+		case err == nil:
+			if !req.IdentifyOnly {
+				sess.runStats.graded++
+			} else if !enqueuedFollowup {
+				sess.runStats.identified++
+			}
+		case canceled || errors.Is(err, context.Canceled):
+			sess.runStats.canceled++
+		case j.issue != "":
+			sess.runStats.needsInput++
+		default:
+			sess.runStats.failed++
+		}
 		sess.running--
+		if sess.running == 0 && len(sess.pending) == 0 && !sess.closed {
+			completed = sess.finishRunLocked()
+		}
 	}
 	sess.touch()
 	sess.mu.Unlock()
+	if completed != nil {
+		sess.srv.publishGradingComplete(*completed)
+	}
 	sess.pump()
 }
 
@@ -478,6 +504,7 @@ func (s *Server) cancel(r *http.Request, in struct {
 	all := len(in.Indices) == 0
 	if all {
 		sess.gradingPaused = false
+		sess.runStopped = true
 	}
 	want := map[int]bool{}
 	for _, i := range in.Indices {
@@ -504,6 +531,10 @@ func (s *Server) cancel(r *http.Request, in struct {
 			j.rev++
 			j.cancel()
 		}
+	}
+	if sess.running == 0 && len(sess.pending) == 0 {
+		sess.runStats = gradingRunStats{}
+		sess.runStopped = false
 	}
 	sess.touch()
 	return nil, nil
