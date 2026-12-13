@@ -81,6 +81,9 @@ struct EditorView: View {
   }
   @State var containerRuntime = "docker"
   var isChat: Bool { editor == .assistant }
+  private var hasReviewerSettings: Bool {
+    [.regrade, .reviewGrading, .batchGrade, .gradePending].contains(editor)
+  }
 
   @ViewBuilder var body: some View {
     if editor == .release {
@@ -96,7 +99,10 @@ struct EditorView: View {
     }
   }
 
-  private var groupAction: String? {
+  private var gradingTitle: String? {
+    if editor == .gradePending && model.review.session?.homework.groupWork == true {
+      return "Grade All Pending Groups"
+    }
     guard editor == .regrade, let row = gradingRow ?? model.review.current,
       model.review.group(containing: row.id) != nil else { return nil }
     return model.review.isRegrade(row) ? "Regrade Group" : "Grade Group"
@@ -109,7 +115,7 @@ struct EditorView: View {
         if !error.isEmpty { Section { FormError(message: error) } }
       }
       .formStyle(.grouped)
-      .navigationTitle(groupAction ?? editor.rawValue)
+      .navigationTitle(gradingTitle ?? editor.rawValue)
       .toolbar {
         ToolbarItem(placement: .cancellationAction) {
           Button("Close") { dismiss() }
@@ -118,7 +124,7 @@ struct EditorView: View {
         if let label = saveLabel {
           ToolbarItem(placement: .confirmationAction) {
             Button(label) { work { try await save() } }
-              .disabled([Editor.regrade, .reviewGrading, .batchGrade].contains(editor) && !reviewerLoaded)
+              .disabled(hasReviewerSettings && !reviewerLoaded)
               .keyboardShortcut(.defaultAction)
           }
         }
@@ -141,7 +147,7 @@ struct EditorView: View {
       }
       gradeGeneration = model.review.session?.generation
       do {
-        if [.regrade, .reviewGrading, .batchGrade].contains(editor) {
+        if hasReviewerSettings {
           try await loadReviewer()
         } else {
           try await load()
@@ -189,8 +195,8 @@ struct EditorView: View {
     case .newClass, .newHomework: return "Create"
     case .editClass, .rubric, .rename: return "Save"
     case .reviewGrading: return reviewSaved ? "Review Grades" : "Grade and Review"
-    case .regrade: return groupAction ?? "Grade"
-    case .batchGrade: return "Grade"
+    case .regrade: return gradingTitle ?? "Grade"
+    case .batchGrade, .gradePending: return "Grade"
     case .source: return group && identifyGroups ? "Identify Groups" : "Import"
     case .importHomework: return "Import"
     case .export, .classReport: return "Export…"
@@ -274,6 +280,8 @@ extension EditorView {
     case .containers: containerFields
     case .batchGrade:
       batchFields
+    case .gradePending:
+      instructions
     case .regrade, .reviewGrading:
       Section {
         if let row = gradingRow {

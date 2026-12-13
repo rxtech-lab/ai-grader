@@ -22,6 +22,7 @@ enum Editor: String, Identifiable, Codable {
   case reviewGrading = "Review Grading"
   case regrade = "Grade / Regrade"
   case batchGrade = "Grade Selected Submissions"
+  case gradePending = "Grade All Pending"
   var id: Self { self }
   var symbol: String {
     switch self {
@@ -44,6 +45,7 @@ enum Editor: String, Identifiable, Codable {
     case .reviewGrading: return "checkmark.bubble"
     case .regrade: return "checkmark.seal"
     case .batchGrade: return "checklist"
+    case .gradePending: return "bolt"
     }
   }
 }

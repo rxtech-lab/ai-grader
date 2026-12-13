@@ -13,12 +13,13 @@ type preferences struct {
 	path string
 	mu   sync.Mutex
 	data struct {
-		Team         gradingTeam       `json:"gradingTeam"`
-		GradingAgent string            `json:"gradingAgent,omitempty"`
-		Model        string            `json:"model,omitempty"`
-		Concurrency  int               `json:"concurrency,omitempty"`
-		Sources      map[string]string `json:"sources,omitempty"` // Gradebook ID to submissions path.
-		References   map[string]string `json:"references,omitempty"`
+		Team          gradingTeam       `json:"gradingTeam"`
+		LastReviewers *gradingTeam      `json:"lastGradingReviewers,omitempty"`
+		GradingAgent  string            `json:"gradingAgent,omitempty"`
+		Model         string            `json:"model,omitempty"`
+		Concurrency   int               `json:"concurrency,omitempty"`
+		Sources       map[string]string `json:"sources,omitempty"` // Gradebook ID to submissions path.
+		References    map[string]string `json:"references,omitempty"`
 	}
 }
 
@@ -81,6 +82,20 @@ func (p *preferences) SetGrading(gradingAgent, model string, concurrency int, te
 	}
 	p.data.Team = team
 	p.data.GradingAgent, p.data.Model, p.data.Concurrency = gradingAgent, model, concurrency
+	p.save()
+}
+
+func (p *preferences) LastReviewers() *gradingTeam {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.data.LastReviewers
+}
+
+func (p *preferences) SetLastReviewers(team gradingTeam) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	team.Instructions = ""
+	p.data.LastReviewers = &team
 	p.save()
 }
 

@@ -39,7 +39,7 @@ extension EditorView {
   }
   func loadReviewer() async throws {
     let settings = try await json("/api/settings")
-    reviewers = ReviewPanel(settings: settings, required: editor == .reviewGrading)
+    reviewers = ReviewPanel(settings: settings, required: editor == .reviewGrading, useLastReviewers: true)
     reviewerLoaded = true
   }
   func load() async throws {
@@ -106,7 +106,7 @@ extension EditorView {
       finished = true
     case .regrade, .reviewGrading:
       finished = try await queueRegrade()
-    case .batchGrade:
+    case .batchGrade, .gradePending:
       try await queueBatch()
       finished = true
     case .source, .export, .classReport:
@@ -158,12 +158,14 @@ extension EditorView {
       method: editor == .newHomework ? "POST" : "PUT")
   }
   private func queueBatch() async throws {
-    guard !batchSelection.isEmpty else { throw GraderError("Choose a submission to grade.") }
+    let pending = editor == .gradePending
+    guard pending || !batchSelection.isEmpty else { throw GraderError("Choose a submission to grade.") }
     guard currentPath == model.activeRoute, let gradeGeneration,
       model.review.session?.generation == gradeGeneration else {
       throw GraderError("The submissions changed. Reopen the selection.")
     }
-    try await enqueue(batchSelection.sorted(), generation: gradeGeneration)
+    progress = "Queuing submissions…"
+    try await enqueue(batchSelection.sorted(), generation: gradeGeneration, skipCompleted: pending)
   }
   private func queueRegrade() async throws -> Bool {
     guard currentPath == model.activeRoute, let client = model.client, let gradingSubmission else {
@@ -186,11 +188,11 @@ extension EditorView {
     try await enqueue([index], generation: snapshot.generation)
     return true
   }
-  private func enqueue(_ indices: [Int], generation: Int) async throws {
+  private func enqueue(_ indices: [Int], generation: Int, skipCompleted: Bool = false) async throws {
     try await model.action(
       currentPath + "/grade",
       values: ["indices": indices, "regradeInstruction": draft, "homeworkGeneration": generation,
-        "gradingTeam": reviewers.payload, "reviewSaved": reviewSaved])
+        "gradingTeam": reviewers.payload, "reviewSaved": reviewSaved, "skipCompleted": skipCompleted])
   }
   private func prepareSource(path: String, reference: String) async throws -> Bool {
     var values: [String: Any] = ["path": path, "reference": reference]

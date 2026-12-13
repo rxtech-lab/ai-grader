@@ -90,6 +90,9 @@ func (s *Server) grade(r *http.Request, in struct {
 	}
 	sess.touch()
 	sess.mu.Unlock()
+	if added > 0 && in.Team != nil {
+		s.prefs.SetLastReviewers(*in.Team)
+	}
 	sess.pump()
 	return map[string]int{"queued": added}, nil
 }
