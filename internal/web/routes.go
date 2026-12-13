@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	"net/url"
 	"os"
 	"path/filepath"
 	"slices"
@@ -85,6 +84,7 @@ func (s *Server) routes(mux *http.ServeMux) {
 // --- settings ---
 
 type settingsDTO struct {
+	Team             gradingTeam              `json:"gradingTeam"`
 	GradingAgent     string                   `json:"gradingAgent"`
 	Model            string                   `json:"model"`
 	Concurrency      int                      `json:"concurrency"`
@@ -106,8 +106,8 @@ type settingsDTO struct {
 }
 
 func (s *Server) getSettings(*http.Request, none) (any, error) {
-	gradingAgent, model, concurrency := s.gradingSettingsAll()
-	out := settingsDTO{
+	gradingAgent, model, concurrency, team := s.gradingPlan()
+	out := settingsDTO{Team: team,
 		GradingAgent: gradingAgent,
 		Model:        model,
 		Concurrency:  concurrency,
@@ -146,26 +146,43 @@ func (s *Server) getSettings(*http.Request, none) (any, error) {
 }
 
 func (s *Server) putSettings(r *http.Request, in struct {
-	GradingAgent string `json:"gradingAgent"`
-	Model        string `json:"model"`
-	Concurrency  int    `json:"concurrency"`
+	Team         *gradingTeam `json:"gradingTeam"`
+	GradingAgent string       `json:"gradingAgent"`
+	Model        string       `json:"model"`
+	Concurrency  int          `json:"concurrency"`
 }) (any, error) {
 	if in.Concurrency < 1 || in.Concurrency > maxConcurrency {
 		return nil, fmt.Errorf("choose between 1 and %d parallel submissions", maxConcurrency)
 	}
 	selectedAgent := strings.TrimSpace(in.GradingAgent)
-	if selectedAgent != "" && selectedAgent != "codex" {
+	validate := func(selectedAgent string) (string, error) {
+		if selectedAgent == "" || selectedAgent == "codex" {
+			return selectedAgent, nil
+		}
 		id, ok := agent.ParseACPAgent(selectedAgent)
 		if !ok {
-			return nil, fmt.Errorf("unsupported grading agent %q", selectedAgent)
+			return "", fmt.Errorf("unsupported grading agent %q", selectedAgent)
 		}
 		if s.runtimes == nil || s.runtimes.ACP == nil {
-			return nil, errors.New("ACP clients are unavailable")
+			return "", errors.New("ACP clients are unavailable")
 		}
 		if _, err := s.runtimes.ACP.ResolveLaunch(id); err != nil {
+			return "", err
+		}
+		return agent.ACPAgentKey(id), nil
+	}
+	selectedAgent, err := validate(selectedAgent)
+	if err != nil {
+		return nil, err
+	}
+	if in.Team != nil && in.Team.Enabled {
+		in.Team.Reviewer, err = validate(strings.TrimSpace(in.Team.Reviewer))
+		if err != nil {
 			return nil, err
 		}
-		selectedAgent = agent.ACPAgentKey(id)
+		if in.Team.Reviewer == "" {
+			return nil, errors.New("choose a reviewer")
+		}
 	}
 	s.settingsMu.Lock()
 	if selectedAgent == "" {
@@ -175,6 +192,10 @@ func (s *Server) putSettings(r *http.Request, in struct {
 		}
 	}
 	s.gradingAgent, s.model, s.concurrency = selectedAgent, in.Model, in.Concurrency
+	if in.Team != nil {
+		s.team = *in.Team
+	}
+	s.prefs.SetGrading(selectedAgent, in.Model, in.Concurrency, s.team)
 	s.settingsMu.Unlock()
 	s.mu.Lock()
 	sessions := make([]*session, 0, len(s.sessions))
@@ -182,7 +203,7 @@ func (s *Server) putSettings(r *http.Request, in struct {
 		sessions = append(sessions, sess)
 	}
 	s.mu.Unlock()
-	s.prefs.SetGrading(selectedAgent, in.Model, in.Concurrency)
+
 	for _, sess := range sessions {
 		sess.pump()
 	}
@@ -195,13 +216,17 @@ func (s *Server) gradingSettings() (string, int) {
 }
 
 func (s *Server) gradingSettingsAll() (string, string, int) {
+	a, m, n, _ := s.gradingPlan()
+	return a, m, n
+}
+func (s *Server) gradingPlan() (string, string, int, gradingTeam) {
 	s.settingsMu.Lock()
 	defer s.settingsMu.Unlock()
 	selected := s.gradingAgent
 	if selected == "" {
 		selected = "codex"
 	}
-	return selected, s.model, s.concurrency
+	return selected, s.model, s.concurrency, s.team
 }
 
 func (s *Server) getModels(r *http.Request, _ none) (any, error) {
@@ -763,38 +788,4 @@ func (s *Server) refreshStudentSessions(ctx context.Context, classID int64) {
 			sess.refreshRecords(ctx)
 		}
 	}
-}
-
-func (s *Server) recycleBin(r *http.Request, _ none) (any, error) {
-	return s.db.RecycleBin(r.Context())
-}
-
-func (s *Server) restoreRecycledItem(r *http.Request, in struct {
-	Kind string `json:"kind"`
-	ID   string `json:"id"`
-}) (any, error) {
-	if err := s.db.Restore(r.Context(), in.Kind, in.ID); err != nil {
-		return nil, err
-	}
-	if in.Kind == "enrollment" || in.Kind == "student" || in.Kind == "submission" || in.Kind == "annotation" {
-		s.refreshStudentSessions(r.Context(), 0)
-	}
-	return nil, nil
-}
-
-func (s *Server) beginDelete(r *http.Request, in struct {
-	Path string `json:"path"`
-}) (any, error) {
-	target, err := url.PathUnescape(in.Path)
-	if err != nil || len(target) > 2048 || !strings.HasPrefix(target, "/api/") {
-		return nil, errors.New("invalid deletion target")
-	}
-	return map[string]string{"confirmation": s.deletions.Begin(target)}, nil
-}
-
-func (s *Server) confirmDelete(r *http.Request) error {
-	if !s.deletions.Consume(r.Header.Get("X-Grader-Delete-Token"), r.URL.Path) {
-		return httpError(http.StatusPreconditionRequired, "confirm the deletion again before moving this item to the recycle bin")
-	}
-	return nil
 }

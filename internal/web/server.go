@@ -67,6 +67,7 @@ type Server struct {
 	deletions confirmation.Deletions
 
 	settingsMu   sync.Mutex // Leaf lock for grading settings.
+	team         gradingTeam
 	gradingAgent string
 	model        string
 	concurrency  int
@@ -83,6 +84,7 @@ func New(ctx context.Context, opts Options) *Server {
 		runCode: opts.RunCode, ui: opts.UI, model: opts.Model, sessions: map[string]*session{}}
 	s.prefs = loadPreferences(opts.Workspace)
 	s.sources = opts.Sources
+	s.team = s.prefs.data.Team
 	s.gradingAgent = s.prefs.GradingAgent()
 	s.concurrency = opts.Concurrency
 	if s.concurrency <= 0 {

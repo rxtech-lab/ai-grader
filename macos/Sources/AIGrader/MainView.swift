@@ -81,6 +81,7 @@ struct MainView: View {
   @State var enrollmentRemoval: EnrollmentRemoval?
   @State var submissionRemoval: SubmissionRemoval?
   @State var stopGradingTarget: GradingControlTarget?
+  @State var showGradingTeam = false
   @State var showGroupQuestions = false
   @State var groupQuestionStart: String?
   @State var renamingGroup: GroupRename?
@@ -148,6 +149,18 @@ struct MainView: View {
     }
     .sheet(item: $renamingGroup) { target in
       RenameGroupSheet(model: model, target: target)
+    }
+    .sheet(isPresented: $showGradingTeam) {
+      NavigationStack {
+        AgentSettings(model: model, teamOnly: true)
+          .navigationTitle("Grading Team")
+          .toolbar {
+            ToolbarItem(placement: .cancellationAction) {
+              Button("Close") { showGradingTeam = false }
+            }
+          }
+      }
+      .sheetFrame(width: 570, height: 640)
     }
     .sheet(isPresented: $showGroupQuestions) {
       GroupQuestionSheet(model: model, start: groupQuestionStart)

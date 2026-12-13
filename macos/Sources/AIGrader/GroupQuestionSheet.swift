@@ -55,12 +55,9 @@ struct GroupQuestionSheet: View {
             Label(question.identifying ? "Identify group members" : "Instructor clarification",
               systemImage: "questionmark.bubble.fill")
           }
-          if let roster = model.review.session?.groupRoster, !roster.isEmpty {
-            rosterSearch(roster, question: question)
-          }
           Section {
             answerFields(question, draft: Binding(
-              get: { answers[question.id] ?? Draft(custom: !question.multiSelect) },
+              get: { answers[question.id] ?? Draft() },
               set: { answers[question.id] = $0 }))
           } header: {
             Text(question.options.isEmpty ? "Your answer"
@@ -69,6 +66,9 @@ struct GroupQuestionSheet: View {
             Text(question.liveID == nil
               ? "The answer will be used to review this submission again."
               : "Grading will continue with your answer.")
+          }
+          if let roster = model.review.session?.groupRoster, !roster.isEmpty {
+            rosterSearch(roster, question: question)
           }
           if !failure.isEmpty { Section { FormError(message: failure) } }
         }
@@ -83,7 +83,7 @@ struct GroupQuestionSheet: View {
         }
       }
     }
-    .sheetFrame(width: 560, height: 580)
+    .sheetFrame(width: 620, height: 640)
     .disabled(sending)
     .interactiveDismissDisabled(sending)
     .overlay { if sending { StatusOverlay(text: "Sending answer…") } }
@@ -113,19 +113,18 @@ struct GroupQuestionSheet: View {
               }
             }))
             .toggleStyle(.checkbox)
+            .fixedSize(horizontal: false, vertical: true)
         }
         Toggle("Other", isOn: draft.custom).toggleStyle(.checkbox)
       } else {
-        Picker("Answer", selection: Binding(
-          get: { draft.wrappedValue.custom ? "" : draft.wrappedValue.choices.first ?? "" },
-          set: { value in
-            draft.wrappedValue.custom = value.isEmpty
-            draft.wrappedValue.choices = value.isEmpty ? [] : [value]
-          })) {
-          ForEach(question.options, id: \.self) { Text($0).tag($0) }
-          Text("Other").tag("")
+        ForEach(question.options, id: \.self) { option in
+          choice(option, selected: draft.wrappedValue.choices.contains(option)) {
+            draft.wrappedValue = Draft(choices: [option], text: draft.wrappedValue.text)
+          }
         }
-        .labelsHidden().pickerStyle(.radioGroup)
+        choice("Other", selected: draft.wrappedValue.custom) {
+          draft.wrappedValue = Draft(custom: true, text: draft.wrappedValue.text)
+        }
       }
     }
     if question.options.isEmpty || draft.wrappedValue.custom {
@@ -133,6 +132,21 @@ struct GroupQuestionSheet: View {
         prompt: Text("Type your answer"), axis: .vertical)
         .labelsHidden().lineLimit(3...9)
     }
+  }
+
+  private func choice(_ label: String, selected: Bool, action: @escaping () -> Void) -> some View {
+    Button(action: action) {
+      HStack(alignment: .firstTextBaseline, spacing: 9) {
+        Image(systemName: selected ? "largecircle.fill.circle" : "circle")
+          .foregroundStyle(selected ? Color.accentColor : Color.secondary)
+          .accessibilityHidden(true)
+        Text(label).fixedSize(horizontal: false, vertical: true)
+      }
+      .frame(maxWidth: .infinity, alignment: .leading)
+      .contentShape(Rectangle())
+    }
+    .buttonStyle(.plain)
+    .accessibilityAddTraits(selected ? .isSelected : [])
   }
 
   private func rosterSearch(_ roster: [RosterIdentity], question: GroupQuestion) -> some View {

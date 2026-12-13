@@ -136,7 +136,7 @@ func (sess *session) alreadyGraded(i int) bool {
 
 // pump starts queued hand-ins up to the configured concurrency.
 func (sess *session) pump() {
-	model, limit := sess.srv.gradingSettings()
+	primary, model, limit, team := sess.srv.gradingPlan()
 	sess.mu.Lock()
 	defer sess.mu.Unlock()
 	for !sess.closed && !sess.gradingPaused && sess.running < limit && len(sess.pending) > 0 {
@@ -186,12 +186,12 @@ func (sess *session) pump() {
 			}
 		}
 		sess.srv.workers.Add(1)
-		go sess.run(ctx, queued, j, req, sess.class.ID, sess.generation)
+		go sess.run(ctx, queued, j, req, primary, team, sess.class.ID, sess.generation)
 	}
 	sess.touch()
 }
 
-func (sess *session) run(ctx context.Context, queued queuedGrade, j *job, req agent.Request, classID int64, generation uint64) {
+func (sess *session) run(ctx context.Context, queued queuedGrade, j *job, req agent.Request, primary string, team gradingTeam, classID int64, generation uint64) {
 	defer sess.srv.workers.Done()
 	defer close(j.done)
 	if j.attempt != nil {
@@ -208,14 +208,15 @@ func (sess *session) run(ctx context.Context, queued queuedGrade, j *job, req ag
 		sess.mu.Unlock()
 	}
 	req.Events = func(e agent.Event) error {
-		// Group scores are provisional until membership is resolved atomically.
-		if e.Kind == agent.EventGrade && !req.Homework.GroupWork {
+		// Reviewed scores and group scores must be committed atomically.
+		streamSave := !req.Homework.GroupWork && !team.Enabled
+		if e.Kind == agent.EventGrade && streamSave {
 			if err := db.SaveQuestionGrade(ctx, req.Homework, req.Submission.Student, e.Grade, req.Submission.Files()...); err != nil {
 				return err
 			}
 		}
 		update(func() { applyEvent(j, req.Homework, "", e) })
-		if e.Kind == agent.EventGrade && !req.Homework.GroupWork {
+		if e.Kind == agent.EventGrade && streamSave {
 			sess.refreshRecords(ctx)
 		}
 		return nil
@@ -238,7 +239,13 @@ func (sess *session) run(ctx context.Context, queued queuedGrade, j *job, req ag
 		req.Submission.ContentIDs = nil
 	}
 	if err == nil {
-		result, err = sess.srv.gradingProvider().Grade(ctx, req, progress)
+		result, err = sess.srv.gradeWithTeam(ctx, req, primary, team, progress, func() {
+			update(func() {
+				j.grades = map[int]grader.Grade{}
+				j.drawings = map[int]grader.PDFAnnotations{}
+				j.question = nil
+			})
+		})
 	}
 	if err == nil {
 		err = ctx.Err()

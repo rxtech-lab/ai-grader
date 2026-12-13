@@ -3,6 +3,12 @@ import SwiftUI
 
 struct AgentSettings: View {
   @ObservedObject var model: Workspace
+  var teamOnly = false
+  @State private var instructions = ""
+  @State private var reviewEnabled = false
+  @State private var reviewer = "codex"
+  @State private var reviewerModel = ""
+  @State private var reviewerInstructions = ""
   @State private var gradingAgent = "codex"
   @State private var modelName = ""
   @State private var concurrency = 3
@@ -18,7 +24,7 @@ struct AgentSettings: View {
   @State private var state = Activity()
 
   private var api: SettingsAPI { SettingsAPI(model: model) }
-  private var models: [ModelOption] { model.modelCatalog[gradingAgent] ?? [] }
+
   private var featuredAndInstalled: [ACPClientInfo] {
     acpClients.filter { $0.firstClass || $0.installed }
   }
@@ -34,14 +40,16 @@ struct AgentSettings: View {
   var body: some View {
     Form {
       gradingSection
-      runtimesSection
-      acpClientsSection
+      if !teamOnly {
+        runtimesSection
+        acpClientsSection
+      }
     }
     .formStyle(.grouped)
     .activity($state)
     .task { await loadAll(refresh: false) }
-    .onChange(of: gradingAgent) { _, _ in
-      Task { await loadModels() }
+    .task(id: [gradingAgent, reviewEnabled ? reviewer : ""]) {
+      if loaded { await loadModels() }
     }
     .sheet(isPresented: $showingRegistry) {
       ACPRegistrySheet(
@@ -85,24 +93,45 @@ struct AgentSettings: View {
     }
   }
 
-  private var gradingSection: some View {
+  @ViewBuilder
+  private func roleFields(agent: Binding<String>, selection: Binding<String>, guidance: Binding<String>) -> some View {
+    let key = agent.wrappedValue
+    let models = model.modelCatalog[key] ?? []
+    Picker("Agent", selection: Binding(get: { key }, set: {
+      if $0 != key { selection.wrappedValue = "" }
+      agent.wrappedValue = $0
+    })) {
+      ForEach(gradingAgentOptions, id: \.0) { Text($0.1).tag($0.0) }
+      if !gradingAgentOptions.contains(where: { $0.0 == key }) {
+        Text(key + " (unavailable)").tag(key)
+      }
+    }
+    Picker("Model", selection: selection) {
+      Text("Agent default").tag("")
+      ForEach(models) { Text($0.label).tag($0.id) }
+      if !selection.wrappedValue.isEmpty && !models.contains(where: { $0.id == selection.wrappedValue }) {
+        Text(selection.wrappedValue).tag(selection.wrappedValue)
+      }
+    }
+    TextField("Instructions", text: guidance, prompt: Text("Optional instructions for this role"), axis: .vertical)
+      .lineLimit(2...6)
+  }
+
+  @ViewBuilder private var gradingSection: some View {
+    Section("Main Grader") {
+      roleFields(agent: $gradingAgent, selection: $modelName, guidance: $instructions)
+    }
     Section {
-      Picker("Grading agent", selection: $gradingAgent) {
-        ForEach(gradingAgentOptions, id: \.0) { option in
-          Text(option.1).tag(option.0)
-        }
-        if !gradingAgentOptions.contains(where: { $0.0 == gradingAgent }) {
-          Text(gradingAgent).tag(gradingAgent)
-        }
+      Toggle("Review before saving", isOn: $reviewEnabled)
+      if reviewEnabled {
+        roleFields(agent: $reviewer, selection: $reviewerModel, guidance: $reviewerInstructions)
       }
-      Picker("Grading model", selection: $modelName) {
-        Text("Agent default").tag("")
-        if !models.isEmpty { Divider() }
-        ForEach(models) { Text($0.label).tag($0.id) }
-        if !modelName.isEmpty && !models.contains(where: { $0.id == modelName }) {
-          Text(modelName).tag(modelName)
-        }
-      }
+    } header: {
+      Text("Reviewer")
+    } footer: {
+      Text("The reviewer checks the submission, draft grades and instructor replies before saving final grades.")
+    }
+    Section {
       Stepper(value: $concurrency, in: 1...16) {
         LabeledContent("Parallel submissions", value: "\(concurrency)")
       }
@@ -117,7 +146,7 @@ struct AgentSettings: View {
           }
         }
         HStack {
-          Text("Choose Codex or an installed ACP client such as Google Antigravity.")
+          Text("Applies to new grading jobs across this workspace.")
           Spacer()
           Button("Save") { saveGrading() }
             .primaryButtonStyle()
@@ -289,9 +318,17 @@ private extension AgentSettings {
       gradingAgent = payload["gradingAgent"] as? String ?? "codex"
       modelName = payload["model"] as? String ?? ""
       concurrency = payload["concurrency"] as? Int ?? 3
+      if let team = payload["gradingTeam"] as? [String: Any] {
+        instructions = team["instructions"] as? String ?? ""
+        reviewEnabled = team["enabled"] as? Bool ?? false
+        if let key = team["reviewer"] as? String, !key.isEmpty { reviewer = key }
+        reviewerModel = team["reviewerModel"] as? String ?? ""
+        reviewerInstructions = team["reviewerInstructions"] as? String ?? ""
+      }
       loaded = true
     }
     await model.refreshAgentCatalog()
+    if teamOnly { await loadModels(); return }
     let query = refresh ? "?refresh=1" : ""
     if let list: [AgentRuntimeInfo] = try? await api.decode("/api/agents/runtimes" + query) {
       runtimes = list
@@ -307,6 +344,9 @@ private extension AgentSettings {
     catalogError = ""
     do {
       try await model.loadModels(gradingAgent, reload: reload)
+      if reviewEnabled && reviewer != gradingAgent {
+        try await model.loadModels(reviewer, reload: reload)
+      }
     } catch {
       catalogError = error.localizedDescription
     }
@@ -316,7 +356,10 @@ private extension AgentSettings {
     run($state, "Saving agent settings…", done: "Agent settings saved") {
       try await model.action(
         "/api/settings",
-        values: ["gradingAgent": gradingAgent, "model": modelName, "concurrency": concurrency],
+        values: ["gradingAgent": gradingAgent, "model": modelName, "concurrency": concurrency,
+          "gradingTeam": ["instructions": instructions, "enabled": reviewEnabled,
+            "reviewer": reviewer, "reviewerModel": reviewerModel,
+            "reviewerInstructions": reviewerInstructions] as [String: Any]],
         method: "PUT")
       await model.refreshAgentCatalog()
     }

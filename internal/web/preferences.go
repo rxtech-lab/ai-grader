@@ -13,6 +13,7 @@ type preferences struct {
 	path string
 	mu   sync.Mutex
 	data struct {
+		Team         gradingTeam       `json:"gradingTeam"`
 		GradingAgent string            `json:"gradingAgent,omitempty"`
 		Model        string            `json:"model,omitempty"`
 		Concurrency  int               `json:"concurrency,omitempty"`
@@ -72,12 +73,13 @@ func (p *preferences) Concurrency() int {
 	return p.data.Concurrency
 }
 
-func (p *preferences) SetGrading(gradingAgent, model string, concurrency int) {
+func (p *preferences) SetGrading(gradingAgent, model string, concurrency int, team gradingTeam) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if gradingAgent == "" {
 		gradingAgent = "codex"
 	}
+	p.data.Team = team
 	p.data.GradingAgent, p.data.Model, p.data.Concurrency = gradingAgent, model, concurrency
 	p.save()
 }

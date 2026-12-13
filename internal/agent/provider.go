@@ -28,7 +28,9 @@ type Request struct {
 	GroupReference     string           // Optional instructor-selected file or HTTPS URL.
 	GroupMembers       []grader.Student // Previously identified members of this hand-in, if known.
 	IdentifyOnly       bool             // Identify members without grading or running tools.
-	RegradeInstruction string           // Optional instructor guidance for this run.
+	RoleInstructions   string
+	ReviewContext      string
+	RegradeInstruction string // Optional instructor guidance for this run.
 	// AskInstructor waits for a reply while this grading conversation stays open.
 	AskInstructor func(context.Context, InstructorQuestion) (string, error)
 	// Events optionally receives streamed agent output and per-question grades

@@ -45,8 +45,35 @@ func TestAnswerGradingQuestionContinuesActiveJob(t *testing.T) {
 	}
 	const issue = "Does the appendix count?"
 	var calls atomic.Int32
+	var phase atomic.Int32
 	provider := askingGrader(func(ctx context.Context, req agent.Request) (grader.Result, error) {
 		calls.Add(1)
+		if phase.Load() > 0 {
+			draft := grader.Grade{Index: 0, Score: 0, Feedback: "draft deduction"}
+			if err := req.Events(agent.Event{Kind: agent.EventGrade, Grade: draft}); err != nil {
+				return grader.Result{}, err
+			}
+			if req.ReviewContext == "" {
+				if req.Model != "main" || req.RoleInstructions != "check evidence" {
+					return grader.Result{}, fmt.Errorf("wrong primary")
+				}
+				if _, err := req.AskInstructor(ctx, agent.InstructorQuestion{Unresolved: issue}); err != nil {
+					return grader.Result{}, err
+				}
+				return grader.Result{Grades: []grader.Grade{draft}, Usage: grader.Usage{InputTokens: 4}}, nil
+			}
+			if req.Model != "second" || req.RoleInstructions != "audit" || !strings.Contains(req.ReviewContext, "draft deduction") || !strings.Contains(req.ReviewContext, "Only page two") {
+				return grader.Result{}, fmt.Errorf("invalid handoff")
+			}
+			switch phase.Load() {
+			case 1:
+				return grader.Result{}, fmt.Errorf("review failed")
+			case 2:
+				_, err := req.AskInstructor(ctx, agent.InstructorQuestion{Unresolved: "Review?"})
+				return grader.Result{}, err
+			}
+			return grader.Result{Grades: []grader.Grade{{Index: 0, Score: 0.5, Feedback: "reviewed"}}, Usage: grader.Usage{Model: "second", InputTokens: 3}}, nil
+		}
 		if err := req.Events(agent.Event{Kind: agent.EventQuestion, Grade: grader.Grade{Index: 0}}); err != nil {
 			return grader.Result{}, err
 		}
@@ -132,5 +159,37 @@ func TestAnswerGradingQuestionContinuesActiveJob(t *testing.T) {
 	request("POST", "/answer-group-question", reply, nil, 409)
 	if stopped.Jobs[0].Issue != "" || stopped.Jobs[0].QuestionID != 0 || !stopped.Records[0].Complete {
 		t.Fatalf("cancel did not clear the question or preserve the saved grade: %+v", stopped)
+	}
+
+	team := gradingTeam{Enabled: true, Reviewer: "codex", Instructions: "check evidence", ReviewerInstructions: "audit", ReviewerModel: "second"}
+	settings := map[string]any{"gradingAgent": "codex", "model": "main", "concurrency": 1, "gradingTeam": team}
+	raw, _ := json.Marshal(settings)
+	resp := httptest.NewRecorder()
+	put := httptest.NewRequest("PUT", "http://127.0.0.1/api/settings", bytes.NewReader(raw))
+	put.Header.Set("Content-Type", "application/json")
+	handler.ServeHTTP(resp, put)
+	if resp.Code != 200 || loadPreferences(root).data.Team != team {
+		t.Fatalf("settings: %s", resp.Body)
+	}
+	for n := int32(1); n <= 3; n++ {
+		phase.Store(n)
+		request("POST", "/grade", map[string]any{}, nil, 200)
+		pending := wait(func(j jobDTO) bool { return j.QuestionID != 0 })
+		reply["questionId"] = pending.Jobs[0].QuestionID
+		request("POST", "/answer-group-question", reply, nil, 200)
+		status := jobError
+		if n == 2 {
+			wait(func(j jobDTO) bool { return j.Issue == "Review?" })
+			request("POST", "/cancel", map[string]any{}, nil, 200)
+			status = jobCanceled
+		}
+		if n == 3 {
+			status = jobDone
+		}
+		snap := wait(func(j jobDTO) bool { return j.Status == status })
+		record := snap.Records[0]
+		if n < 3 && record.Raw != 1 || n == 3 && (record.Raw != 0.5 || record.Usage.InputTokens != 7) {
+			t.Fatalf("phase %d: %+v", n, record)
+		}
 	}
 }
