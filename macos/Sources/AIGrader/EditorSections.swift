@@ -383,17 +383,24 @@ extension EditorView {
     instructions
   }
 
-  var instructions: some View {
-    Section {
-      TextField(
-        "Grading instructions (optional)", text: $draft,
-        prompt: Text("e.g. Be lenient with notation in question 2"), axis: .vertical
-      )
-      .lineLimit(3...8)
-    } header: {
-      Text("Instructions")
-    } footer: {
-      Text("Extra guidance for the grading agent on this run.")
+  @ViewBuilder var instructions: some View {
+    if !reviewSaved {
+      Section("Main Grader") {
+        TextField("Grading instructions", text: $draft,
+          prompt: Text("Optional guidance for this run"), axis: .vertical)
+          .lineLimit(2...8)
+      }
+    }
+    if reviewerLoaded {
+      ReviewerSection(model: model, panel: $reviewers, required: editor == .reviewGrading, saved: reviewSaved)
+    } else {
+      Section("Reviewers") {
+        if error.isEmpty {
+          ProgressView().controlSize(.small)
+        } else {
+          Button("Reload Reviewer Settings") { work { try await loadReviewer() } }
+        }
+      }
     }
   }
 }

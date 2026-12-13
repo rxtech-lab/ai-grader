@@ -121,7 +121,8 @@ struct GradesView: View {
           } else {
             ScoreSummary(
               scores: scores, questionCount: snap.homework.questions.count, scaled: displayTotal != nil,
-              complete: record?.complete == true, grading: live != nil, individual: snap.homework.groupWork == true,
+              complete: record?.complete == true, grading: live != nil, reviewing: job?.reviewing == true,
+              individual: snap.homework.groupWork == true,
               editDisplayTotal: {
                 displayScale = DisplayScaleSelection(
                   id: displayKey, name: snap.homework.name, original: snap.homework.totalPoints, custom: displayTotal)
@@ -352,6 +353,7 @@ private struct ScoreSummary: View {
   let scaled: Bool
   let complete: Bool
   let grading: Bool
+  let reviewing: Bool
   let individual: Bool
   let editDisplayTotal: () -> Void
   var body: some View {
@@ -387,7 +389,7 @@ private struct ScoreSummary: View {
         Text(awaiting ? "Awaiting individual scores" : details)
           .font(.caption).foregroundStyle(.secondary)
         if grading {
-          Chip(text: "Grading…", tint: .accentColor)
+          Chip(text: reviewing ? "Reviewing…" : "Grading…", tint: .accentColor)
         } else if complete {
           Chip(text: "Complete", tint: .green)
         } else if !scores.byQuestion.isEmpty {

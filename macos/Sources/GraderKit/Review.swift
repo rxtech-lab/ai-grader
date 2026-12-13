@@ -94,12 +94,15 @@ package struct LogLine: Decodable {
 package struct Job: Decodable {
   package var issue: String?
   package var questionId: UInt64?
+  package var questionOptions: [String]?
+  package var multiSelect: Bool?
   package let index: Int
   package let status: String
   package let error: String?
   package let grades: [Grade]?
   package let log: [LogLine]?
   package let drawings: [String: [Mark]]?
+  package var reviewing: Bool?
   package var identifyOnly: Bool?
   package var question: Int?
   package var startedAt: Double?

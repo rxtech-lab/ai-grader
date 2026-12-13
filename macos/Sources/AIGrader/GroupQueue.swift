@@ -106,7 +106,7 @@ struct GroupLabel: View {
   private func subtitle(graded: Int) -> String {
     if let status = job?.identificationStatus { return status }
     if job?.status == "queued" { return "Queued" }
-    if job?.active == true { return "Grading…" }
+    if job?.active == true { return job?.reviewing == true ? "Reviewing…" : "Grading…" }
     if team.unresolved { return group.file }
     let count = team.rows.count
     let label = count == 1 ? "1 member" : "\(count) members"

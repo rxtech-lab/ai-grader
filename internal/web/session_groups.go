@@ -235,12 +235,14 @@ func (sess *session) saveIdentification(ctx context.Context, req agent.Request, 
 }
 
 type instructorQuestion struct {
-	id     uint64
-	answer chan string
+	options     []string
+	multiSelect bool
+	id          uint64
+	answer      chan string
 }
 
-func (sess *session) waitForInstructor(ctx context.Context, j *job, issue string) (string, error) {
-	issue = strings.TrimSpace(issue)
+func (sess *session) waitForInstructor(ctx context.Context, j *job, question agent.InstructorQuestion) (string, error) {
+	issue := strings.TrimSpace(question.Unresolved)
 	if issue == "" || len(issue) > 8000 {
 		return "", errors.New("the agent did not provide a short clarification question")
 	}
@@ -254,7 +256,7 @@ func (sess *session) waitForInstructor(ctx context.Context, j *job, issue string
 		return "", errors.New("an instructor question is already pending")
 	}
 	j.rev++
-	pending := &instructorQuestion{id: j.rev, answer: make(chan string, 1)}
+	pending := &instructorQuestion{id: j.rev, options: question.Options, multiSelect: question.MultiSelect, answer: make(chan string, 1)}
 	j.instructor, j.issue = pending, issue
 	applyEvent(j, sess.hw, "Waiting for instructor: "+issue, agent.Event{})
 	sess.notify()

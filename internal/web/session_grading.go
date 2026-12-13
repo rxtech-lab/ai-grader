@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"net/http"
 	"slices"
 	"strings"
@@ -16,10 +17,12 @@ import (
 )
 
 func (s *Server) grade(r *http.Request, in struct {
-	Indices            []int   `json:"indices"`
-	SkipCompleted      bool    `json:"skipCompleted"`
-	RegradeInstruction string  `json:"regradeInstruction"`
-	HomeworkGeneration *uint64 `json:"homeworkGeneration"`
+	Team               *gradingTeam `json:"gradingTeam"`
+	ReviewSaved        bool         `json:"reviewSaved"`
+	Indices            []int        `json:"indices"`
+	SkipCompleted      bool         `json:"skipCompleted"`
+	RegradeInstruction string       `json:"regradeInstruction"`
+	HomeworkGeneration *uint64      `json:"homeworkGeneration"`
 }) (any, error) {
 	if s.sandboxes != nil {
 		if err := s.sandboxes.Admission(); err != nil {
@@ -28,6 +31,12 @@ func (s *Server) grade(r *http.Request, in struct {
 	}
 	sess, err := s.session(r)
 	if err != nil {
+		return nil, err
+	}
+	if in.ReviewSaved && (in.Team == nil || !in.Team.Enabled || len(in.Indices) != 1) {
+		return nil, errors.New("select one graded submission and a reviewer")
+	}
+	if err := s.validateReviewers(in.Team); err != nil {
 		return nil, err
 	}
 	sess.op.Lock()
@@ -46,6 +55,10 @@ func (s *Server) grade(r *http.Request, in struct {
 		return nil, httpError(http.StatusPreconditionRequired, "confirm the submissions before grading")
 	}
 	indices := in.Indices
+	if in.ReviewSaved && (indices[0] < 0 || indices[0] >= len(sess.queue) || !sess.alreadyGraded(indices[0])) {
+		sess.mu.Unlock()
+		return nil, httpError(http.StatusConflict, "the saved grades changed; reopen the grading sheet")
+	}
 	if len(indices) == 0 {
 		for i := range sess.queue {
 			indices = append(indices, i)
@@ -69,10 +82,10 @@ func (s *Server) grade(r *http.Request, in struct {
 		}
 		// Resolve distinct reports before any of them can score the same team.
 		preflight := sess.hw.GroupWork && len(sess.queue) > 1 && len(sess.groupMembers(sess.queue[i].GroupKey())) == 0
-		j.issue, j.retry = "", nil
+		j.issue, j.retry, j.reviewing = "", nil, in.ReviewSaved
 		j.status, j.err, j.identifyOnly = jobQueued, "", preflight
 		j.rev++
-		sess.pending = append(sess.pending, queuedGrade{index: i, gradeAfter: preflight, regradeInstruction: instruction, skipCompleted: in.SkipCompleted})
+		sess.pending = append(sess.pending, queuedGrade{team: in.Team, reviewSaved: in.ReviewSaved, index: i, gradeAfter: preflight, regradeInstruction: instruction, skipCompleted: in.SkipCompleted})
 		added++
 	}
 	sess.touch()
@@ -135,7 +148,7 @@ func (sess *session) alreadyGraded(i int) bool {
 
 // pump starts queued hand-ins up to the configured concurrency.
 func (sess *session) pump() {
-	model, limit := sess.srv.gradingSettings()
+	primary, model, limit, defaults := sess.srv.gradingPlan()
 	sess.mu.Lock()
 	defer sess.mu.Unlock()
 	for !sess.closed && !sess.gradingPaused && sess.running < limit && len(sess.pending) > 0 {
@@ -143,6 +156,11 @@ func (sess *session) pump() {
 			break
 		}
 		queued := sess.pending[0]
+		team := defaults
+		if queued.team != nil {
+			team = *queued.team
+			team.Instructions = defaults.Instructions
+		}
 		i := queued.index
 		ctx, cancel := context.WithCancel(sess.srv.ctx)
 		var attempt *runner.Handle
@@ -173,7 +191,7 @@ func (sess *session) pump() {
 		}
 		sess.pending[0] = queuedGrade{}
 		sess.pending = sess.pending[1:]
-		j := &job{identifyOnly: identifyOnly, attempt: attempt, done: make(chan struct{}), status: jobGrading, cancel: cancel, startedAt: time.Now().UnixMilli(), grades: map[int]grader.Grade{}, drawings: map[int]grader.PDFAnnotations{}, rev: sess.jobs[i].rev + 1}
+		j := &job{reviewing: queued.reviewSaved, identifyOnly: identifyOnly, attempt: attempt, done: make(chan struct{}), status: jobGrading, cancel: cancel, startedAt: time.Now().UnixMilli(), grades: map[int]grader.Grade{}, drawings: map[int]grader.PDFAnnotations{}, rev: sess.jobs[i].rev + 1}
 		sess.jobs[i] = j
 		sess.running++
 		req := agent.Request{IdentifyOnly: identifyOnly, Homework: sess.hw, Submission: sess.queue[i], Model: model, RegradeInstruction: queued.regradeInstruction}
@@ -184,13 +202,17 @@ func (sess *session) pump() {
 				req.GroupMembers = sess.groupMembers(req.Submission.GroupKey())
 			}
 		}
+		var saved *grader.Result
+		if queued.reviewSaved {
+			saved = sess.savedAssessment(i)
+		}
 		sess.srv.workers.Add(1)
-		go sess.run(ctx, queued, j, req, sess.class.ID, sess.generation)
+		go sess.run(ctx, queued, j, req, primary, team, saved, sess.class.ID, sess.generation)
 	}
 	sess.touch()
 }
 
-func (sess *session) run(ctx context.Context, queued queuedGrade, j *job, req agent.Request, classID int64, generation uint64) {
+func (sess *session) run(ctx context.Context, queued queuedGrade, j *job, req agent.Request, primary string, team gradingTeam, saved *grader.Result, classID int64, generation uint64) {
 	defer sess.srv.workers.Done()
 	defer close(j.done)
 	if j.attempt != nil {
@@ -207,20 +229,21 @@ func (sess *session) run(ctx context.Context, queued queuedGrade, j *job, req ag
 		sess.mu.Unlock()
 	}
 	req.Events = func(e agent.Event) error {
-		// Group scores are provisional until membership is resolved atomically.
-		if e.Kind == agent.EventGrade && !req.Homework.GroupWork {
+		// Reviewed scores and group scores must be committed atomically.
+		streamSave := !req.Homework.GroupWork && !team.Enabled
+		if e.Kind == agent.EventGrade && streamSave {
 			if err := db.SaveQuestionGrade(ctx, req.Homework, req.Submission.Student, e.Grade, req.Submission.Files()...); err != nil {
 				return err
 			}
 		}
 		update(func() { applyEvent(j, req.Homework, "", e) })
-		if e.Kind == agent.EventGrade && !req.Homework.GroupWork {
+		if e.Kind == agent.EventGrade && streamSave {
 			sess.refreshRecords(ctx)
 		}
 		return nil
 	}
 	progress := func(text string) { update(func() { applyEvent(j, req.Homework, text, agent.Event{}) }) }
-	req.AskInstructor = func(ctx context.Context, issue string) (string, error) {
+	req.AskInstructor = func(ctx context.Context, issue agent.InstructorQuestion) (string, error) {
 		return sess.waitForInstructor(ctx, j, issue)
 	}
 	var result grader.Result
@@ -236,8 +259,18 @@ func (sess *session) run(ctx context.Context, queued queuedGrade, j *job, req ag
 		req.Submission.AdditionalPaths = input.DistinctGroupFiles(savedSub.Files(), savedSub.ContentIDs)[1:]
 		req.Submission.ContentIDs = nil
 	}
+	if err == nil && queued.reviewSaved && saved == nil {
+		err = errors.New("saved grades unavailable; reopen the grading sheet")
+	}
 	if err == nil {
-		result, err = sess.srv.gradingProvider().Grade(ctx, req, progress)
+		result, err = sess.srv.gradeWithTeam(ctx, req, primary, team, saved, progress, func() {
+			update(func() {
+				j.reviewing = true
+				j.grades = map[int]grader.Grade{}
+				j.drawings = map[int]grader.PDFAnnotations{}
+				j.question = nil
+			})
+		})
 	}
 	if err == nil {
 		err = ctx.Err()
@@ -457,4 +490,29 @@ func (s *Server) cancel(r *http.Request, in struct {
 	}
 	sess.touch()
 	return nil, nil
+}
+
+func (sess *session) jobView(i int) jobDTO {
+	j := sess.jobs[i]
+	// Copy mutable state; the snapshot is encoded after mu is released.
+	out := jobDTO{Reviewing: j.reviewing, Index: i, Issue: j.issue, IdentifyOnly: j.identifyOnly, Status: j.status, Error: j.err, Log: append([]logLine{}, j.log...), Drawings: maps.Clone(j.drawings),
+		StartedAt: j.startedAt, FinishedAt: j.finishedAt, Grades: []grader.Grade{}}
+	if j.instructor != nil {
+		out.QuestionID = j.instructor.id
+		out.QuestionOptions = j.instructor.options
+		out.MultiSelect = j.instructor.multiSelect
+	}
+	if j.attempt != nil {
+		out.AttemptID = j.attempt.ID
+	}
+	if j.question != nil {
+		q := *j.question
+		out.Question = &q
+	}
+	for q := range sess.hw.Questions {
+		if g, ok := j.grades[q]; ok {
+			out.Grades = append(out.Grades, g)
+		}
+	}
+	return out
 }

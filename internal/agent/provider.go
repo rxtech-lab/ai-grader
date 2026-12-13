@@ -9,6 +9,13 @@ import (
 	"github.com/sirily11/ai-grader/internal/runner"
 )
 
+// InstructorQuestion accepts a written answer even when options are offered.
+type InstructorQuestion struct {
+	Unresolved  string
+	Options     []string
+	MultiSelect bool
+}
+
 // Request carries everything a provider needs for one grading turn.
 // An empty Model selects the provider's configured default.
 type Request struct {
@@ -21,9 +28,13 @@ type Request struct {
 	GroupReference     string           // Optional instructor-selected file or HTTPS URL.
 	GroupMembers       []grader.Student // Previously identified members of this hand-in, if known.
 	IdentifyOnly       bool             // Identify members without grading or running tools.
-	RegradeInstruction string           // Optional instructor guidance for this run.
+	RoleInstructions   string
+	ReviewContext      string
+	PeerReview         bool
+	ReconcileReviews   bool
+	RegradeInstruction string // Optional instructor guidance for this run.
 	// AskInstructor waits for a reply while this grading conversation stays open.
-	AskInstructor func(context.Context, string) (string, error)
+	AskInstructor func(context.Context, InstructorQuestion) (string, error)
 	// Events optionally receives streamed agent output and per-question grades
 	// while the turn runs. It is called synchronously from the grading goroutine.
 	// An error for an EventGrade is reported back to the agent as a failed tool call.

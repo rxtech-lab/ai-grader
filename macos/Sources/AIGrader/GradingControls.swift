@@ -33,6 +33,7 @@ extension MainView {
         }
       }
       Section { gradingActions(snapshot, route: target.route) }
+      Button("Grading Team…", systemImage: "person.2.gearshape") { showGradingTeam = true }
     } label: {
       Label("Grading", systemImage: active ? "stop.circle" : "play.circle")
     }

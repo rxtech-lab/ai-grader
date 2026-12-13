@@ -19,6 +19,7 @@ enum Editor: String, Identifiable, Codable {
   case release = "Release Notes"
   case directory = "Student Directory"
   case classReport = "Class Grades"
+  case reviewGrading = "Review Grading"
   case regrade = "Grade / Regrade"
   case batchGrade = "Grade Selected Submissions"
   var id: Self { self }
@@ -40,6 +41,7 @@ enum Editor: String, Identifiable, Codable {
     case .release: return "newspaper"
     case .directory: return "person.crop.rectangle.stack"
     case .classReport: return "chart.bar.doc.horizontal"
+    case .reviewGrading: return "checkmark.bubble"
     case .regrade: return "checkmark.seal"
     case .batchGrade: return "checklist"
     }
@@ -81,6 +83,7 @@ struct MainView: View {
   @State var enrollmentRemoval: EnrollmentRemoval?
   @State var submissionRemoval: SubmissionRemoval?
   @State var stopGradingTarget: GradingControlTarget?
+  @State var showGradingTeam = false
   @State var showGroupQuestions = false
   @State var groupQuestionStart: String?
   @State var renamingGroup: GroupRename?
@@ -148,6 +151,18 @@ struct MainView: View {
     }
     .sheet(item: $renamingGroup) { target in
       RenameGroupSheet(model: model, target: target)
+    }
+    .sheet(isPresented: $showGradingTeam) {
+      NavigationStack {
+        AgentSettings(model: model, teamOnly: true)
+          .navigationTitle("Grading Team")
+          .toolbar {
+            ToolbarItem(placement: .cancellationAction) {
+              Button("Close") { showGradingTeam = false }
+            }
+          }
+      }
+      .sheetFrame(width: 570, height: 640)
     }
     .sheet(isPresented: $showGroupQuestions) {
       GroupQuestionSheet(model: model, start: groupQuestionStart)

@@ -37,6 +37,11 @@ extension EditorView {
   func array(_ path: String) async throws -> [[String: Any]] {
     try JSONSerialization.jsonObject(with: await bytes(path)) as? [[String: Any]] ?? []
   }
+  func loadReviewer() async throws {
+    let settings = try await json("/api/settings")
+    reviewers = ReviewPanel(settings: settings, required: editor == .reviewGrading)
+    reviewerLoaded = true
+  }
   func load() async throws {
     switch editor {
     case .editClass: try await loadClass()
@@ -99,7 +104,7 @@ extension EditorView {
     case .newClass, .editClass, .newHomework, .rubric, .rename, .importHomework:
       try await saveCatalog()
       finished = true
-    case .regrade:
+    case .regrade, .reviewGrading:
       finished = try await queueRegrade()
     case .batchGrade:
       try await queueBatch()
@@ -184,7 +189,8 @@ extension EditorView {
   private func enqueue(_ indices: [Int], generation: Int) async throws {
     try await model.action(
       currentPath + "/grade",
-      values: ["indices": indices, "regradeInstruction": draft, "homeworkGeneration": generation])
+      values: ["indices": indices, "regradeInstruction": draft, "homeworkGeneration": generation,
+        "gradingTeam": reviewers.payload, "reviewSaved": reviewSaved])
   }
   private func prepareSource(path: String, reference: String) async throws -> Bool {
     var values: [String: Any] = ["path": path, "reference": reference]

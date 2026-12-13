@@ -35,6 +35,16 @@ final class GroupReviewTests: XCTestCase {
     return try JSONDecoder().decode(Snapshot.self, from: Data(json.utf8))
   }
 
+  func testSavedReviewRequiresAllMembers() throws {
+    var review = Review()
+    review.apply(try snapshot())
+    let member = try XCTUnwrap(review.session?.rows.first { $0.id == "a" })
+    XCTAssertTrue(review.isRegrade(member))
+    XCTAssertFalse(review.hasSavedGrades(member))
+    let complete = try XCTUnwrap(review.session?.rows.first { $0.id == "c" })
+    XCTAssertTrue(review.hasSavedGrades(complete))
+  }
+
   func testIdentificationKeepsCurrentReportAndStudentScoresSeparate() throws {
     var review = Review()
     review.apply(try snapshot(identified: false))

@@ -65,6 +65,9 @@ struct EditorView: View {
   @State var currentPath = ""
   @State var currentBook = ""
   @State var currentCourse: Int?
+  @State var reviewers = ReviewPanel()
+  @State var reviewerLoaded = false
+  @State var reviewSaved = false
   @State var gradingRow: Row?
   @State var gradingSubmission: Handin?
   @State var batchSelection: Set<Int> = []
@@ -115,6 +118,7 @@ struct EditorView: View {
         if let label = saveLabel {
           ToolbarItem(placement: .confirmationAction) {
             Button(label) { work { try await save() } }
+              .disabled([Editor.regrade, .reviewGrading, .batchGrade].contains(editor) && !reviewerLoaded)
               .keyboardShortcut(.defaultAction)
           }
         }
@@ -130,12 +134,19 @@ struct EditorView: View {
       currentPath = model.activeRoute
       currentBook = model.book
       currentCourse = model.course
-      if editor == .regrade, let row = model.review.current {
+      if editor == .regrade || editor == .reviewGrading, let row = model.review.current {
+        reviewSaved = editor == .reviewGrading && model.review.hasSavedGrades(row)
         gradingRow = row
         gradingSubmission = model.review.session?.submissions?.first { $0.index == row.queue }
       }
       gradeGeneration = model.review.session?.generation
-      do { try await load() } catch { self.error = error.localizedDescription }
+      do {
+        if [.regrade, .reviewGrading, .batchGrade].contains(editor) {
+          try await loadReviewer()
+        } else {
+          try await load()
+        }
+      } catch { self.error = error.localizedDescription }
     }
     .onDisappear { if editor == .database && model.waiting { model.cancelUnlock() } }
     .alert("Reset Saved Connections?", isPresented: $reset) {
@@ -164,7 +175,7 @@ struct EditorView: View {
     }
     .sheet(item: $match) {
       MatchSheet(model: model, route: currentPath, match: $0) {
-        if editor == .regrade {
+        if editor == .regrade || editor == .reviewGrading {
           work { try await save() }
         } else {
           dismiss()
@@ -177,6 +188,7 @@ struct EditorView: View {
     case .database: return model.state?.unlocked == true ? "Save and Use" : nil
     case .newClass, .newHomework: return "Create"
     case .editClass, .rubric, .rename: return "Save"
+    case .reviewGrading: return reviewSaved ? "Review Grades" : "Grade and Review"
     case .regrade: return groupAction ?? "Grade"
     case .batchGrade: return "Grade"
     case .source: return group && identifyGroups ? "Identify Groups" : "Import"
@@ -262,12 +274,13 @@ extension EditorView {
     case .containers: containerFields
     case .batchGrade:
       batchFields
-    case .regrade:
+    case .regrade, .reviewGrading:
       Section {
         if let row = gradingRow {
           if let team = model.review.group(containing: row.id) {
             GroupLabel(team: team, review: model.review)
-            Text("Grading the shared submission replaces scores and feedback for all group members.")
+            Text(reviewSaved ? "Reviewing replaces saved scores and feedback for all group members."
+              : "Grading the shared submission replaces scores and feedback for all group members.")
               .foregroundStyle(.secondary)
           } else {
             HStack(spacing: 12) {

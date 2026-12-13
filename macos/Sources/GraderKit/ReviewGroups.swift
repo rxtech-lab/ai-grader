@@ -91,6 +91,11 @@ extension Review {
   }
 
   /// A shared run replaces marks for everyone, including a previously scored teammate.
+  package func hasSavedGrades(_ row: Row) -> Bool {
+    guard let team = group(containing: row.id) else { return record(row)?.complete == true }
+    return !team.rows.isEmpty && team.rows.allSatisfy { record($0)?.complete == true }
+  }
+
   package func isRegrade(_ row: Row) -> Bool {
     guard let team = group(containing: row.id) else { return record(row)?.complete == true }
     return team.rows.contains { record($0)?.grades.isEmpty == false }
@@ -127,6 +132,8 @@ package struct GroupQuestion: Identifiable {
   package let name: String
   package let file: String?
   package let liveID: UInt64?
+  package let options: [String]
+  package let multiSelect: Bool
   package let issue: String
   package let identifying: Bool
   package let id: String
@@ -141,6 +148,7 @@ extension Review {
       guard let name = group?.name ?? session.rows.first(where: { $0.queue == job.index })?.name else { return nil }
       let identity = job.questionId.map(String.init) ?? String(job.finishedAt ?? 0)
       return GroupQuestion(queue: job.index, name: name, file: group?.file, liveID: job.questionId,
+        options: job.questionOptions ?? [], multiSelect: job.multiSelect == true,
         issue: issue, identifying: job.identifyOnly == true, id: "\(job.index)/\(identity)")
     }
   }
