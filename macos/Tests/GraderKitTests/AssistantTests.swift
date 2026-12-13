@@ -132,6 +132,22 @@ extension AssistantTests {
     XCTAssertEqual(reply.tools.map(\.id), ["a", "b", "c"])
     XCTAssertEqual(reply.tools.map(\.status), [.succeeded, .failed, .interrupted])
     XCTAssertEqual(reply.tools.first?.label, "Read marks")
+    XCTAssertEqual(reply.transcriptText, "Found two.\nRead marks failed. The reason was not recorded.")
+  }
+
+  func testGroupFailureSurvivesReplay() throws {
+    var reply = ChatEntry(role: "assistant", text: "")
+    for event in [
+      #"{"type":"tool","itemId":"a","text":"Using update group","status":"running"}"#,
+      #"{"type":"tool","itemId":"a","status":"failed","error":"The uploads list different team members."}"#
+    ] {
+      reply.receive(try JSONDecoder().decode(ChatEvent.self, from: Data(event.utf8)))
+    }
+    let saved = try PropertyListEncoder().encode(reply)
+    let restored = try PropertyListDecoder().decode(ChatEntry.self, from: saved)
+    XCTAssertEqual(restored.tools.first?.error, "The uploads list different team members.")
+    XCTAssertEqual(restored.transcriptText, "Update group failed. The uploads list different team members.")
+    XCTAssertTrue(restored.text.isEmpty)
   }
 
   @MainActor

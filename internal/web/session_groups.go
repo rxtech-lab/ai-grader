@@ -200,37 +200,55 @@ func (sess *session) restoreGroupUploads() {
 	}
 }
 
+// Caller holds mu. A roster overlap is only a candidate: AttachGroupUpload
+// verifies the entire team and its name again inside the write transaction.
+func (sess *session) groupUploadOwner(sub grader.Submission, result grader.Result) (int, error) {
+	members, _, err := sess.class.ResolveGroup(sess.hw.GradebookID(), sub.GroupKey(), result.Members, sess.records)
+	if err != nil {
+		return -1, &grader.GroupQuestion{Reason: err.Error()}
+	}
+	ids := map[string]bool{}
+	for _, m := range members {
+		ids[m.ID] = true
+	}
+	for _, r := range sess.records {
+		if !ids[r.Student.ID] || r.GroupKey == "" || r.GroupKey == sub.GroupKey() {
+			continue
+		}
+		for i, other := range sess.queue {
+			if other.GroupKey() == r.GroupKey {
+				return i, nil
+			}
+		}
+		return -1, &grader.GroupQuestion{Reason: fmt.Sprintf("Open the existing team report %q together with this upload to verify the team.", r.GroupFile)}
+	}
+	return -1, nil
+}
+
+func withGroupUpload(owner, upload grader.Submission) grader.Submission {
+	owner.AdditionalPaths = append(slices.Clone(owner.AdditionalPaths), upload.Files()...)
+	return owner
+}
+
 // Called under groupSave so parallel identification results see each other's
 // committed memberships. A partial intersection still needs instructor review.
 func (sess *session) saveIdentification(ctx context.Context, req agent.Request, classID int64, result grader.Result) error {
 	db := sess.srv.db
 	sub := req.Submission
 	sess.mu.Lock()
-	class, records := sess.class, sess.records
-	queue := slices.Clone(sess.queue)
+	owner, err := sess.groupUploadOwner(sub, result)
+	if owner >= 0 {
+		sub = withGroupUpload(sess.queue[owner], sub)
+	}
 	sess.mu.Unlock()
-	members, _, err := class.ResolveGroup(req.Homework.GradebookID(), sub.GroupKey(), result.Members, records)
 	if err != nil {
-		return &grader.GroupQuestion{Reason: err.Error()}
+		return err
 	}
-	ids := map[string]bool{}
-	for _, m := range members {
-		ids[m.ID] = true
+	if owner >= 0 {
+		_, err = db.AttachGroupUpload(ctx, req.Homework, sub, classID, result)
+	} else {
+		_, err = db.SaveGroupMembership(ctx, req.Homework, sub, classID, result)
 	}
-	for _, r := range records {
-		if !ids[r.Student.ID] || r.GroupKey == "" || r.GroupKey == sub.GroupKey() {
-			continue
-		}
-		for _, other := range queue {
-			if other.GroupKey() != r.GroupKey {
-				continue
-			}
-			other.AdditionalPaths = append(slices.Clone(other.AdditionalPaths), sub.Files()...)
-			_, err := db.AttachGroupUpload(ctx, req.Homework, other, classID, result)
-			return err
-		}
-	}
-	_, err = db.SaveGroupMembership(ctx, req.Homework, sub, classID, result)
 	return err
 }
 

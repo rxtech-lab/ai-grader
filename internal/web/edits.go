@@ -472,6 +472,9 @@ func (s *Server) chat(w http.ResponseWriter, r *http.Request) {
 				if e.ToolStatus != "" {
 					event["status"] = e.ToolStatus
 				}
+				if e.ToolStatus == "failed" && e.ToolError != "" {
+					event["error"] = e.ToolError
+				}
 				send(event)
 			}
 			return nil

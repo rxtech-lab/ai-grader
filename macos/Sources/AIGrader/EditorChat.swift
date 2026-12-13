@@ -377,7 +377,8 @@ extension EditorView {
     let payload: [String: Any] = [
       "agent": session.agent, "model": session.modelName, "nativeExports": true,
       "attachments": files.map(\.payload),
-      "messages": session.messages.filter { !$0.text.isEmpty }.map { ["role": $0.role, "text": $0.text] },
+      "messages": session.messages.map { ["role": $0.role, "text": $0.transcriptText] }
+        .filter { $0["text"] != "" },
       "context": String(data: try JSONSerialization.data(withJSONObject: chatContext), encoding: .utf8) ?? ""
     ]
     let body = try JSONSerialization.data(withJSONObject: payload, options: .withoutEscapingSlashes)

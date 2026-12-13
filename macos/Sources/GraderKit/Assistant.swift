@@ -12,6 +12,7 @@ package struct ToolCall: Codable, Identifiable, Equatable {
   package let id: String
   package var label: String
   package var status: Status
+  package var error: String?
 
   package var title: String {
     guard label.hasPrefix("Using ") else { return label }
@@ -94,6 +95,16 @@ package struct ChatEntry: Identifiable, Codable {
     self.tables = tables
   }
 
+  // Keep tool outcomes in follow-up turns, including older saved chats that
+  // recorded the failure but did not retain the reason.
+  package var transcriptText: String {
+    guard role == "assistant" else { return text }
+    let failures = tools.filter { $0.status == .failed }.map { call in
+      "\(call.title) failed. \(call.error ?? "The reason was not recorded.")"
+    }
+    return ([text] + failures).filter { !$0.isEmpty }.joined(separator: "\n")
+  }
+
   package mutating func receive(_ event: ChatEvent) {
     switch event.type {
     case "delta": text += event.text ?? ""
@@ -101,17 +112,19 @@ package struct ChatEntry: Identifiable, Codable {
     case "tool":
       let status = ToolCall.Status(rawValue: event.status ?? "") ?? .running
       let label = event.text ?? ""
+      let reason = status == .failed ? event.error.map { String($0.prefix(500)) } : nil
       let index = tools.firstIndex { call in
         if let id = event.itemId, !id.isEmpty { return call.id == id }
         return status != .running && call.status == .running && call.label == label
       }
       if let index {
         tools[index].status = status
+        tools[index].error = reason
         if !label.isEmpty { tools[index].label = label }
       } else {
         let key = event.itemId ?? ""
         tools.append(ToolCall(id: key.isEmpty ? UUID().uuidString : key,
-                              label: label.isEmpty ? "Tool call" : label, status: status))
+                              label: label.isEmpty ? "Tool call" : label, status: status, error: reason))
       }
     default: break
     }

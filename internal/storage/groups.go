@@ -106,15 +106,22 @@ func (s *Store) storeGroup(ctx context.Context, hw grader.Homework, sub grader.S
 		}
 		if mode == attachGroupUpload {
 			count := 0
+			files := sub.Files()
 			for _, r := range book.Records {
 				if r.GroupKey != key {
+					// Another session may have assigned the upload since list_groups.
+					if r.GroupKey != "" && (slices.Contains(files, r.GroupKey) || slices.ContainsFunc(r.SubmissionPaths, func(path string) bool {
+						return slices.Contains(files, path)
+					})) {
+						return &grader.GroupQuestion{Reason: "An upload already belongs to another team. Check both reports before linking them."}
+					}
 					continue
 				}
 				if !credited[r.Student.ID] || (groupName != "" && r.GroupName != "" && !strings.EqualFold(groupName, r.GroupName)) {
 					return &grader.GroupQuestion{Reason: "The uploads disagree on membership or the team name. Which students belong to this group?"}
 				}
 				for _, path := range r.SubmissionPaths {
-					if !slices.Contains(sub.Files(), path) {
+					if !slices.Contains(files, path) {
 						return errors.New("the saved upload list changed. Reopen all files for this team")
 					}
 				}
@@ -124,7 +131,7 @@ func (s *Store) storeGroup(ctx context.Context, hw grader.Homework, sub grader.S
 				return &grader.GroupQuestion{Reason: "The uploads list different team members. Who should receive credit?"}
 			}
 			for _, m := range members {
-				if err := saveSubmissionFiles(ctx, tx, hwID, m.ID, sub.Files()); err != nil {
+				if err := saveSubmissionFiles(ctx, tx, hwID, m.ID, files); err != nil {
 					return err
 				}
 			}
@@ -154,7 +161,7 @@ func (s *Store) storeGroup(ctx context.Context, hw grader.Homework, sub grader.S
 			}
 			if credited[id] && record.GroupKey != key {
 				if record.GroupKey != "" {
-					return &grader.GroupQuestion{Reason: fmt.Sprintf("%s already has a group grade from %q; check the membership of both hand-ins", record.Student.Name, record.GroupFile)}
+					return &grader.GroupQuestion{Reason: fmt.Sprintf("%s already belongs to the team for %q; check the membership of both hand-ins", record.Student.Name, record.GroupFile)}
 				}
 				if id != sub.Student.ID && (len(record.Grades) != 0 || record.HasUsage || record.Feedback != "") {
 					return &grader.GroupQuestion{Reason: fmt.Sprintf("%s already has an individual grade for this homework; review the group reference", record.Student.Name)}

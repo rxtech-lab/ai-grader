@@ -258,21 +258,29 @@ struct ToolCallCard: View {
   let call: ToolCall
 
   var body: some View {
-    HStack(spacing: 10) {
-      Image(systemName: "wrench.and.screwdriver")
-        .foregroundStyle(.secondary)
-      Text(call.title).fontWeight(.medium)
-      Spacer(minLength: 8)
-      switch call.status {
-      case .running:
-        ProgressView().controlSize(.small)
-        Text("Running").foregroundStyle(.secondary)
-      case .succeeded:
-        Label("Completed", systemImage: "checkmark.circle.fill").foregroundStyle(.green)
-      case .failed:
-        Label("Failed", systemImage: "exclamationmark.circle.fill").foregroundStyle(.red)
-      case .interrupted:
-        Label("Interrupted", systemImage: "pause.circle").foregroundStyle(.secondary)
+    VStack(alignment: .leading, spacing: 6) {
+      HStack(spacing: 10) {
+        Image(systemName: "wrench.and.screwdriver")
+          .foregroundStyle(.secondary)
+        Text(call.title).fontWeight(.medium)
+        Spacer(minLength: 8)
+        switch call.status {
+        case .running:
+          ProgressView().controlSize(.small)
+          Text("Running").foregroundStyle(.secondary)
+        case .succeeded:
+          Label("Completed", systemImage: "checkmark.circle.fill").foregroundStyle(.green)
+        case .failed:
+          Label("Failed", systemImage: "exclamationmark.circle.fill").foregroundStyle(.red)
+        case .interrupted:
+          Label("Interrupted", systemImage: "pause.circle").foregroundStyle(.secondary)
+        }
+      }
+      if call.status == .failed, let reason = call.error, !reason.isEmpty {
+        Text(reason)
+          .foregroundStyle(.secondary)
+          .fixedSize(horizontal: false, vertical: true)
+          .textSelection(.enabled)
       }
     }
     .font(.callout)

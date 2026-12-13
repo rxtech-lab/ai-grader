@@ -252,4 +252,15 @@ func TestAttachUploadRequiresEntireTeamAndPreservesMarks(t *testing.T) {
 			t.Fatalf("unexpected change: %+v", r)
 		}
 	}
+	other := grader.Submission{Path: "other.pdf", AdditionalPaths: []string{"other-notes.txt"}}
+	otherTeam := grader.Result{Members: []grader.MemberResult{{Student: grader.Student{ID: "Cy"}, Evidence: "Roster"}}}
+	if _, err := db.SaveGroupMembership(ctx, hw, other, 0, otherTeam); err != nil {
+		t.Fatal(err)
+	}
+	for _, file := range other.Files() {
+		sub.AdditionalPaths = []string{"notes.txt", file}
+		if _, err := db.AttachGroupUpload(ctx, hw, sub, 0, result); err == nil {
+			t.Fatalf("linked another team's upload %q", file)
+		}
+	}
 }

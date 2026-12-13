@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -17,13 +18,14 @@ import (
 )
 
 type chatGroup struct {
-	queue    int
-	sub      grader.Submission
-	ID       string           `json:"groupId"`
-	Name     string           `json:"name"`
-	File     string           `json:"file"`
-	Selected bool             `json:"selected,omitempty"`
-	Members  []grader.Student `json:"members"`
+	queue           int
+	sub             grader.Submission
+	ID              string           `json:"groupId"`
+	Name            string           `json:"name"`
+	File            string           `json:"file"`
+	AdditionalFiles []string         `json:"additionalFiles,omitempty"`
+	Selected        bool             `json:"selected,omitempty"`
+	Members         []grader.Student `json:"members"`
 }
 
 type groupEdit struct {
@@ -60,10 +62,14 @@ func (sess *session) chatGroups(scope chatSelectionScope) []chatGroup {
 		if members == nil {
 			members = []grader.Student{}
 		}
-		data, _ := json.Marshal([]any{sess.key, sess.generation, g.ID, g.Name, g.RowIDs, members})
+		data, _ := json.Marshal([]any{sess.key, sess.generation, g.ID, g.Name, g.RowIDs, members, sub.AdditionalPaths})
 		id := fmt.Sprintf("%x", sha256.Sum256(data))[:24]
 		selected := scope.ClassID == sess.class.ID && scope.HomeworkID == sess.hw.ID && slices.Contains(g.RowIDs, scope.StudentID)
-		groups = append(groups, chatGroup{g.Queue, sub, id, g.Name, g.File, selected, members})
+		group := chatGroup{queue: g.Queue, sub: sub, ID: id, Name: g.Name, File: g.File, Selected: selected, Members: members}
+		for _, path := range sub.AdditionalPaths {
+			group.AdditionalFiles = append(group.AdditionalFiles, filepath.Base(path))
+		}
+		groups = append(groups, group)
 	}
 	return groups
 }
@@ -105,7 +111,7 @@ func (s *Server) chatGroupTools(scope chatSelectionScope) ([]agent.ChatTool, err
 				data, err := json.Marshal(groups)
 				return string(data), err
 			}},
-		{Name: agent.UpdateGroupToolName, Description: "Create a team for an unresolved report or update an existing group. Supply the complete intended membership. Does not grade. Students with marks cannot be removed or reassigned.", InputSchema: input,
+		{Name: agent.UpdateGroupToolName, Description: "Create a team for an unresolved report or update an existing group. Supply the complete intended membership. For an unassigned report matching an existing team exactly, links it as another upload to that team and returns attachedTo. Omit name when linking. Never clears grades or moves marked students.", InputSchema: input,
 			Call: func(ctx context.Context, args json.RawMessage) (string, error) {
 				var edit groupEdit
 				dec := json.NewDecoder(bytes.NewReader(args))
@@ -124,9 +130,21 @@ func (s *Server) chatGroupTools(scope chatSelectionScope) ([]agent.ChatTool, err
 	}, nil
 }
 
+func (sess *session) checkGroupJob(index int) error {
+	if index >= 0 {
+		switch sess.jobs[index].status {
+		case jobGrading, jobQueued, jobCanceling:
+			return fmt.Errorf("finish or cancel the active job for %q before updating the team", filepath.Base(sess.queue[index].Path))
+		}
+	}
+	return nil
+}
+
 func (sess *session) editChatGroup(ctx context.Context, edit groupEdit) (string, error) {
 	sess.op.Lock()
 	defer sess.op.Unlock()
+	sess.groupSave.Lock()
+	defer sess.groupSave.Unlock()
 	if err := sess.reload(ctx); err != nil {
 		return "", err
 	}
@@ -139,11 +157,8 @@ func (sess *session) editChatGroup(ctx context.Context, edit groupEdit) (string,
 		if g.ID != edit.ID {
 			continue
 		}
-		if g.queue >= 0 {
-			switch sess.jobs[g.queue].status {
-			case jobGrading, jobQueued, jobCanceling:
-				return "", errors.New("finish or cancel this report's active job before editing its members")
-			}
+		if err := sess.checkGroupJob(g.queue); err != nil {
+			return "", err
 		}
 		result := grader.Result{GroupName: strings.TrimSpace(edit.Name)}
 		for _, m := range edit.Members {
@@ -153,14 +168,32 @@ func (sess *session) editChatGroup(ctx context.Context, edit groupEdit) (string,
 			}
 			result.Members = append(result.Members, grader.MemberResult{Student: grader.Student{ID: m.ID, Name: m.Name}, Evidence: evidence})
 		}
-		book, err := sess.srv.db.EditGroupMembership(ctx, sess.hw, g.sub, sess.class.ID, result)
+		sub := g.sub
+		save := sess.srv.db.EditGroupMembership
+		response := map[string]any{"saved": true}
+		if len(g.Members) == 0 {
+			owner, err := sess.groupUploadOwner(sub, result)
+			if err != nil {
+				return "", err
+			}
+			if owner >= 0 {
+				if err := sess.checkGroupJob(owner); err != nil {
+					return "", err
+				}
+				sub = withGroupUpload(sess.queue[owner], sub)
+				save = sess.srv.db.AttachGroupUpload
+				response["attachedTo"] = filepath.Base(sub.Path)
+			}
+		}
+		book, err := save(ctx, sess.hw, sub, sess.class.ID, result)
 		if err != nil {
 			return "", err
 		}
 		sess.useGradebook(book)
 		sess.rebuild()
 		sess.touch()
-		data, err := json.Marshal(map[string]any{"saved": true, "members": sess.groupMembers(g.sub.GroupKey())})
+		response["members"] = sess.groupMembers(sub.GroupKey())
+		data, err := json.Marshal(response)
 		return string(data), err
 	}
 	return "", errors.New("the report or its members changed; call list_groups again")
