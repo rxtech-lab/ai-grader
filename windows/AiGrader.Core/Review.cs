@@ -75,7 +75,8 @@ public sealed record Job(
     LogLine[]? Log,
     Dictionary<int, Mark[]>? Drawings,
     string? Issue = null,
-    bool IdentifyOnly = false
+    bool IdentifyOnly = false,
+    ulong? QuestionId = null
 );
 
 public sealed record SubmissionAttempt(int Index, int Number, long ModifiedAt, bool Late);

@@ -67,6 +67,24 @@ in that submission.
 
 Include private repository source in the submission archive.
 
+To use the higher authenticated API quota, open **Settings → GitHub → Connect
+GitHub** in the Mac app or browser. Open GitHub, enter the displayed code, and
+authorize AI Grader. Both clients of the same local grading service use the
+connection saved in the encrypted connections vault.
+
+AI Grader uses its registered GitHub OAuth app by default. To use a different
+OAuth app, enable Device Flow on that app and set its public Client ID as
+`GRADER_GITHUB_CLIENT_ID` in the grader's build or launch environment. The
+service requests public-repository access and refreshes expiring credentials
+locally. It gives the offline grader the Git pack for the selected commit.
+An optional `GRADER_GITHUB_TOKEN` in the launch
+environment remains available for unattended use with a dedicated fine-grained
+token restricted to **Public Repositories**.
+
+When GitHub's quota is exhausted, the grader reports the retry time and pauses
+GitHub API reads until then. Retry affected grades after that time if they need
+repository evidence.
+
 ## Attempt tools
 
 Enable execution under **Admin → Containers** and select the grading image. The scheduler gives each attempt its own non-root, offline container. Both the private grading MCP server and the Codex turn bind their tools to that attempt. The workspace stays available across its tool calls and expires when grading finishes or is canceled.
@@ -74,7 +92,7 @@ Enable execution under **Admin → Containers** and select the grading image. Th
 | Tool | Inputs and behavior |
 | --- | --- |
 | `run_grading_code` | Supply `language`, `code` (up to 256 KiB), and optional `cwd`. Languages are `python`, `javascript`, `typescript`, `bun`, `go`, `c`, `cpp`, and `solidity`. Solidity checks use JavaScript with solc, ethers, and Ganache. Compile for the Shanghai EVM when using Ganache's Shanghai chain. |
-| `clone_submission_repository` | Supply a linked public GitHub `repository`, selected `ref`, and new relative `path`. Use `HEAD` for the default branch. The service resolves the commit and passes a bounded shallow Git pack into the workspace. |
+| `clone_submission_repository` | Supply a linked public GitHub `repository`, selected `ref`, and new relative `path`. Use `HEAD` for the default branch. The service allows up to five minutes to download a shallow Git pack of up to 256 MiB, within a seven-minute window for the full operation. For larger packs, use `read_submission_repository` to inspect individual files. |
 | `list_grading_files` | List a directory by `path`. Continue with `after` when the response has another page. |
 | `read_grading_file` | Read text at `path`. Pass `nextOffset` as `offset` to continue. |
 | `write_grading_file` | Create or replace `path` with `content`. |

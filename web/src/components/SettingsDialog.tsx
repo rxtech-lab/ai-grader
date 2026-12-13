@@ -8,17 +8,20 @@ import ContentCopyRounded from "@mui/icons-material/ContentCopyRounded";
 import SettingsOutlined from "@mui/icons-material/SettingsOutlined";
 import AutoAwesomeOutlined from "@mui/icons-material/AutoAwesomeOutlined";
 import Inventory2Outlined from "@mui/icons-material/Inventory2Outlined";
+import GitHub from "@mui/icons-material/GitHub";
 import { AgentSettingsPane } from "./AgentSettingsPane";
 import { ContainerSettingsPane } from "./ContainerSettingsPane";
+import { GitHubSettingsPane } from "./GitHubSettingsPane";
 import { api } from "../api/client";
 import { useFeedback } from "./Feedback";
 import { useSettingsContext } from "./SettingsContext";
 
-type Category = "general" | "agent" | "container";
+type Category = "general" | "agent" | "container" | "github";
 const categories: { id: Category; label: string; icon: ReactNode }[] = [
   { id: "general", label: "General", icon: <SettingsOutlined fontSize="small" /> },
   { id: "agent", label: "Agent", icon: <AutoAwesomeOutlined fontSize="small" /> },
   { id: "container", label: "Container", icon: <Inventory2Outlined fontSize="small" /> },
+  { id: "github", label: "GitHub", icon: <GitHub fontSize="small" /> },
 ];
 
 export function SettingsDialog({ open, onClose }: { open: boolean; onClose: () => void }) {
@@ -72,6 +75,7 @@ export function SettingsDialog({ open, onClose }: { open: boolean; onClose: () =
       <DialogContent dividers sx={{ p: 0, display: "flex", flexDirection: narrow ? "column" : "row", minHeight: 0 }}>
         <List component="nav" aria-label="Settings categories" sx={{
           width: narrow ? "auto" : 200, flexShrink: 0, p: 1, display: narrow ? "flex" : "block",
+          overflowX: narrow ? "auto" : undefined,
           borderRight: narrow ? 0 : 1, borderBottom: narrow ? 1 : 0, borderColor: "divider",
         }}>
           {categories.map((c) => (
@@ -85,6 +89,7 @@ export function SettingsDialog({ open, onClose }: { open: boolean; onClose: () =
           {category === "general" && generalPane}
           {category === "agent" && <AgentSettingsPane />}
           {category === "container" && <ContainerSettingsPane allowEnable />}
+          {open && category === "github" && <GitHubSettingsPane />}
         </Box>
       </DialogContent>
       <DialogActions sx={{ px: 3, py: 1.5 }}>

@@ -53,6 +53,7 @@ type App struct {
 	opts                   web.Options
 	dir, origin            string
 	auth                   *passkey.Broker
+	github                 *githubConnection
 	ui, containers, agents http.Handler
 	access                 sync.RWMutex // Every web or MCP write takes a read lease.
 	active                 *generation
@@ -198,6 +199,18 @@ func (a *App) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		jsonResponse(w, 200, buildinfo.Current())
 	case p == "/api/grading-active" && r.Method == "GET":
 		jsonResponse(w, 200, map[string]bool{"active": a.Busy()})
+	case p == "/api/github" || strings.HasPrefix(p, "/api/github/"):
+		if !a.auth.Valid(r) {
+			failure(w, 403, "open a local administrative session")
+			return
+		}
+		a.access.RLock()
+		defer a.access.RUnlock()
+		if write && a.relaunch {
+			failure(w, 503, "Grader is installing an update")
+			return
+		}
+		a.githubSettings(w, r)
 	case p == "/api/containers" || strings.HasPrefix(p, "/api/containers/"):
 		if !a.auth.Valid(r) {
 			failure(w, 403, "open a local administrative session")
@@ -333,6 +346,9 @@ func (a *App) database(w http.ResponseWriter, r *http.Request) {
 			if err := a.auth.Reset(); err != nil {
 				failure(w, 500, "could not delete saved connections: "+err.Error())
 				return
+			}
+			if a.github != nil {
+				a.github.clearFlow()
 			}
 			if a.mcp != nil {
 				a.mcp.Close()

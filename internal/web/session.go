@@ -47,6 +47,7 @@ type logLine struct {
 // job is the grading state of one hand-in in the queue.
 type job struct {
 	retry        *queuedGrade
+	instructor   *instructorQuestion
 	issue        string
 	identifyOnly bool
 	status       string
@@ -65,6 +66,7 @@ type job struct {
 
 type jobDTO struct {
 	Issue        string                        `json:"issue,omitempty"`
+	QuestionID   uint64                        `json:"questionId,omitempty"`
 	IdentifyOnly bool                          `json:"identifyOnly,omitempty"`
 	AttemptID    string                        `json:"attemptId,omitempty"`
 	Index        int                           `json:"index"`
@@ -145,6 +147,7 @@ type session struct {
 	jobs           []*job
 	pending        []queuedGrade
 	running        int
+	gradingPaused  bool
 	waiting        bool
 	generation     uint64
 	revision       uint64
@@ -347,6 +350,7 @@ func (sess *session) install(source, reference string, subs []grader.Submission,
 		sess.jobs[i] = &job{status: jobIdle}
 	}
 	sess.pending, sess.match = nil, nil
+	sess.gradingPaused = false
 	sess.generation++
 	sess.files, sess.extras = files, nil
 	sess.rebuild()
@@ -551,7 +555,8 @@ func (sess *session) snapshot() map[string]any {
 		"homework": homeworkOf(sess.hw), "class": class, "records": recordsOf(sess.hw, sess.records),
 		"source": sess.source, "reference": sess.reference, "prepared": sess.prepared, "generation": sess.generation,
 		"submissions": subs, "files": files, "rows": sess.rows, "running": sess.running, "queued": len(sess.pending),
-		"concurrency": concurrency, "model": model, "match": match, "notice": sess.notice,
+		"gradingPaused": sess.gradingPaused,
+		"concurrency":   concurrency, "model": model, "match": match, "notice": sess.notice,
 	}
 	if sess.hw.GroupWork {
 		out["groups"] = sess.reviewGroups()
@@ -569,6 +574,9 @@ func (sess *session) jobView(i int) jobDTO {
 	// Copy mutable state; the snapshot is encoded after mu is released.
 	out := jobDTO{Index: i, Issue: j.issue, IdentifyOnly: j.identifyOnly, Status: j.status, Error: j.err, Log: append([]logLine{}, j.log...), Drawings: maps.Clone(j.drawings),
 		StartedAt: j.startedAt, FinishedAt: j.finishedAt, Grades: []grader.Grade{}}
+	if j.instructor != nil {
+		out.QuestionID = j.instructor.id
+	}
 	if j.attempt != nil {
 		out.AttemptID = j.attempt.ID
 	}

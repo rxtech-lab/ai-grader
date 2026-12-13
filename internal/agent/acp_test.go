@@ -15,6 +15,7 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/sirily11/ai-grader/internal/export"
 	"github.com/sirily11/ai-grader/internal/grader"
@@ -118,7 +119,13 @@ for raw in sys.stdin:
             "sessionId": "sess-1",
             "update": {"sessionUpdate": "tool_call_update", "toolCallId": "tc-1", "status": "completed"}
         }}), flush=True)
-        if "Return ONLY a JSON object of the form" in text:
+        if "Use the appendix" in text:
+            assert params["sessionId"] == "sess-1" and awaiting_answer and "Instructor rubric:" not in text
+            reply = json.dumps({"unresolved": "", "grades": [{"index": 0, "score": 5, "feedback": "Full credit."}], "feedback": "Full credit."})
+        elif "Instructor rubric: clarification fixture" in text:
+            awaiting_answer = True
+            reply = json.dumps({"unresolved": "Does the appendix count?", "grades": [], "feedback": ""})
+        elif "Return ONLY a JSON object of the form" in text:
             reply = "{\"name\":\"CS101 Fall 2026\"}"
         elif "Help an instructor prepare a class roster or grade export" in text:
             fence = chr(96) * 3
@@ -142,6 +149,30 @@ for raw in sys.stdin:
         print(json.dumps({"jsonrpc": "2.0", "id": mid, "result": {"stopReason": "end_turn"}}), flush=True)
 '
 `
+
+func TestACPContinuesGradingInSameSession(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("shell script fake ACP client runs on Unix")
+	}
+	dir := t.TempDir()
+	bin := filepath.Join(dir, "fake-acp")
+	if err := os.WriteFile(bin, []byte(fakeACPScript), 0700); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	req := Request{AskInstructor: func(_ context.Context, issue string) (string, error) {
+		if issue != "Does the appendix count?" {
+			t.Fatalf("unexpected question %q", issue)
+		}
+		return "Use the appendix", nil
+	}}
+	text, err := runACPSubmission(ctx, ACPLaunchSpec{Command: bin, Dir: dir}, req, instructions, outputSchema,
+		"Instructor rubric: clarification fixture", nil, nil, func(string) {})
+	if err != nil || !strings.Contains(text, `"score": 5`) {
+		t.Fatalf("unexpected continued result: %q, %v", text, err)
+	}
+}
 
 func TestACPRegistryInstallAuthUpdateAndRun(t *testing.T) {
 	if runtime.GOOS == "windows" {

@@ -93,6 +93,7 @@ package struct LogLine: Decodable {
 }
 package struct Job: Decodable {
   package var issue: String?
+  package var questionId: UInt64?
   package let index: Int
   package let status: String
   package let error: String?
@@ -147,6 +148,7 @@ package struct Snapshot: Decodable {
   package let jobs: [Job]?
   package let source, reference, notice: String
   package let prepared: Bool
+  package var gradingPaused: Bool?
   package var submissions: [Handin]?
   package var groups: [SubmissionGroup]?
   package var groupRoster: [RosterIdentity]?

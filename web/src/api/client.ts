@@ -57,11 +57,31 @@ export interface RosterPreview {
   canSuggest: boolean;
 }
 
+export interface GitHubStatus {
+  configured: boolean;
+  unlocked: boolean;
+  login?: string;
+  source?: "oauth" | "environment";
+}
+
+export interface GitHubDeviceCode {
+  id: string;
+  userCode: string;
+  url: string;
+  retryIn: number;
+}
+
 export const api = {
   beginDelete: (path: string) => post<{ confirmation: string }>("/api/recycle-bin/confirm-delete", { path }),
   recycleBin: (signal?: AbortSignal) => get<RecycledItem[]>("/api/recycle-bin", signal),
   restore: ({ kind, id }: RecycledItem) => post("/api/recycle-bin/restore", { kind, id }),
   settings: () => get<Settings>("/api/settings"),
+  githubStatus: (signal?: AbortSignal) => get<GitHubStatus>("/api/github", signal),
+  startGitHubSignIn: () => post<GitHubDeviceCode>("/api/github/device"),
+  checkGitHubSignIn: (id: string, signal: AbortSignal) =>
+    request<{ login?: string; retryIn?: number }>("POST", "/api/github/device/check", { id }, signal),
+  cancelGitHubSignIn: (id: string) => post("/api/github/device/cancel", { id }),
+  disconnectGitHub: () => request<GitHubStatus>("DELETE", "/api/github"),
   saveSettings: (model: string, concurrency: number, gradingAgent?: string) =>
     put<Settings>("/api/settings", gradingAgent ? { gradingAgent, model, concurrency } : { model, concurrency }),
   models: (agent: ChatAgent = "codex", signal?: AbortSignal) =>
@@ -106,8 +126,8 @@ export const api = {
     post<{ needsMatch: boolean }>(`${hwPath(classId, id)}/source`, { path, reference, identifyGroups: identifyGroups || undefined }),
   confirmSource: (classId: number, id: string, matches: Record<string, number>) =>
     post(`${hwPath(classId, id)}/source/confirm`, { matches }),
-  answerGroupQuestion: (classId: number, id: string, homeworkGeneration: number, index: number, issue: string, answer: string) =>
-    post<{ queued: number }>(`${hwPath(classId, id)}/answer-group-question`, { homeworkGeneration, index, issue, answer }),
+  answerGradingQuestion: (classId: number, id: string, homeworkGeneration: number, index: number, issue: string, answer: string, questionId?: number) =>
+    post(`${hwPath(classId, id)}/answer-group-question`, { homeworkGeneration, index, issue, answer, questionId }),
   renameGroup: (hw: Homework, homeworkGeneration: number, groupId: string, original: string, name: string) =>
     put(`${hwPath(hw.classId, hw.id)}/group-name`, { homeworkGeneration, groupId, original, name }),
   identifyGroups: (classId: number, id: string, homeworkGeneration: number, rowIds: string[]) =>

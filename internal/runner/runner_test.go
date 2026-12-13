@@ -10,6 +10,7 @@ import (
 	"os"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/sirily11/ai-grader/internal/repository"
@@ -34,8 +35,9 @@ func connectAttempt(t *testing.T, h attemptExecutor, repos repository.Reader) *m
 }
 
 type testExecutor struct {
-	expired bool
-	calls   int
+	expired  bool
+	calls    int
+	deadline time.Time
 }
 
 func (e *testExecutor) Alive() error {
@@ -47,8 +49,9 @@ func (e *testExecutor) Alive() error {
 func (e *testExecutor) Context(ctx context.Context) (context.Context, context.CancelFunc) {
 	return context.WithCancel(ctx)
 }
-func (e *testExecutor) Exec(context.Context, []string, io.Reader) (string, error) {
+func (e *testExecutor) Exec(ctx context.Context, _ []string, _ io.Reader) (string, error) {
 	e.calls++
+	e.deadline, _ = ctx.Deadline()
 	return "fixture", nil
 }
 
@@ -105,6 +108,34 @@ func TestPrivateGradingTools(t *testing.T) {
 type registryTransport func(*http.Request) (*http.Response, error)
 
 func (f registryTransport) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+func TestCloneToolAllowsLongerGitDownload(t *testing.T) {
+	original := http.DefaultTransport
+	t.Cleanup(func() { http.DefaultTransport = original })
+	http.DefaultTransport = registryTransport(func(req *http.Request) (*http.Response, error) {
+		deadline, _ := req.Context().Deadline()
+		if budget := time.Until(deadline); budget <= 4*time.Minute || budget > 5*time.Minute {
+			t.Errorf("Git HTTP request has %s remaining, want approximately five minutes", budget)
+		}
+		return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader("000dpackfile\n0009\x01PACK0000"))}, nil
+	})
+
+	h := new(testExecutor)
+	s := connectAttempt(t, h, repository.Reader{"octocat/hello-world"})
+	args := map[string]any{"repository": "octocat/hello-world", "ref": "7fd1a60b01f91b314f59955a4e4d4e80d8edf11d", "path": "project"}
+	if _, err := call(t, s, cloneRepositoryTool, args); err != nil {
+		t.Fatal(err)
+	}
+	if budget := time.Until(h.deadline); budget <= 6*time.Minute || budget > 7*time.Minute {
+		t.Fatalf("clone tool has %s remaining, want approximately seven minutes", budget)
+	}
+	if _, err := call(t, s, ToolName, map[string]any{"language": "python", "code": "print(1)"}); err != nil {
+		t.Fatal(err)
+	}
+	if budget := time.Until(h.deadline); budget <= time.Minute || budget > 2*time.Minute {
+		t.Fatalf("ordinary tool has %s remaining, want approximately two minutes", budget)
+	}
+}
 
 func TestRegistryBroker(t *testing.T) {
 	reads := 0

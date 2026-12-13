@@ -40,6 +40,16 @@ type Contents struct {
 	Profiles map[string]Profile                     `json:"profiles"`
 	Active   string                                 `json:"active"`
 	Sources  map[string]map[string]SubmissionSource `json:"submissionSources,omitempty"`
+	GitHub   *GitHubConnection                      `json:"github,omitempty"`
+}
+
+// GitHubConnection is shared by the local Mac and browser clients.
+type GitHubConnection struct {
+	ClientID     string `json:"clientId"`
+	Login        string `json:"login"`
+	AccessToken  string `json:"accessToken"`
+	RefreshToken string `json:"refreshToken,omitempty"`
+	ExpiresAt    int64  `json:"expiresAt,omitempty"`
 }
 
 // SubmissionSource belongs to a particular database. Two independent

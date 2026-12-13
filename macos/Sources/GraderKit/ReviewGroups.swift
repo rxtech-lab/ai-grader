@@ -23,12 +23,13 @@ package struct GroupQueue {
 extension Job {
   package var identificationStatus: String? {
     guard identifyOnly == true else { return nil }
+    if issue != nil { return "Needs clarification" }
     switch status {
     case "queued": return "Identification queued"
     case "canceling": return "Canceling identification…"
     case "grading":
       return log?.last { $0.kind == "status" && !$0.text.isEmpty }?.text ?? "Identifying members…"
-    case "error": return issue == nil ? "Identification failed" : "Needs clarification"
+    case "error": return "Identification failed"
     case "canceled": return "Identification canceled"
     default: return nil
     }
@@ -122,7 +123,10 @@ package struct RosterIdentity: Decodable {
 }
 
 package struct GroupQuestion: Identifiable {
-  package let group: SubmissionGroup
+  package let queue: Int
+  package let name: String
+  package let file: String?
+  package let liveID: UInt64?
   package let issue: String
   package let identifying: Bool
   package let id: String
@@ -130,10 +134,14 @@ package struct GroupQuestion: Identifiable {
 
 extension Review {
   package var groupQuestions: [GroupQuestion] {
-    (session?.groups ?? []).compactMap { group in
-      guard let job = jobs[group.queue], let issue = job.issue, job.status == "error" else { return nil }
-      return GroupQuestion(group: group, issue: issue, identifying: job.identifyOnly == true,
-        id: "\(group.id)/\(job.finishedAt ?? 0)")
+    guard let session else { return [] }
+    return jobs.values.sorted { $0.index < $1.index }.compactMap { job in
+      guard let issue = job.issue, job.status == "grading" || job.status == "error" else { return nil }
+      let group = session.groups?.first { $0.queue == job.index }
+      guard let name = group?.name ?? session.rows.first(where: { $0.queue == job.index })?.name else { return nil }
+      let identity = job.questionId.map(String.init) ?? String(job.finishedAt ?? 0)
+      return GroupQuestion(queue: job.index, name: name, file: group?.file, liveID: job.questionId,
+        issue: issue, identifying: job.identifyOnly == true, id: "\(job.index)/\(identity)")
     }
   }
 }

@@ -1,6 +1,7 @@
 package agent
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -35,6 +36,36 @@ Return complete individual question scores and overall feedback for every member
 Read contribution tables, section ownership and individual deliverables across all uploads. Cite each member’s actual contribution in evidence and individual feedback when available. Do not count repeated material twice. If conflicting versions or unclear attribution prevent grading a required criterion, ask the instructor a specific question in unresolved.
 Give the shared score to each member unless the rubric and contribution evidence support a difference. Explain each difference with that evidence.
 Someone else uploading on a member's behalf is never a deduction.`
+
+func (req Request) clarificationPrompt(prompt, schema string) (string, string) {
+	if req.AskInstructor == nil {
+		return prompt, schema
+	}
+	if schema == outputSchema {
+		schema = `{"type":"object","additionalProperties":false,"required":["unresolved","grades","feedback"],"properties":{"unresolved":{"type":"string"},` + assessmentProperties + `}}`
+	}
+	return prompt + `
+If a decision from the instructor is necessary, put one specific question in unresolved and leave unfinished results empty. Wait for the instructor's reply in this conversation before continuing. Keep earlier assessments unless the reply changes them. Set unresolved to an empty string when you can deliver the final result.`, schema
+}
+
+func (req Request) continueGrading(ctx context.Context, text string, next func(string) (string, error)) (string, error) {
+	for req.AskInstructor != nil {
+		var response struct{ Unresolved string }
+		if err := json.Unmarshal([]byte(text), &response); err != nil || strings.TrimSpace(response.Unresolved) == "" {
+			break // Let the result parser handle the final output or its validation error.
+		}
+		answer, err := req.AskInstructor(ctx, strings.TrimSpace(response.Unresolved))
+		if err != nil {
+			return "", err
+		}
+		text, err = next("Instructor's answer to your clarification request:\n" + answer +
+			"\n\nContinue the current task from where you left off and return the requested JSON.")
+		if err != nil {
+			return "", err
+		}
+	}
+	return text, nil
+}
 
 // submissionContext gives both providers the same identity hints, excluding
 // roster details such as email addresses and internal names-only keys.

@@ -146,7 +146,7 @@ struct GradesView: View {
 extension GradesView {
   @ViewBuilder private func notices(_ row: Row, job: Job?, record: Record?) -> some View {
     if job?.status == "error", let message = job?.error {
-      if let question = model.review.groupQuestions.first(where: { $0.group.queue == row.queue }) {
+      if let question = model.review.groupQuestions.first(where: { $0.queue == row.queue }) {
         Notice(
           symbol: "questionmark.bubble.fill", tint: .orange, title: "The agent needs your answer",
           text: question.issue, actionTitle: "Answer Question", actionID: "answer-group-question",

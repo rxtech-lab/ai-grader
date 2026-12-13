@@ -26,17 +26,17 @@ struct GroupQuestionSheet: View {
             if pending.count > 1 {
               Picker("Submission", selection: Binding(get: { question.id }, set: { selected = $0 })) {
                 ForEach(pending) { item in
-                  Text(item.group.name + " · " + item.group.file).tag(item.id)
+                  Text(item.file.map { item.name + " · " + $0 } ?? item.name).tag(item.id)
                 }
               }
             }
-            LabeledContent("Group", value: question.group.name)
-            LabeledContent("Report", value: question.group.file).textSelection(.enabled)
+            LabeledContent(question.file == nil ? "Submission" : "Group", value: question.name)
+            if let file = question.file { LabeledContent("Report", value: file).textSelection(.enabled) }
           }
           Section {
             Text(question.issue).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
           } header: {
-            Label(question.identifying ? "Identify group members" : "Review group grading",
+            Label(question.identifying ? "Identify group members" : "Instructor clarification",
               systemImage: "questionmark.bubble.fill")
           }
           if let roster = model.review.session?.groupRoster, !roster.isEmpty {
@@ -45,12 +45,14 @@ struct GroupQuestionSheet: View {
           Section {
             TextField("Answer",
               text: Binding(get: { answers[question.id] ?? "" }, set: { answers[question.id] = $0 }),
-              prompt: Text("Confirm members or explain their contributions"), axis: .vertical)
+              axis: .vertical)
               .labelsHidden().lineLimit(4...9)
           } header: {
             Text("Your answer")
           } footer: {
-            Text("The agent will retry this submission with your answer.")
+            Text(question.liveID == nil
+              ? "The answer will be used to review this submission again."
+              : "Grading will continue with your answer.")
           }
           if !failure.isEmpty { Section { FormError(message: failure) } }
         }
@@ -60,7 +62,7 @@ struct GroupQuestionSheet: View {
       .toolbar {
         ToolbarItem(placement: .cancellationAction) { Button("Later") { dismiss() } }
         ToolbarItem(placement: .confirmationAction) {
-          Button("Send and Retry") { if let question = current { submit(question) } }
+          Button("Send Answer") { if let question = current { submit(question) } }
             .disabled((answers[current?.id ?? ""] ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
         }
       }
@@ -104,8 +106,8 @@ struct GroupQuestionSheet: View {
       defer { sending = false }
       do {
         try await model.action(route + "/answer-group-question", values: [
-          "homeworkGeneration": snapshot.generation, "index": question.group.queue,
-          "issue": question.issue, "answer": answer
+          "homeworkGeneration": snapshot.generation, "index": question.queue,
+          "issue": question.issue, "answer": answer, "questionId": question.liveID ?? 0
         ])
       } catch { failure = error.localizedDescription }
     }

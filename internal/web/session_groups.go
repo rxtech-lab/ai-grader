@@ -3,6 +3,7 @@ package web
 import (
 	"context"
 	"crypto/sha256"
+	"errors"
 	"fmt"
 	"net/http"
 	"path/filepath"
@@ -233,8 +234,50 @@ func (sess *session) saveIdentification(ctx context.Context, req agent.Request, 
 	return err
 }
 
+type instructorQuestion struct {
+	id     uint64
+	answer chan string
+}
+
+func (sess *session) waitForInstructor(ctx context.Context, j *job, issue string) (string, error) {
+	issue = strings.TrimSpace(issue)
+	if issue == "" || len(issue) > 8000 {
+		return "", errors.New("the agent did not provide a short clarification question")
+	}
+	sess.mu.Lock()
+	if sess.closed || j.status != jobGrading || ctx.Err() != nil {
+		sess.mu.Unlock()
+		return "", context.Canceled
+	}
+	if j.instructor != nil {
+		sess.mu.Unlock()
+		return "", errors.New("an instructor question is already pending")
+	}
+	j.rev++
+	pending := &instructorQuestion{id: j.rev, answer: make(chan string, 1)}
+	j.instructor, j.issue = pending, issue
+	applyEvent(j, sess.hw, "Waiting for instructor: "+issue, agent.Event{})
+	sess.notify()
+	sess.mu.Unlock()
+
+	select {
+	case answer := <-pending.answer:
+		return answer, ctx.Err()
+	case <-ctx.Done():
+		sess.mu.Lock()
+		if j.instructor == pending {
+			j.instructor, j.issue = nil, ""
+			j.rev++
+			sess.notify()
+		}
+		sess.mu.Unlock()
+		return "", ctx.Err()
+	}
+}
+
 func (s *Server) answerGroupQuestion(r *http.Request, in struct {
 	Generation uint64 `json:"homeworkGeneration"`
+	QuestionID uint64 `json:"questionId"`
 	Index      int    `json:"index"`
 	Issue      string `json:"issue"`
 	Answer     string `json:"answer"`
@@ -250,12 +293,21 @@ func (s *Server) answerGroupQuestion(r *http.Request, in struct {
 	sess.op.Lock()
 	defer sess.op.Unlock()
 	sess.mu.Lock()
-	if sess.closed || !sess.hw.GroupWork || sess.generation != in.Generation || in.Index < 0 || in.Index >= len(sess.jobs) || sess.hiddenSubmission(in.Index) {
+	if sess.closed || sess.generation != in.Generation || in.Index < 0 || in.Index >= len(sess.jobs) || sess.hiddenSubmission(in.Index) {
 		sess.mu.Unlock()
 		return nil, httpError(409, "the hand-in changed. Reopen the question")
 	}
 	j := sess.jobs[in.Index]
-	if j.retry == nil || j.issue != in.Issue || j.status != jobError {
+	if pending := j.instructor; pending != nil && j.status == jobGrading && pending.id == in.QuestionID && j.issue == in.Issue {
+		j.instructor, j.issue = nil, ""
+		j.rev++
+		applyEvent(j, sess.hw, "Instructor: "+answer, agent.Event{})
+		pending.answer <- answer
+		sess.notify()
+		sess.mu.Unlock()
+		return map[string]bool{"continued": true}, nil
+	}
+	if in.QuestionID != 0 || !sess.hw.GroupWork || j.retry == nil || j.issue != in.Issue || j.status != jobError {
 		sess.mu.Unlock()
 		return nil, httpError(409, "this question is no longer pending")
 	}

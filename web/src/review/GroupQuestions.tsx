@@ -10,28 +10,33 @@ import { useFeedback } from "../components/Feedback";
 
 export function GroupQuestions({ session, jobs }: { session: HomeworkSession; jobs: Record<number, Job> }) {
   const feedback = useFeedback();
-  const pending = (session.groups ?? []).filter(g => jobs[g.queue]?.issue);
+  const pending = Object.values(jobs).flatMap(job => {
+    if (!job.issue) return [];
+    const group = session.groups?.find(g => g.queue === job.index);
+    const row = session.rows.find(r => r.queue === job.index);
+    if (!group && !row) return [];
+    const id = `${job.index}/${job.questionId ?? job.finishedAt}`;
+    return [{ id, job, name: group?.name ?? row?.name, file: group?.file }];
+  });
   const [selected, setSelected] = useState("");
   const [answers, setAnswers] = useState<Record<string, string>>({});
   const [open, setOpen] = useState(false);
   const [sending, setSending] = useState(false);
-  const hasQuestions = pending.length > 0;
-  useEffect(() => { setOpen(hasQuestions); }, [hasQuestions]);
-  const group = pending.find(g => g.id === selected) ?? pending[0];
-  if (!group) return null;
-  const job = jobs[group.queue];
-  const key = group.id + "/" + job.finishedAt;
-  const answer = answers[key] ?? "";
-  const change = (text: string) => setAnswers(prev => ({ ...prev, [key]: text }));
+  const current = pending.find(q => q.id === selected) ?? pending[0];
+  const key = current?.id;
+  useEffect(() => { setOpen(!!key); }, [key]);
+  if (!current) return null;
+  const { job, id: draftKey } = current;
+  const answer = answers[draftKey] ?? "";
+  const change = (text: string) => setAnswers(prev => ({ ...prev, [draftKey]: text }));
   const submit = async () => {
     if (!job.issue || !answer.trim() || sending) return;
     const { classId, id } = session.homework;
     const issue = job.issue;
     setSending(true);
-    const sent = await feedback.run("Sending answer…", () =>
-      api.answerGroupQuestion(classId, id, session.generation, job.index, issue, answer.trim()), "Answer sent");
+    await feedback.run("Sending answer…", () =>
+      api.answerGradingQuestion(classId, id, session.generation, job.index, issue, answer.trim(), job.questionId), "Answer sent");
     setSending(false);
-    if (sent && pending.length === 1) setOpen(false);
   };
 
   return <>
@@ -41,16 +46,16 @@ export function GroupQuestions({ session, jobs }: { session: HomeworkSession; jo
       <DialogTitle>Grading questions</DialogTitle>
       <DialogContent dividers>
         <Stack spacing={2.5}>
-          {pending.length > 1 && <TextField select label="Submission" value={group.id}
+          {pending.length > 1 && <TextField select label="Submission" value={current.id}
             onChange={e => setSelected(e.target.value)} disabled={sending}>
-            {pending.map(g => <MenuItem key={g.id} value={g.id}>{g.name} · {g.file}</MenuItem>)}
+            {pending.map(q => <MenuItem key={q.id} value={q.id}>{q.name}{q.file && ` · ${q.file}`}</MenuItem>)}
           </TextField>}
           <div>
-            <Typography variant="subtitle1" sx={{ fontWeight: 600 }}>{group.name}</Typography>
-            <Typography variant="body2" color="text.secondary" sx={{ overflowWrap: "anywhere" }}>{group.file}</Typography>
+            <Typography variant="subtitle1" sx={{ fontWeight: 600 }}>{current.name}</Typography>
+            {current.file && <Typography variant="body2" color="text.secondary" sx={{ overflowWrap: "anywhere" }}>{current.file}</Typography>}
           </div>
           <Alert severity="warning" sx={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>
-            <Typography sx={{ fontWeight: 600 }}>{job.identifyOnly ? "Identify group members" : "Review group grading"}</Typography>
+            <Typography sx={{ fontWeight: 600 }}>{job.identifyOnly ? "Identify group members" : "Instructor clarification"}</Typography>
             {job.issue}
           </Alert>
           {!!session.groupRoster?.length && <Autocomplete options={session.groupRoster} value={null} blurOnSelect
@@ -58,13 +63,13 @@ export function GroupQuestions({ session, jobs }: { session: HomeworkSession; jo
             onChange={(_, s) => { if (s) change([answer, [s.name, s.studentId].filter(Boolean).join(" · ")].filter(Boolean).join("\n")); }}
             renderInput={params => <TextField {...params} label="Add a student from the class roster" />} />}
           <TextField multiline minRows={4} maxRows={9} label="Your answer" value={answer}
-            placeholder="Confirm the members or explain how to assess their contributions."
-            onChange={e => change(e.target.value)} helperText="The agent will retry this submission with your answer." />
+            onChange={e => change(e.target.value)}
+            helperText={job.questionId ? "Grading will continue with your answer." : "The answer will be used to review this submission again."} />
         </Stack>
       </DialogContent>
       <DialogActions>
         <Button disabled={sending} onClick={() => setOpen(false)}>Later</Button>
-        <Button variant="contained" disabled={sending || !answer.trim()} onClick={submit}>Send and retry</Button>
+        <Button variant="contained" disabled={sending || !answer.trim()} onClick={submit}>Send answer</Button>
       </DialogActions>
     </Dialog>
   </>;

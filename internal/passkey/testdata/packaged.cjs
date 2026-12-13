@@ -216,7 +216,7 @@ async function request(method,url,payload){
 }
 async function homeworkCommand(name){
   if (windows) await control("press","MoreButton");
-  else await control("press","Homework");
+  else await control("press","More Actions");
   await control("press",name+(windows?"":"…"));
 }
 async function nativeExport(output){

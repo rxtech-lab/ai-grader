@@ -199,7 +199,7 @@ func (p *ACPProvider) Grade(ctx context.Context, req Request, progress func(stri
 		if err != nil {
 			return grader.Result{}, err
 		}
-		return parseMembership(extractJSONObject(text), grader.Usage{Model: req.Model})
+		return parseMembership(text, grader.Usage{Model: req.Model})
 	}
 	var repos repository.Reader
 	for _, part := range parts {
@@ -271,7 +271,7 @@ func (p *ACPProvider) Grade(ctx context.Context, req Request, progress func(stri
 		return grader.Result{}, err
 	}
 	usage := grader.Usage{Model: req.Model}
-	result, err := parseResult(extractJSONObject(text), usage, req.Homework)
+	result, err := parseResult(text, usage, req.Homework)
 	if err != nil {
 		return grader.Result{}, err
 	}
@@ -295,6 +295,7 @@ func (p *ACPProvider) Grade(ctx context.Context, req Request, progress func(stri
 }
 
 func runACPSubmission(ctx context.Context, spec ACPLaunchSpec, req Request, prompt, schema, contextText string, parts []input, tools []ChatTool, progress func(string)) (string, error) {
+	prompt, schema = req.clarificationPrompt(prompt, schema)
 	prompt += "\n\nReturn ONLY a valid JSON object matching this JSON Schema (no markdown code fences or extra prose):\n" + schema
 	progress("Starting ACP client")
 	conn, err := startACPConn(ctx, spec)
@@ -341,7 +342,14 @@ func runACPSubmission(ctx context.Context, spec ACPLaunchSpec, req Request, prom
 	} else {
 		progress("Grading submission")
 	}
-	return conn.prompt(blocks)
+	text, err := conn.prompt(blocks)
+	if err != nil {
+		return "", err
+	}
+	return req.continueGrading(ctx, extractJSONObject(text), func(answer string) (string, error) {
+		text, err := conn.prompt([]acpContentBlock{{Type: "text", Text: answer}})
+		return extractJSONObject(text), err
+	})
 }
 
 func (p *ACPProvider) runTurn(ctx context.Context, model string, tools []ChatTool, events func(Event) error, blocks []acpContentBlock, files ...ChatAttachment) (string, error) {

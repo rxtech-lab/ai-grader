@@ -42,7 +42,6 @@ func (s *Server) routes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/classes/{cid}/report", handle(s.classReport))
 	mux.HandleFunc("POST /api/roster/preview", handle(s.previewRoster))
 	mux.HandleFunc("POST /api/roster/suggest-name", handle(s.suggestClassName))
-
 	mux.HandleFunc("GET /api/students", handle(s.listStudents))
 	mux.HandleFunc("PUT /api/students/{sid}", handle(s.updateStudent))
 	mux.HandleFunc("GET /api/students/{sid}/impact", handle(s.studentImpact))
@@ -64,6 +63,7 @@ func (s *Server) routes(mux *http.ServeMux) {
 	mux.HandleFunc("PUT "+hw+"/group-name", handle(s.renameGroup))
 	mux.HandleFunc("POST "+hw+"/submissions/{sid}/delete", handle(s.deleteSubmission))
 	mux.HandleFunc("POST "+hw+"/grade", handle(s.grade))
+	mux.HandleFunc("PUT "+hw+"/grading-pause", handle(s.setGradingPaused))
 	mux.HandleFunc("POST "+hw+"/cancel", handle(s.cancel))
 	mux.HandleFunc("POST "+hw+"/score", handle(s.saveScore))
 	mux.HandleFunc("POST "+hw+"/annotation", handle(s.saveAnnotation))

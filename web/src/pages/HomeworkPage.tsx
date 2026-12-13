@@ -231,7 +231,7 @@ export function HomeworkPage() {
         {stats.identifying > 0 && <Chip size="small" icon={<CircularProgress size={12} color="inherit" />} label={`${stats.identifying} identifying`} color="primary" />}
         {stats.active > stats.identifying && <Chip size="small" icon={<CircularProgress size={12} color="inherit" />} label={`${stats.active - stats.identifying} grading`} color="primary" />}
         {stats.queued > 0 && <Chip size="small" label={`${stats.queued} queued`} />}
-        {hw.groupWork && <GroupQuestions key={session.generation} session={session} jobs={jobs} />}
+        <GroupQuestions key={session.generation} session={session} jobs={jobs} />
         {stats.failed > 0 && <Chip size="small" label={`${stats.failed} failed`} color="error" />}
         <Box sx={{ flex: 1 }} />
         <Tooltip title="Submissions graded in parallel">
