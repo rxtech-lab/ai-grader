@@ -13,7 +13,7 @@ struct GradesView: View {
   @ObservedObject var model: Workspace
   @Binding var pane: Pane
   /// Opens the grading-questions sheet at the given question.
-  var answerQuestion: (GroupQuestion.ID) -> Void = { _ in }
+  let answerQuestion: (GroupQuestion) -> Void
   @FocusState private var focused: EditKey?
   @State private var marking: MarkSelection?
   @State private var question: QuestionSelection?
@@ -54,7 +54,9 @@ struct GradesView: View {
               }
               grades(row, snap, showIdentity: picker == nil)
             }
-          case .activity: ActivityLog(job: model.review.jobs[row.queue])
+          case .activity:
+            ActivityLog(job: model.review.jobs[row.queue], question: model.review.groupQuestion(for: row.queue),
+              answerQuestion: answerQuestion)
           }
         } else {
           ContentUnavailableView("No Student Selected", systemImage: "person.crop.circle")
@@ -146,15 +148,13 @@ struct GradesView: View {
 
 extension GradesView {
   @ViewBuilder private func notices(_ row: Row, job: Job?, record: Record?) -> some View {
-    if job?.status == "error", let message = job?.error {
-      if let question = model.review.groupQuestions.first(where: { $0.queue == row.queue }) {
-        Notice(
-          symbol: "questionmark.bubble.fill", tint: .orange, title: "The agent needs your answer",
-          text: question.issue, actionTitle: "Answer Question", actionID: "answer-group-question",
-          action: { answerQuestion(question.id) })
-      } else {
-        Notice(symbol: "xmark.octagon.fill", tint: .red, title: nil, text: message)
-      }
+    if let question = model.review.groupQuestion(for: row.queue) {
+      Notice(
+        symbol: "questionmark.bubble.fill", tint: .orange, title: "The agent needs your answer",
+        text: question.issue, actionTitle: "Answer Question", actionID: "answer-group-question",
+        action: { answerQuestion(question) })
+    } else if job?.status == "error", let message = job?.error {
+      Notice(symbol: "xmark.octagon.fill", tint: .red, title: nil, text: message)
     }
     if let evidence = record?.memberEvidence {
       Notice(

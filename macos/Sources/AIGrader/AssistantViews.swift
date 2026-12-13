@@ -256,31 +256,38 @@ struct MarkdownText: View, Equatable {
 
 struct ToolCallCard: View {
   let call: ToolCall
+  let showError: () -> Void
 
   var body: some View {
-    VStack(alignment: .leading, spacing: 6) {
-      HStack(spacing: 10) {
-        Image(systemName: "wrench.and.screwdriver")
-          .foregroundStyle(.secondary)
-        Text(call.title).fontWeight(.medium)
-        Spacer(minLength: 8)
-        switch call.status {
-        case .running:
-          ProgressView().controlSize(.small)
-          Text("Running").foregroundStyle(.secondary)
-        case .succeeded:
-          Label("Completed", systemImage: "checkmark.circle.fill").foregroundStyle(.green)
-        case .failed:
-          Label("Failed", systemImage: "exclamationmark.circle.fill").foregroundStyle(.red)
-        case .interrupted:
-          Label("Interrupted", systemImage: "pause.circle").foregroundStyle(.secondary)
-        }
-      }
-      if call.status == .failed, let reason = call.error, !reason.isEmpty {
-        Text(reason)
-          .foregroundStyle(.secondary)
-          .fixedSize(horizontal: false, vertical: true)
-          .textSelection(.enabled)
+    if call.status == .failed {
+      Button(action: showError) { card.contentShape(Rectangle()) }
+        .buttonStyle(.plain)
+        .help("Show tool error details")
+        .accessibilityHint("Opens the error details for this tool")
+    } else {
+      card
+    }
+  }
+
+  private var card: some View {
+    HStack(spacing: 10) {
+      Image(systemName: "wrench.and.screwdriver")
+        .foregroundStyle(.secondary)
+      Text(call.title).fontWeight(.medium)
+      Spacer(minLength: 8)
+      switch call.status {
+      case .running:
+        ProgressView().controlSize(.small)
+        Text("Running").foregroundStyle(.secondary)
+      case .succeeded:
+        Label("Completed", systemImage: "checkmark.circle.fill").foregroundStyle(.green)
+      case .failed:
+        Label("Failed", systemImage: "exclamationmark.circle.fill").foregroundStyle(.red)
+        Image(systemName: "chevron.right")
+          .font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+          .accessibilityHidden(true)
+      case .interrupted:
+        Label("Interrupted", systemImage: "pause.circle").foregroundStyle(.secondary)
       }
     }
     .font(.callout)

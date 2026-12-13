@@ -35,6 +35,51 @@ final class GroupReviewTests: XCTestCase {
     return try JSONDecoder().decode(Snapshot.self, from: Data(json.utf8))
   }
 
+  func testLiveQuestionFollowsSubmissionAcrossUpdatesAndCancellation() throws {
+    var review = Review()
+    review.apply(try snapshot())
+    review.selected = "c"
+    let json = """
+      {"index":0,"status":"grading","issue":"Who contributed?","questionId":11,
+       "questionOptions":["Lin","Sam"],"multiSelect":true,
+       "log":[{"kind":"status","text":"Waiting for instructor: Who contributed?"}]}
+      """
+    var job = try JSONDecoder().decode(Job.self, from: Data(json.utf8))
+    review.jobs[0] = job
+    let question = try XCTUnwrap(review.groupQuestion(for: 0))
+    XCTAssertEqual(question.name, "Group 7")
+    XCTAssertEqual(question.liveID, 11)
+    XCTAssertEqual(question.options, ["Lin", "Sam"])
+    XCTAssertTrue(question.multiSelect)
+    XCTAssertEqual(review.groupQuestions.map(\.id), [question.id])
+    XCTAssertNil(review.groupQuestion(for: -1))
+    review.apply(try snapshot())
+    XCTAssertEqual(review.groupQuestions.first?.id, question.id)
+
+    job.questionId = 12
+    review.jobs[0] = job
+    XCTAssertNotEqual(try XCTUnwrap(review.groupQuestion(for: 0)).id, question.id)
+    job.issue = nil
+    job.questionId = nil
+    review.jobs[0] = job
+    XCTAssertTrue(review.groupQuestions.isEmpty)
+
+    let canceled = Job(index: 0, status: "canceled", error: nil, grades: nil, log: job.log, drawings: nil)
+    review.jobs[0] = canceled
+    XCTAssertEqual(canceled.lastInstructorPrompt, question.issue)
+    XCTAssertTrue(review.groupQuestions.isEmpty)
+  }
+
+  func testGroupRetryRemainsAnswerableWithoutLiveQuestionID() throws {
+    var review = Review()
+    review.apply(try snapshot(identified: false))
+    review.jobs[0] = Job(issue: "Which team?", index: 0, status: "error", error: "Missing team",
+      grades: nil, log: nil, drawings: nil, identifyOnly: true, finishedAt: 42)
+    let question = try XCTUnwrap(review.groupQuestion(for: 0))
+    XCTAssertTrue(question.identifying)
+    XCTAssertNil(question.liveID)
+  }
+
   func testSavedReviewRequiresAllMembers() throws {
     var review = Review()
     review.apply(try snapshot())

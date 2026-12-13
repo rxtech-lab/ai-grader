@@ -54,6 +54,9 @@ extension EditorView {
         } catch { self.error = error.localizedDescription }
       }
       .sheet(item: $openTable) { table in MarksSheet(table: table) { savedExport = $0 } }
+      .sheet(item: $failedTool) { call in
+        ToolErrorSheet(title: call.title, errors: [call.error])
+      }
       .alert(
         "Save Export Recipe",
         isPresented: Binding(get: { recipe != nil }, set: { if !$0 { recipe = nil } }),
@@ -147,7 +150,9 @@ extension EditorView {
     VStack(alignment: .leading, spacing: 8) {
       Label("Assistant", systemImage: "sparkles")
         .font(.callout.weight(.semibold)).foregroundStyle(.tint)
-      ForEach(entry.tools) { ToolCallCard(call: $0) }
+      ForEach(entry.tools) { call in
+        ToolCallCard(call: call) { failedTool = call }
+      }
       if !entry.text.isEmpty { MarkdownText(source: entry.text).equatable() }
       if session.streaming && entry.id == messages.last?.id { StreamingDots().padding(.vertical, 4) }
       ForEach(entry.tables) { table in

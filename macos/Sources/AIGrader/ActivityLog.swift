@@ -6,14 +6,18 @@ import SwiftUI
 /// output unless the user turns following off.
 struct ActivityLog: View {
   let job: Job?
+  var question: GroupQuestion?
+  var answerQuestion: (GroupQuestion) -> Void = { _ in }
+  @State private var closedQuestion: ActivityItem?
   @State private var follow = true
   @State private var failedTool: ActivityItem?
   var body: some View {
     if let job, job.status != "idle" {
-      let items = ActivityItem.build(job.log ?? [], job: job)
-      let working = job.active && items.last?.isRunning != true
+      let items = ActivityItem.build(job.log ?? [], job: job, question: question)
+      let answer = question.map { pending in { answerQuestion(pending) } }
+      let working = job.active && question == nil && items.last?.isRunning != true
       VStack(spacing: 0) {
-        ActivityHeader(job: job, steps: items.reduce(0) { $0 + $1.stepCount }, follow: $follow)
+        ActivityHeader(job: job, steps: items.reduce(0) { $0 + $1.stepCount }, follow: $follow, answer: answer)
         Divider()
         ScrollViewReader { proxy in
           ScrollView {
@@ -21,7 +25,10 @@ struct ActivityLog: View {
               ForEach(Array(items.enumerated()), id: \.element.id) { offset, item in
                 ActivityRow(
                   item: item, first: offset == 0, last: offset == items.count - 1 && !working,
-                  showError: { failedTool = item })
+                  showError: { failedTool = item },
+                  showQuestion: {
+                    if let answer { answer() } else { closedQuestion = item }
+                  })
               }
               if working {
                 ActivityRow(
@@ -42,7 +49,28 @@ struct ActivityLog: View {
           }
         }
       }
-      .sheet(item: $failedTool) { ToolErrorSheet(item: $0) }
+      .sheet(item: $closedQuestion) { item in
+        NavigationStack {
+          Form {
+            Section {
+              Text(item.text).textSelection(.enabled)
+            } header: {
+              Text("Instructor clarification")
+            } footer: {
+              Text("Grading was canceled before an answer was received. Start grading again to continue.")
+            }
+          }
+          .formStyle(.grouped)
+          .navigationTitle("Question Closed")
+          .toolbar {
+            ToolbarItem(placement: .confirmationAction) {
+              Button("Done") { closedQuestion = nil }.keyboardShortcut(.defaultAction)
+            }
+          }
+        }
+        .sheetFrame(width: 520, height: 360)
+      }
+      .sheet(item: $failedTool) { ToolErrorSheet(title: $0.text, errors: $0.toolErrors) }
     } else {
       ContentUnavailableView(
         "No Activity", systemImage: "waveform.path.ecg",
@@ -55,10 +83,14 @@ private struct ActivityHeader: View {
   let job: Job
   let steps: Int
   @Binding var follow: Bool
+  let answer: (() -> Void)?
   private struct Badge {
     let label: String, symbol: String?, tint: Color
   }
   private var state: Badge {
+    if answer != nil {
+      return Badge(label: "Needs answer", symbol: "questionmark.bubble.fill", tint: .orange)
+    }
     switch job.status {
     case "grading":
       return Badge(label: job.reviewing == true ? "Reviewing" : "Grading", symbol: nil, tint: .accentColor)
@@ -70,20 +102,31 @@ private struct ActivityHeader: View {
     default: return Badge(label: job.status.capitalized, symbol: "circle", tint: .secondary)
     }
   }
+  private var badge: some View {
+    HStack(spacing: 5) {
+      if let symbol = state.symbol {
+        Image(systemName: symbol)
+      } else {
+        ProgressView().controlSize(.mini)
+      }
+      Text(state.label)
+    }
+    .font(.caption.weight(.semibold))
+    .padding(.horizontal, 8).padding(.vertical, 3)
+    .background(state.tint.opacity(0.15), in: Capsule())
+    .foregroundStyle(state.tint)
+  }
+
   var body: some View {
     HStack(spacing: 8) {
-      HStack(spacing: 5) {
-        if let symbol = state.symbol {
-          Image(systemName: symbol)
-        } else {
-          ProgressView().controlSize(.mini)
-        }
-        Text(state.label)
+      if let answer {
+        Button(action: answer) { badge }
+          .buttonStyle(.plain)
+          .help("Answer instructor question")
+          .accessibilityIdentifier("activity-answer-badge")
+      } else {
+        badge
       }
-      .font(.caption.weight(.semibold))
-      .padding(.horizontal, 8).padding(.vertical, 3)
-      .background(state.tint.opacity(0.15), in: Capsule())
-      .foregroundStyle(state.tint)
       if let started = job.startedAt {
         TimelineView(.periodic(from: .now, by: 1)) { context in
           let end = job.finishedAt ?? context.date.timeIntervalSince1970 * 1000
@@ -123,6 +166,7 @@ private enum StepState {
 private struct ActivityItem: Identifiable {
   enum Kind {
     case step(StepState, count: Int)
+    case instructor(closed: Bool)
     case question(number: String?)
     case entry(String)
   }
@@ -137,11 +181,12 @@ private struct ActivityItem: Identifiable {
     return false
   }
   var stepCount: Int {
+    if case .instructor = kind { return 1 }
     if case .step(_, let count) = kind { return count }
     return 0
   }
 
-  static func build(_ log: [LogLine], job: Job) -> [ActivityItem] {
+  static func build(_ log: [LogLine], job: Job, question: GroupQuestion?) -> [ActivityItem] {
     var items: [ActivityItem] = []
     for (index, line) in log.enumerated() {
       switch line.kind {
@@ -167,6 +212,15 @@ private struct ActivityItem: Identifiable {
       default:
         items.append(ActivityItem(id: index, kind: .entry(line.kind), text: line.text))
       }
+    }
+    // Only the structured pending question can accept an answer. A canceled
+    // attempt retains the last prompt in its log for read-only inspection.
+    if let question {
+      if job.lastInstructorPrompt == question.issue { items.removeLast() }
+      items.append(ActivityItem(id: log.count, kind: .instructor(closed: false), text: question.issue))
+    } else if job.status == "canceled", let issue = job.lastInstructorPrompt {
+      items.removeLast()
+      items.append(ActivityItem(id: log.count, kind: .instructor(closed: true), text: issue))
     }
     return items
   }
@@ -196,6 +250,7 @@ private struct ActivityRow: View {
   let first: Bool
   let last: Bool
   var showError: () -> Void = {}
+  var showQuestion: () -> Void = {}
 
   private static let pad: CGFloat = 5
   private static let icon: CGFloat = 18
@@ -204,7 +259,12 @@ private struct ActivityRow: View {
   var body: some View {
     InspectorScrollSample.active?.activityBodies += 1
     return Group {
-      if item.toolErrors.isEmpty {
+      if case .instructor(let closed) = item.kind {
+        Button(action: showQuestion) { row.contentShape(Rectangle()) }
+          .buttonStyle(.plain)
+          .help(closed ? "View closed question" : "Answer instructor question")
+          .accessibilityIdentifier("activity-instructor-question")
+      } else if item.toolErrors.isEmpty {
         row
       } else {
         Button(action: showError) {
@@ -257,6 +317,8 @@ private struct ActivityRow: View {
       case .failed: symbol("xmark.circle.fill", .red)
       case .canceled: symbol("minus.circle.fill", .secondary)
       }
+    case .instructor(let closed):
+      symbol("questionmark.bubble.fill", closed ? .secondary : .orange)
     case .question(let number):
       ZStack {
         Circle().fill(Color.accentColor)
@@ -312,6 +374,16 @@ private struct ActivityRow: View {
         }
       }
       .font(.callout)
+    case .instructor(let closed):
+      HStack {
+        VStack(alignment: .leading, spacing: 3) {
+          Text(closed ? "Question closed" : "Waiting for instructor")
+            .font(.callout.weight(.semibold))
+          Text(item.text).font(.callout).foregroundStyle(.secondary).lineLimit(2)
+        }
+        Spacer(minLength: 0)
+        Image(systemName: "chevron.right").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+      }
     case .question(let number):
       VStack(alignment: .leading, spacing: 1) {
         if let number {
@@ -358,8 +430,9 @@ private struct ActivityRow: View {
   }
 }
 
-private struct ToolErrorSheet: View {
-  let item: ActivityItem
+struct ToolErrorSheet: View {
+  let title: String
+  let errors: [String?]
   @Environment(\.dismiss) private var dismiss
 
   var body: some View {
@@ -367,20 +440,20 @@ private struct ToolErrorSheet: View {
       ScrollView {
         VStack(alignment: .leading, spacing: 16) {
           Label {
-            Text(item.text).font(.headline)
+            Text(title).font(.headline)
           } icon: {
             Image(systemName: "xmark.circle.fill").foregroundStyle(.red)
           }
           .accessibilityAddTraits(.isHeader)
 
-          ForEach(item.toolErrors.indices, id: \.self) { index in
+          ForEach(errors.indices, id: \.self) { index in
             VStack(alignment: .leading, spacing: 6) {
-              if item.toolErrors.count > 1 {
+              if errors.count > 1 {
                 Text("Failed attempt \(index + 1)")
                   .font(.subheadline.weight(.semibold))
                   .accessibilityAddTraits(.isHeader)
               }
-              errorMessage(item.toolErrors[index])
+              errorMessage(errors[index])
                 .textSelection(.enabled)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(12)
