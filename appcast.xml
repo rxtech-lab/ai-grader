@@ -1,25 +1,29 @@
 <?xml version='1.0' encoding='utf-8'?>
-<rss xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle" version="2.0"><channel><title>AI Grader</title><item><title>AI Grader v1.2.0</title><sparkle:version>91</sparkle:version><sparkle:shortVersionString>1.2.0</sparkle:shortVersionString><sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion><description sparkle:format="markdown"># [1.2.0](https://github.com/rxtech-lab/ai-grader/compare/v1.1.0...v1.2.0) (2026-12-12)
+<rss xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle" version="2.0"><channel><title>AI Grader</title><item><title>AI Grader v1.3.0</title><sparkle:version>113</sparkle:version><sparkle:shortVersionString>1.3.0</sparkle:shortVersionString><sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion><description sparkle:format="markdown"># [1.3.0](https://github.com/rxtech-lab/ai-grader/compare/v1.2.0...v1.3.0) (2026-12-13)
 
 
 ### Bug Fixes
 
-* **macos:** keep submission previews in sync with selection ([#19](https://github.com/rxtech-lab/ai-grader/issues/19)) ([b1d3a7e](https://github.com/rxtech-lab/ai-grader/commit/b1d3a7e0621c9f2480c21d315b6d434875ea4ec6))
+* **assistant:** handle inline attachment paths ([#29](https://github.com/rxtech-lab/ai-grader/issues/29)) ([43cd942](https://github.com/rxtech-lab/ai-grader/commit/43cd9421513772fe467751e514a59a754b603ca7))
+* **assistant:** link matching team uploads and retain tool failure details ([#30](https://github.com/rxtech-lab/ai-grader/issues/30)) ([60d0421](https://github.com/rxtech-lab/ai-grader/commit/60d04212e259450cd1ffd1d222409b31f48292a1))
+* **grading:** reuse reviewer panels for pending grading ([#28](https://github.com/rxtech-lab/ai-grader/issues/28)) ([6a483d3](https://github.com/rxtech-lab/ai-grader/commit/6a483d333eb70ad387c33fd03409e00783a76e76))
+* **grading:** show tool failure details in activity log ([#25](https://github.com/rxtech-lab/ai-grader/issues/25)) ([52a599b](https://github.com/rxtech-lab/ai-grader/commit/52a599bb6131c527b10a4946c59073f3855baa79))
+* **macos:** surface instructor questions and assistant tool errors ([#31](https://github.com/rxtech-lab/ai-grader/issues/31)) ([9c2bc4e](https://github.com/rxtech-lab/ai-grader/commit/9c2bc4ed3c50ce2ef22e68bbf6a12b65c335e13c))
+* **release:** publish distributions from public source ([#22](https://github.com/rxtech-lab/ai-grader/issues/22)) ([58bed2b](https://github.com/rxtech-lab/ai-grader/commit/58bed2baf87a8045c094475732d3bd66d1c9e1be))
+* **release:** sign macOS builds with the macOS 26 SDK ([#23](https://github.com/rxtech-lab/ai-grader/issues/23)) ([e9147fa](https://github.com/rxtech-lab/ai-grader/commit/e9147fa8e428f9770525ea88c1f164a3b90f9ee9))
+* **runner:** skip unused offline runtimes during recovery ([#24](https://github.com/rxtech-lab/ai-grader/issues/24)) ([316188b](https://github.com/rxtech-lab/ai-grader/commit/316188b7679bee6213cc83e822c0da1b877c01cf))
 
 
 ### Features
 
-* add Apple container support and improve grading workflows ([#17](https://github.com/rxtech-lab/ai-grader/issues/17)) ([2b8955f](https://github.com/rxtech-lab/ai-grader/commit/2b8955fbff6f58463a11cf13cd851057cb980f58))
-* **assistant:** add filtered marks tables and exports ([#20](https://github.com/rxtech-lab/ai-grader/issues/20)) ([0b83cae](https://github.com/rxtech-lab/ai-grader/commit/0b83caebbf7e8c8465c50fd3e0845784e184b814))
-* expand group grading and add ACP agent support ([#21](https://github.com/rxtech-lab/ai-grader/issues/21)) ([9296c74](https://github.com/rxtech-lab/ai-grader/commit/9296c74cddbd70235e28e39a4c06845b59b60323))
-* **grades:** add configurable display scale ([#18](https://github.com/rxtech-lab/ai-grader/issues/18)) ([7f3b0f5](https://github.com/rxtech-lab/ai-grader/commit/7f3b0f55ab2a420fcb2e529e0ec75fc654acbcc1))
-* improve grading review and run code in assistant chat ([#16](https://github.com/rxtech-lab/ai-grader/issues/16)) ([279c3e6](https://github.com/rxtech-lab/ai-grader/commit/279c3e6d2d3e725bb75dd1af1ea3136a681431fb))
-* migrate to native desktop ui ([#15](https://github.com/rxtech-lab/ai-grader/issues/15)) ([23e625a](https://github.com/rxtech-lab/ai-grader/commit/23e625ae4eef49057d786635e0edfe13242bd485))
+* **grading:** add reviewer agents and instructor answer choices ([#27](https://github.com/rxtech-lab/ai-grader/issues/27)) ([f765bc8](https://github.com/rxtech-lab/ai-grader/commit/f765bc86816fecba284446dfe9cc62d47c72c136))
+* **grading:** connect GitHub for repository grading ([#26](https://github.com/rxtech-lab/ai-grader/issues/26)) ([26ace0c](https://github.com/rxtech-lab/ai-grader/commit/26ace0cc422d3250d57856dd299a580e39116d74))
+* **grading:** send macOS and web notifications on completion ([#32](https://github.com/rxtech-lab/ai-grader/issues/32)) ([b5341ea](https://github.com/rxtech-lab/ai-grader/commit/b5341ea1d5efcace11d3dbfd6437ec9848554979))
 
 
 
-</description><enclosure url="https://rxtech-lab.github.io/ai-grader/releases/v1.2.0/AI-Grader-macOS-universal.zip" length="27869460" type="application/octet-stream" sparkle:edSignature="0VqoB+lr5umH99/BsXuw0JQMFaj/6R5WWocbXKPviGsfct4VoJPtR3zbofL5dI3bDM9TApGfU18fP0CKbC+DAA==" /></item></channel></rss>
+</description><enclosure url="https://rxtech-lab.github.io/ai-grader/releases/v1.3.0/AI-Grader-macOS-universal.zip" length="28530713" type="application/octet-stream" sparkle:edSignature="Q4TCaLuwzlJnDspBZSo4efZ3o7vC4ZqhXI/xs+qSB/8iKpbtCOcy60XlxNiGlsavuc+GvPhc5V4y09OHo/98DQ==" /></item></channel></rss>
 <!-- sparkle-signatures:
-edSignature: VYiOC/3Spds7ufSeXi00CiTnuKeNDVqLVaRxETXFNULi1L5o78lKuZPV5UsxZZVzPB5bu6IM7uZ0cipo7mlzAw==
-length: 2303
+edSignature: ZrSxH/9Bk7PBPftUBugIOZHbFnLxRNkURrcwvaVDHNZiDOZffJBKUheRaZkeS35vupaShsOPhYeo348LKyNxBA==
+length: 3243
 -->
