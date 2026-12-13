@@ -36,11 +36,12 @@ const (
 const maxLogLines = 600
 
 type logLine struct {
-	Kind   string `json:"kind"` // status, tool, summary, message, question, mark, grade, deduction
-	Text   string `json:"text"`
-	Status string `json:"status,omitempty"` // Tool lines: running, succeeded, failed.
-	itemID string
-	event  agent.EventKind
+	Kind      string `json:"kind"` // status, tool, summary, message, question, mark, grade, deduction
+	Text      string `json:"text"`
+	Status    string `json:"status,omitempty"` // Tool lines: running, succeeded, failed, canceled.
+	ToolError string `json:"toolError,omitempty"`
+	itemID    string
+	event     agent.EventKind
 }
 
 // job is the grading state of one hand-in in the queue.

@@ -351,16 +351,20 @@ func applyEvent(j *job, hw grader.Homework, status string, e agent.Event) {
 		}
 		appendLine(logLine{Kind: "mark", Text: text})
 	case agent.EventTool:
+		detail := strings.TrimSpace(e.ToolError)
 		// A call reports once when it starts and again when it settles; the
 		// second report updates the original line in place.
 		for i := len(j.log) - 1; i >= 0 && e.ItemID != ""; i-- {
 			if j.log[i].event == agent.EventTool && j.log[i].itemID == e.ItemID {
 				j.log[i].Status = e.ToolStatus
+				j.log[i].ToolError = detail
 				return
 			}
 		}
 		if strings.TrimSpace(e.Text) != "" {
-			appendLine(logLine{Kind: "tool", Text: e.Text, Status: e.ToolStatus, itemID: e.ItemID, event: e.Kind})
+			appendLine(logLine{
+				Kind: "tool", Text: e.Text, Status: e.ToolStatus, ToolError: detail, itemID: e.ItemID, event: e.Kind,
+			})
 		}
 	default:
 		kind := "message"

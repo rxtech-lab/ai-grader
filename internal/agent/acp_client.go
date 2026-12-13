@@ -108,6 +108,10 @@ type acpContentBlock struct {
 	MimeType string `json:"mimeType,omitempty"`
 }
 
+type acpActivityTool struct {
+	label, detail string
+}
+
 type acpMCPHeader struct {
 	Name  string `json:"name"`
 	Value string `json:"value"`
@@ -143,7 +147,7 @@ type acpConn struct {
 	initResult acpInitResult
 	events     func(Event) error
 	toolPrefix string
-	activeTool map[string]string
+	activeTool map[string]acpActivityTool
 	textBuf    strings.Builder
 	sessionID  string
 }
@@ -190,7 +194,7 @@ func startACPConn(ctx context.Context, spec ACPLaunchSpec) (*acpConn, error) {
 		encode:     json.NewEncoder(in),
 		scan:       bufio.NewScanner(out),
 		stderr:     stderr,
-		activeTool: map[string]string{},
+		activeTool: map[string]acpActivityTool{},
 	}
 	conn.scan.Buffer(make([]byte, 64<<10), 16<<20)
 	stopReading := context.AfterFunc(ctx, func() {
@@ -502,14 +506,11 @@ func (c *acpConn) handleUpdate(raw json.RawMessage) error {
 	var envelope struct {
 		SessionID string `json:"sessionId"`
 		Update    struct {
-			SessionUpdate string `json:"sessionUpdate"`
-			ToolCallID    string `json:"toolCallId"`
-			Title         string `json:"title"`
-			Status        string `json:"status"`
-			Content       struct {
-				Type string `json:"type"`
-				Text string `json:"text"`
-			} `json:"content"`
+			SessionUpdate string          `json:"sessionUpdate"`
+			ToolCallID    string          `json:"toolCallId"`
+			Title         string          `json:"title"`
+			Status        string          `json:"status"`
+			Content       json.RawMessage `json:"content"`
 		} `json:"update"`
 	}
 	if err := json.Unmarshal(raw, &envelope); err != nil {
@@ -517,43 +518,70 @@ func (c *acpConn) handleUpdate(raw json.RawMessage) error {
 	}
 	u := envelope.Update
 	switch u.SessionUpdate {
-	case "agent_message_chunk":
-		if u.Content.Type == "" || u.Content.Type == "text" {
-			c.textBuf.WriteString(u.Content.Text)
-			if c.events != nil && u.Content.Text != "" {
-				return c.events(Event{Kind: EventMessage, Text: u.Content.Text})
+	case "agent_message_chunk", "agent_thought_chunk":
+		var content acpContentBlock
+		if json.Unmarshal(u.Content, &content) != nil {
+			return nil
+		}
+		if u.SessionUpdate == "agent_thought_chunk" {
+			if c.events != nil && content.Text != "" {
+				return c.events(Event{Kind: EventReasoning, ItemID: "thought", Text: content.Text})
+			}
+		} else if content.Type == "" || content.Type == "text" {
+			c.textBuf.WriteString(content.Text)
+			if c.events != nil && content.Text != "" {
+				return c.events(Event{Kind: EventMessage, Text: content.Text})
 			}
 		}
-	case "agent_thought_chunk":
-		if c.events != nil && u.Content.Text != "" {
-			return c.events(Event{Kind: EventReasoning, ItemID: "thought", Text: u.Content.Text})
+	case "tool_call", "tool_call_update":
+		if c.events == nil || u.ToolCallID == "" {
+			return nil
 		}
-	case "tool_call":
-		if c.events != nil && u.ToolCallID != "" {
-			label := strings.TrimSpace(u.Title)
-			if label == "" {
-				label = "Using tool"
-			}
-			c.activeTool[u.ToolCallID] = label
-			return c.events(Event{Kind: EventTool, ItemID: u.ToolCallID, Text: label, ToolStatus: "running"})
+		tool := c.activeTool[u.ToolCallID]
+		if tool.label == "" {
+			tool.label = strings.TrimSpace(u.Title)
 		}
-	case "tool_call_update":
-		if c.events != nil && u.ToolCallID != "" {
-			label := c.activeTool[u.ToolCallID]
-			if label == "" {
-				label = strings.TrimSpace(u.Title)
-			}
-			if label == "" {
+		if tool.label == "" {
+			if u.SessionUpdate == "tool_call_update" {
 				return nil
 			}
-			status := mapACPToolStatus(u.Status)
-			if status == "succeeded" || status == "failed" {
-				delete(c.activeTool, u.ToolCallID)
-			}
-			return c.events(Event{Kind: EventTool, ItemID: u.ToolCallID, Text: label, ToolStatus: status})
+			tool.label = "Using tool"
 		}
+		if detail := acpToolText(u.Content); detail != "" {
+			tool.detail = detail
+		}
+		status := mapACPToolStatus(u.Status)
+		event := Event{Kind: EventTool, ItemID: u.ToolCallID, Text: tool.label, ToolStatus: status}
+		if status == "failed" {
+			event.ToolError = tool.detail
+		}
+		if status == "succeeded" || status == "failed" {
+			delete(c.activeTool, u.ToolCallID)
+		} else {
+			c.activeTool[u.ToolCallID] = tool
+		}
+		return c.events(event)
 	}
 	return nil
+}
+
+func acpToolText(raw json.RawMessage) string {
+	var blocks []struct {
+		Type    string          `json:"type"`
+		Content acpContentBlock `json:"content"`
+	}
+	if json.Unmarshal(raw, &blocks) != nil {
+		return ""
+	}
+	var text []string
+	for _, block := range blocks {
+		if block.Type == "content" && block.Content.Type == "text" {
+			if value := strings.TrimSpace(block.Content.Text); value != "" {
+				text = append(text, value)
+			}
+		}
+	}
+	return strings.Join(text, "\n\n")
 }
 
 func mapACPToolStatus(status string) string {

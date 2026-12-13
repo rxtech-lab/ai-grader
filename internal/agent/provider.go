@@ -62,6 +62,7 @@ type Event struct {
 	ItemID     string
 	Text       string
 	ToolStatus string
+	ToolError  string
 	Grade      grader.Grade
 }
 

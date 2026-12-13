@@ -98,6 +98,8 @@ if [ "$CASE" = live ]; then
   read_line; require '"id":"g1"'; require '"success":true'
   echo '{"id":"g2","method":"item/tool/call","params":{"threadId":"th","turnId":"tu","tool":"record_question_grade","arguments":{"index":0,"score":9,"feedback":"Too high"}}}'
   read_line; require '"id":"g2"'; require '"success":false'; require 'between 0 and 5'
+  echo '{"id":"repo","method":"item/tool/call","params":{"threadId":"th","turnId":"tu","tool":"read_submission_repository","arguments":{"repository":"example/other-project"}}}'
+  read_line; require '"id":"repo"'; require 'repository is not linked in this submission'
   echo '{"method":"item/agentMessage/delta","params":{"threadId":"th","turnId":"tu","itemId":"m2","delta":"{\"feedback\":"}}'
   echo '{"method":"turn/completed","params":{"threadId":"th","turn":{"id":"tu","status":"completed","items":[{"type":"agentMessage","text":"{\"feedback\":\"Overall\",\"grades\":[{\"index\":0,\"score\":4,\"feedback\":\"Good\"}]}"}]}}}'
   exit
@@ -118,7 +120,7 @@ func TestCodexGradeStreamsAndRecordsQuestionGrades(t *testing.T) {
 	if err := os.WriteFile(bin, []byte(fixture), 0700); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(path, []byte("SUBMITTED ANSWER"), 0600); err != nil {
+	if err := os.WriteFile(path, []byte("SUBMITTED ANSWER\nhttps://github.com/example/student-project"), 0600); err != nil {
 		t.Fatal(err)
 	}
 	t.Setenv("CASE", "live")
@@ -126,6 +128,7 @@ func TestCodexGradeStreamsAndRecordsQuestionGrades(t *testing.T) {
 	defer cancel()
 	hw := grader.Homework{ID: "hw", Title: "Homework", Questions: []grader.Question{{Title: "Q", TotalPoints: 5}}, TotalPoints: 5}
 	var text, reasoning string
+	var toolEvents []Event
 	var grades []grader.Grade
 	var updates []string
 	req := Request{Homework: hw, Submission: grader.Submission{Path: path}, Model: "fixture-model", Events: func(e Event) error {
@@ -136,6 +139,8 @@ func TestCodexGradeStreamsAndRecordsQuestionGrades(t *testing.T) {
 			reasoning += e.Text
 		case EventGrade:
 			grades = append(grades, e.Grade)
+		case EventTool:
+			toolEvents = append(toolEvents, e)
 		}
 		return nil
 	}}
@@ -148,6 +153,11 @@ func TestCodexGradeStreamsAndRecordsQuestionGrades(t *testing.T) {
 	}
 	if len(grades) != 1 || grades[0].Score != 4 || grades[0].Feedback != "Good" {
 		t.Fatalf("recorded grades %+v", grades)
+	}
+	if len(toolEvents) != 2 || toolEvents[0].ToolStatus != "running" ||
+		toolEvents[1].ItemID != toolEvents[0].ItemID || toolEvents[1].ToolStatus != "failed" ||
+		toolEvents[1].ToolError != "repository is not linked in this submission" {
+		t.Fatalf("repository tool events %+v", toolEvents)
 	}
 	joined := strings.Join(updates, "|")
 	if strings.Contains(joined, "Checking Q1") || !strings.Contains(joined, "Writing final grades") {

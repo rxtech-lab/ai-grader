@@ -7,6 +7,7 @@ import SwiftUI
 struct ActivityLog: View {
   let job: Job?
   @State private var follow = true
+  @State private var failedTool: ActivityItem?
   var body: some View {
     if let job, job.status != "idle" {
       let items = ActivityItem.build(job.log ?? [], job: job)
@@ -19,7 +20,8 @@ struct ActivityLog: View {
             LazyVStack(alignment: .leading, spacing: 0) {
               ForEach(Array(items.enumerated()), id: \.element.id) { offset, item in
                 ActivityRow(
-                  item: item, first: offset == 0, last: offset == items.count - 1 && !working)
+                  item: item, first: offset == 0, last: offset == items.count - 1 && !working,
+                  showError: { failedTool = item })
               }
               if working {
                 ActivityRow(
@@ -40,6 +42,7 @@ struct ActivityLog: View {
           }
         }
       }
+      .sheet(item: $failedTool) { ToolErrorSheet(item: $0) }
     } else {
       ContentUnavailableView(
         "No Activity", systemImage: "waveform.path.ecg",
@@ -125,6 +128,8 @@ private struct ActivityItem: Identifiable {
   let id: Int
   var kind: Kind
   let text: String
+  /// One entry per failed call, including calls that reported no error text.
+  var toolErrors: [String?] = []
 
   var isRunning: Bool {
     if case .step(.running, _) = kind { return true }
@@ -141,11 +146,15 @@ private struct ActivityItem: Identifiable {
       switch line.kind {
       case "status", "tool":
         let state = stepState(line, isLast: index == log.count - 1, job: job)
+        let failedTool = line.kind == "tool" && state == .failed
         if let previous = items.last, previous.text == line.text,
           case .step(let earlier, let count) = previous.kind {
           items[items.count - 1].kind = .step(earlier.merged(state), count: count + 1)
+          if failedTool { items[items.count - 1].toolErrors.append(line.toolError) }
         } else {
-          items.append(ActivityItem(id: index, kind: .step(state, count: 1), text: line.text))
+          items.append(ActivityItem(
+            id: index, kind: .step(state, count: 1), text: line.text,
+            toolErrors: failedTool ? [line.toolError] : []))
         }
       case "question":
         if let match = line.text.wholeMatch(of: #/Assessing Q(\d+) · (.+)/#) {
@@ -185,6 +194,7 @@ private struct ActivityRow: View {
   let item: ActivityItem
   let first: Bool
   let last: Bool
+  var showError: () -> Void = {}
 
   private static let pad: CGFloat = 5
   private static let icon: CGFloat = 18
@@ -192,7 +202,23 @@ private struct ActivityRow: View {
 
   var body: some View {
     InspectorScrollSample.active?.activityBodies += 1
-    return HStack(alignment: .top, spacing: 10) {
+    return Group {
+      if item.toolErrors.isEmpty {
+        row
+      } else {
+        Button(action: showError) {
+          row.contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .help("Show tool error details")
+        .accessibilityHint("Opens the error details for this tool")
+      }
+    }
+    .background(alignment: .topLeading) { rail }
+  }
+
+  private var row: some View {
+    HStack(alignment: .top, spacing: 10) {
       indicator
         .frame(width: Self.icon, height: Self.icon)
       content
@@ -201,7 +227,6 @@ private struct ActivityRow: View {
     }
     .padding(.vertical, Self.pad)
     .padding(.top, isQuestion && !first ? 8 : 0)
-    .background(alignment: .topLeading) { rail }
   }
 
   private var isQuestion: Bool {
@@ -277,6 +302,13 @@ private struct ActivityRow: View {
             .background(.quaternary, in: Capsule())
             .foregroundStyle(.secondary)
         }
+        if !item.toolErrors.isEmpty {
+          Spacer(minLength: 4)
+          Image(systemName: "chevron.right")
+            .font(.caption.weight(.semibold))
+            .foregroundStyle(.secondary)
+            .accessibilityHidden(true)
+        }
       }
       .font(.callout)
     case .question(let number):
@@ -325,6 +357,58 @@ private struct ActivityRow: View {
   }
 }
 
+private struct ToolErrorSheet: View {
+  let item: ActivityItem
+  @Environment(\.dismiss) private var dismiss
+
+  var body: some View {
+    NavigationStack {
+      ScrollView {
+        VStack(alignment: .leading, spacing: 16) {
+          Label {
+            Text(item.text).font(.headline)
+          } icon: {
+            Image(systemName: "xmark.circle.fill").foregroundStyle(.red)
+          }
+          .accessibilityAddTraits(.isHeader)
+
+          ForEach(item.toolErrors.indices, id: \.self) { index in
+            VStack(alignment: .leading, spacing: 6) {
+              if item.toolErrors.count > 1 {
+                Text("Failed attempt \(index + 1)")
+                  .font(.subheadline.weight(.semibold))
+                  .accessibilityAddTraits(.isHeader)
+              }
+              errorMessage(item.toolErrors[index])
+                .textSelection(.enabled)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(12)
+                .background(.quaternary, in: RoundedRectangle(cornerRadius: 8))
+            }
+          }
+        }
+        .padding(20)
+      }
+      .frame(maxHeight: .infinity)
+      .navigationTitle("Tool Call Error")
+      .toolbar {
+        ToolbarItem(placement: .confirmationAction) {
+          Button("Done") { dismiss() }.keyboardShortcut(.defaultAction)
+        }
+      }
+    }
+    .sheetFrame(width: 520, height: 420)
+  }
+
+  @ViewBuilder private func errorMessage(_ detail: String?) -> some View {
+    if let detail, !detail.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+      Text(verbatim: detail).font(.callout.monospaced())
+    } else {
+      Text("This tool failed without reporting an error message.").foregroundStyle(.secondary)
+    }
+  }
+}
+
 #Preview("Activity") {
   let json = """
     {"index":0,"status":"grading","startedAt":\(Date.now.timeIntervalSince1970 * 1000 - 57000),"log":[
@@ -337,7 +421,10 @@ private struct ActivityRow: View {
     {"kind":"tool","text":"Using list grading files","status":"succeeded"},
     {"kind":"tool","text":"Using execute grading command","status":"succeeded"},
     {"kind":"tool","text":"Using execute grading command","status":"succeeded"},
-    {"kind":"tool","text":"Using install grading dependencies","status":"failed"},
+    {"kind":"tool","text":"Reading submitted repository","status":"failed",
+      "toolError":"GitHub returned 403 Forbidden for example/student-project"},
+    {"kind":"tool","text":"Reading submitted repository","status":"failed",
+      "toolError":"GitHub returned 404 Not Found for example/student-project"},
     {"kind":"message","text":"All three reports name Group 19. I'm checking the setup instructions."},
     {"kind":"deduction","text":"Q1 · Technical Solutions · 8/10 · −2\\nSetup fails on a clean machine."},
     {"kind":"question","text":"Assessing Q2 · IV. Testing"},
