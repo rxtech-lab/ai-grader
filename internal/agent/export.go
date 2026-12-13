@@ -70,7 +70,7 @@ func (p Codex) PlanExport(ctx context.Context, req ExportRequest) (reply ExportR
 		return reply, err
 	}
 	defer os.RemoveAll(dir)
-	err = p.withSession(ctx, dir, func(rpc *session) error {
+	err = p.withSession(ctx, dir, false, func(rpc *session) error {
 		params, err := rpc.threadParams(dir, req.Model)
 		if err != nil {
 			return err

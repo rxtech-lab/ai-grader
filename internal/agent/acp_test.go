@@ -133,6 +133,16 @@ for raw in sys.stdin:
         elif "Identify the members" in text:
             assert "Do not grade" in text and "Authors: Ada and Blair" in text
             assert "classRoster" in text and "Superseded" not in text
+            print(json.dumps({"jsonrpc": "2.0", "id": "permission", "method": "session/request_permission", "params": {
+                "sessionId": "sess-1", "toolCall": {"title": "Inspect local spreadsheet", "kind": "execute"},
+                "options": [
+                    {"optionId": "always", "kind": "allow_always"},
+                    {"optionId": "once", "kind": "allow_once"},
+                    {"optionId": "reject", "kind": "reject_once"}
+                ]
+            }}), flush=True)
+            permission = json.loads(sys.stdin.readline())
+            assert permission["id"] == "permission" and permission["result"]["outcome"]["optionId"] == "once", permission
             group = ""
             evidence = "Group7.md byline"
             if "Instructor group reference" in text:

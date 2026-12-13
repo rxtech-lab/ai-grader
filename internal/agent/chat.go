@@ -75,7 +75,7 @@ func (p Codex) Chat(ctx context.Context, req ChatRequest) (string, error) {
 		return "", err
 	}
 	var reply string
-	err = p.withSession(ctx, dir, func(rpc *session) error {
+	err = p.withSession(ctx, dir, false, func(rpc *session) error {
 		rpc.streamFinal = true
 		rpc.events = req.Events
 		params, err := rpc.threadParams(dir, req.Model)

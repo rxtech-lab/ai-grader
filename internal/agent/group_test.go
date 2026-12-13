@@ -117,6 +117,10 @@ func TestGroupClarificationReadsInstructorWorkbook(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	missing := filepath.Join(t.TempDir(), "not available to Grader.xlsx")
+	if answer := groupReferenceAnswer(t.Context(), missing); answer != missing {
+		t.Fatalf("provider did not get the instructor's file path: %q", answer)
+	}
 }
 
 func TestRejectInvalidMembership(t *testing.T) {

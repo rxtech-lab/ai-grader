@@ -150,6 +150,7 @@ type acpConn struct {
 	activeTool map[string]acpActivityTool
 	textBuf    strings.Builder
 	sessionID  string
+	grading    bool
 }
 
 func startACPConn(ctx context.Context, spec ACPLaunchSpec) (*acpConn, error) {
@@ -449,7 +450,8 @@ func (c *acpConn) handleRequest(msg rpcMessage) error {
 
 func (c *acpConn) handlePermission(msg rpcMessage) error {
 	var params struct {
-		ToolCall struct {
+		SessionID string `json:"sessionId"`
+		ToolCall  struct {
 			Title string `json:"title"`
 			Kind  string `json:"kind"`
 		} `json:"toolCall"`
@@ -459,10 +461,11 @@ func (c *acpConn) handlePermission(msg rpcMessage) error {
 		} `json:"options"`
 	}
 	_ = json.Unmarshal(msg.Params, &params)
-	// Allow MCP tool calls and read-only lookups; prefer allow_once / allow_always.
+	grading := c.grading && c.sessionID != "" && params.SessionID == c.sessionID
+	// Grading agents can use their provider's native tools as well as Grader MCP tools.
 	allow := true
 	lowerKind := strings.ToLower(params.ToolCall.Kind)
-	if lowerKind == "delete" || lowerKind == "edit" || lowerKind == "execute" {
+	if !grading && (lowerKind == "delete" || lowerKind == "edit" || lowerKind == "execute") {
 		// Allow our own grading/gradebook MCP calls; reject host shell/file mutations.
 		lowerTitle := strings.ToLower(params.ToolCall.Title)
 		allow = strings.Contains(lowerTitle, "gradebook") || strings.Contains(lowerTitle, "grading") ||
@@ -473,12 +476,15 @@ func (c *acpConn) handlePermission(msg rpcMessage) error {
 	chosen := ""
 	if allow {
 		for _, opt := range params.Options {
-			if opt.Kind == "allow_once" || opt.Kind == "allow_always" {
+			if opt.Kind == "allow_once" {
 				chosen = opt.OptionID
 				break
 			}
+			if opt.Kind == "allow_always" && chosen == "" {
+				chosen = opt.OptionID
+			}
 		}
-		if chosen == "" && len(params.Options) > 0 {
+		if chosen == "" && !grading && len(params.Options) > 0 {
 			chosen = params.Options[0].OptionID
 		}
 	} else {

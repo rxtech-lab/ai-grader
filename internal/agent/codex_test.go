@@ -19,6 +19,11 @@ import (
 // tool requests, turn scoping, and structured output without model credentials.
 const fixture = `#!/bin/sh
 set -eu
+case "$CASE" in
+  name|export|list) sandbox=read-only ;;
+  *) sandbox=workspace-write
+     case "$*" in *shell_tool=false*|*unified_exec=false*) echo 'built-in tools disabled for grading' >&2; exit 1;; esac ;;
+esac
 read_line() { IFS= read -r line; }
 require() { case "$line" in *"$1"*) ;; *) echo "unexpected wire message (expected $1)" >&2; exit 1;; esac; }
 read_line; require '"method":"initialize"'
@@ -33,7 +38,7 @@ if [ "$CASE" = list ]; then
 fi
 read_line; require '"method":"config/read"'
 echo '{"id":2,"result":{"config":{"mcp_servers":{"user-server":{"command":"external","tool_timeout_sec":"","enabled":true}}}}}'
-read_line; require '"method":"thread/start"'; require '"sandbox":"read-only"'; require '"mcp_servers":{"user-server":{"enabled":false}}'; require '"ephemeral":true'; require '"model":"fixture-model"'
+read_line; require '"method":"thread/start"'; require "\"sandbox\":\"$sandbox\""; require '"mcp_servers":{"user-server":{"enabled":false}}'; require '"ephemeral":true'; require '"model":"fixture-model"'
 if [ "$CASE" = regrade ]; then
   require 'regrade instructions below'; require 'Check equivalent proofs.\nCheck the final step.'
 else
