@@ -6,9 +6,9 @@ struct GroupQuestionSheet: View {
   @Environment(\.dismiss) private var dismiss
   @State private var selected: String
 
-  init(model: Workspace, start: String? = nil) {
+  init(model: Workspace, start: GroupQuestion.ID) {
     self.model = model
-    _selected = State(initialValue: start ?? "")
+    _selected = State(initialValue: start)
   }
   private struct Draft {
     var choices: Set<String> = []
@@ -87,10 +87,9 @@ struct GroupQuestionSheet: View {
     .disabled(sending)
     .interactiveDismissDisabled(sending)
     .overlay { if sending { StatusOverlay(text: "Sending answer…") } }
-    .onChange(of: current?.id) { _, id in
+    .onChange(of: current?.id) { _, _ in
       search = ""
       failure = ""
-      if id == nil { dismiss() }
     }
   }
 

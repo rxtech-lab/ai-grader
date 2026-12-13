@@ -54,11 +54,10 @@ extension MainView {
       model.grade()
     }
     .disabled((model.review.current?.queue ?? -1) < 0)
-    let count = model.review.groupQuestions.count
-    if count > 0 {
-      Button("Grading Questions (\(count))", systemImage: "questionmark.bubble") {
-        groupQuestionStart = nil
-        showGroupQuestions = true
+    let questions = model.review.groupQuestions
+    if let first = questions.first {
+      Button("Grading Questions (\(questions.count))", systemImage: "questionmark.bubble") {
+        presentedQuestion = first
       }
     }
     if group {

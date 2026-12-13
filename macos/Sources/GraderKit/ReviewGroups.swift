@@ -21,6 +21,13 @@ package struct GroupQueue {
 }
 
 extension Job {
+  package var lastInstructorPrompt: String? {
+    let prefix = "Waiting for instructor: "
+    guard let last = log?.last, last.kind == "status",
+      last.text.hasPrefix(prefix) else { return nil }
+    return String(last.text.dropFirst(prefix.count))
+  }
+
   package var identificationStatus: String? {
     guard identifyOnly == true else { return nil }
     if issue != nil { return "Needs clarification" }
@@ -141,15 +148,19 @@ package struct GroupQuestion: Identifiable {
 
 extension Review {
   package var groupQuestions: [GroupQuestion] {
-    guard let session else { return [] }
-    return jobs.values.sorted { $0.index < $1.index }.compactMap { job in
-      guard let issue = job.issue, job.status == "grading" || job.status == "error" else { return nil }
-      let group = session.groups?.first { $0.queue == job.index }
-      guard let name = group?.name ?? session.rows.first(where: { $0.queue == job.index })?.name else { return nil }
-      let identity = job.questionId.map(String.init) ?? String(job.finishedAt ?? 0)
-      return GroupQuestion(queue: job.index, name: name, file: group?.file, liveID: job.questionId,
-        options: job.questionOptions ?? [], multiSelect: job.multiSelect == true,
-        issue: issue, identifying: job.identifyOnly == true, id: "\(job.index)/\(identity)")
-    }
+    jobs.keys.sorted().compactMap { groupQuestion(for: $0) }
+  }
+
+  package func groupQuestion(for queue: Int) -> GroupQuestion? {
+    guard let session, let job = jobs[queue], let issue = job.issue, !issue.isEmpty,
+      (job.status == "grading" && job.questionId != nil) || job.status == "error"
+    else { return nil }
+    let group = session.groups?.first { $0.queue == queue }
+    guard let name = group?.name ?? session.rows.first(where: { $0.queue == queue })?.name else { return nil }
+    let identity = job.questionId.map(String.init) ?? String(job.finishedAt ?? 0)
+    return GroupQuestion(queue: queue, name: name, file: group?.file, liveID: job.questionId,
+      options: job.questionOptions ?? [], multiSelect: job.multiSelect == true,
+      issue: issue, identifying: job.identifyOnly == true,
+      id: "\(session.homework.route)/\(session.generation)/\(queue)/\(identity)")
   }
 }

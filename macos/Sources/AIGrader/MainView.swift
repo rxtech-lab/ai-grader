@@ -86,8 +86,8 @@ struct MainView: View {
   @State var submissionRemoval: SubmissionRemoval?
   @State var stopGradingTarget: GradingControlTarget?
   @State var showGradingTeam = false
-  @State var showGroupQuestions = false
-  @State var groupQuestionStart: String?
+  @State var presentedQuestion: GroupQuestion?
+  @State private var shownQuestionIDs: Set<GroupQuestion.ID> = []
   @State var renamingGroup: GroupRename?
   @State var expandedGroups: Set<String> = []
   var ackKey: String {
@@ -142,14 +142,23 @@ struct MainView: View {
         savedBook = model.book
       }
     }
-    // Track the pending question IDs so a new question (or one already waiting when the
-    // homework opens) presents the sheet, not only the first empty → non-empty transition.
-    .onChange(of: model.sheet == nil ? model.review.groupQuestions.map(\.id) : [], initial: true) { old, ids in
-      // The initial call passes the same value as old and new.
-      if !Set(ids).subtracting(old).isEmpty || (old == ids && !ids.isEmpty) {
-        groupQuestionStart = nil
-        showGroupQuestions = true
+    .onChange(of: model.review.groupQuestions.map(\.id), initial: true) { _, ids in
+      shownQuestionIDs.formIntersection(ids)
+      if ids.isEmpty { presentedQuestion = nil }
+      if presentedQuestion != nil {
+        shownQuestionIDs = Set(ids)
+      } else {
+        presentNextQuestion()
       }
+    }
+    .onChange(of: model.sheet) { _, editor in
+      if editor == nil { presentNextQuestion() }
+    }
+    // Inspector and other native sheets don't use model.sheet. Wait for the window
+    // to finish dismissing them before presenting a question that arrived meanwhile.
+    .onReceive(NotificationCenter.default.publisher(for: NSWindow.didEndSheetNotification)
+      .receive(on: RunLoop.main)) { notification in
+      if notification.object as? NSWindow === model.window { presentNextQuestion() }
     }
     .sheet(item: $renamingGroup) { target in
       RenameGroupSheet(model: model, target: target)
@@ -166,8 +175,9 @@ struct MainView: View {
       }
       .sheetFrame(width: 570, height: 640)
     }
-    .sheet(isPresented: $showGroupQuestions) {
-      GroupQuestionSheet(model: model, start: groupQuestionStart)
+    .sheet(item: $presentedQuestion) { question in
+      GroupQuestionSheet(model: model, start: question.id)
+        .onAppear { shownQuestionIDs = Set(model.review.groupQuestions.map(\.id)) }
     }
     .sheet(item: $model.sheet) { editor in
       EditorView(
@@ -219,6 +229,11 @@ struct MainView: View {
     }
   }
 
+  private func presentNextQuestion() {
+    guard presentedQuestion == nil, model.sheet == nil, model.window?.attachedSheet == nil else { return }
+    presentedQuestion = model.review.groupQuestions.first { !shownQuestionIDs.contains($0.id) }
+  }
+
   var workspace: some View {
     NavigationSplitView {
       sidebar
@@ -244,10 +259,7 @@ struct MainView: View {
       .inspector(isPresented: $model.showGrades) {
         Group {
           if model.review.session != nil {
-            GradesView(model: model, pane: $inspectorPane) { id in
-              groupQuestionStart = id
-              showGroupQuestions = true
-            }
+            GradesView(model: model, pane: $inspectorPane) { presentedQuestion = $0 }
           } else {
             ContentUnavailableView("No Student Selected", systemImage: "person.crop.circle")
           }

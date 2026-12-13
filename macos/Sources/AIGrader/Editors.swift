@@ -59,6 +59,7 @@ struct EditorView: View {
   @State var columns: [CriterionDraft] = []
   @State var editingCriterion: CriterionDraft?
   @State var openTable: MarksTable?
+  @State var failedTool: ToolCall?
   @State var maximum = "10"
   @State var homeworkID = ""
   @State var description = ""
