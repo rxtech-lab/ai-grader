@@ -132,12 +132,21 @@ package actor Client {
     return try JSONDecoder().decode([String: Bool].self, from: checked(data, response))["ready"]
       == true
   }
+  private func checkStream(_ bytes: URLSession.AsyncBytes, _ response: URLResponse) async throws {
+    if let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) { return }
+    var body = Data()
+    for try await byte in bytes {
+      body.append(byte)
+      if body.count == 8192 { break }
+    }
+    _ = try checked(body, response)
+  }
   package func chat(body: Data, generation: String, consume: (ChatEvent) async -> Void)
     async throws {
     let (bytes, response) = try await stream.bytes(
       for: request("/api/chat", method: "POST", generation: generation, body: body))
     defer { bytes.task.cancel() }
-    _ = try checked(Data(), response)
+    try await checkStream(bytes, response)
     for try await line in bytes.lines {
       let event = try JSONDecoder().decode(ChatEvent.self, from: Data(line.utf8))
       if event.type == "error" { throw GraderError(event.error ?? "Assistant unavailable.") }
@@ -150,7 +159,7 @@ package actor Client {
     let (bytes, response) = try await stream.bytes(
       for: request(path + "/events", method: "GET", generation: generation, body: nil))
     defer { bytes.task.cancel() }
-    _ = try checked(Data(), response)
+    try await checkStream(bytes, response)
     var event = ""
     var lines: [String] = []
     var buffer = Data()
