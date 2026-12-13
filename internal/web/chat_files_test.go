@@ -68,8 +68,17 @@ func TestAssistantReadsPastedWorkbookPath(t *testing.T) {
 	if out.Code != http.StatusOK || !strings.Contains(out.Body.String(), `"type":"done"`) || calls != 1 {
 		t.Fatalf("status %d, body %s, agent calls %d", out.Code, out.Body, calls)
 	}
-	out = post("user", filepath.Join(dir, "missing workbook.xlsx"))
-	if out.Code != http.StatusBadRequest || !strings.Contains(out.Body.String(), "missing workbook.xlsx") || calls != 1 {
+	for i, message := range []string{
+		path + " check the group info and use the workbook to create a group",
+		"\"" + path + "\"\tRead the group IDs.",
+	} {
+		out = post("user", message)
+		if out.Code != http.StatusOK || !strings.Contains(out.Body.String(), `"type":"done"`) || calls != i+2 {
+			t.Fatalf("status %d, body %s, agent calls %d", out.Code, out.Body, calls)
+		}
+	}
+	out = post("user", filepath.Join(dir, "missing workbook.xlsx")+" read the group IDs")
+	if out.Code != http.StatusBadRequest || !strings.Contains(out.Body.String(), `missing workbook.xlsx\"`) || calls != 3 {
 		t.Fatalf("status %d, body %s, agent calls %d", out.Code, out.Body, calls)
 	}
 }
@@ -101,5 +110,16 @@ func TestPastedChatPathsRespectAttachmentScopeAndLimits(t *testing.T) {
 				t.Fatalf("err = %v, want %q", err, tc.wantErr)
 			}
 		})
+	}
+}
+
+func TestPastedChatPathPrefersExistingFullFilename(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "notes.txt with spaces")
+	if err := os.WriteFile(path, []byte("literal filename"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	files, err := chatAttachments(t.Context(), []agent.ExportMessage{{Role: "user", Text: path}}, nil)
+	if err != nil || len(files) != 1 || files[0].Name != filepath.Base(path) {
+		t.Fatalf("attachments = %v, err = %v", files, err)
 	}
 }

@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 
 	"github.com/sirily11/ai-grader/internal/agent"
@@ -34,21 +35,11 @@ func chatAttachments(ctx context.Context, messages []agent.ExportMessage, files 
 		if inCode {
 			continue
 		}
-		if len(name) >= 2 && (name[0] == '`' || name[0] == '"') && name[0] == name[len(name)-1] {
-			name = name[1 : len(name)-1]
-		}
-		if !filepath.IsAbs(name) && !strings.HasPrefix(name, "~/") {
-			continue
-		}
-		// Windows UNC shares and device paths are outside the local host.
-		if strings.HasPrefix(filepath.VolumeName(name), `\\`) || strings.HasPrefix(filepath.VolumeName(name), "//") {
-			continue
-		}
-		path, err := input.ExpandHome(name)
+		path, err := chatAttachmentPath(name)
 		if err != nil {
 			return nil, err
 		}
-		if seen[path] {
+		if path == "" || seen[path] {
 			continue
 		}
 		seen[path] = true
@@ -66,6 +57,49 @@ func chatAttachments(ctx context.Context, messages []agent.ExportMessage, files 
 		files = append(files, agent.ChatAttachment{Name: filepath.Base(path), Data: data})
 	}
 	return files, nil
+}
+
+var inlineAttachmentExtension = regexp.MustCompile(`\.[a-zA-Z0-9]+[ \t]`)
+
+func chatAttachmentPath(line string) (string, error) {
+	name, quoted := line, false
+	if len(line) >= 2 && (line[0] == '`' || line[0] == '"') {
+		if end := strings.IndexByte(line[1:], line[0]); end >= 0 {
+			tail := line[end+2:]
+			if tail == "" || tail[0] == ' ' || tail[0] == '\t' {
+				name, quoted = line[1:1+end], true
+			}
+		}
+	}
+	if !filepath.IsAbs(name) && !strings.HasPrefix(name, "~/") {
+		return "", nil
+	}
+	// Windows UNC shares and device paths are outside the local host.
+	volume := filepath.VolumeName(name)
+	if strings.HasPrefix(volume, `\\`) || strings.HasPrefix(volume, "//") {
+		return "", nil
+	}
+	path, err := input.ExpandHome(name)
+	if err != nil || quoted {
+		return path, err
+	}
+
+	// Prefer a literal filename, including spaces after a recognized extension.
+	for _, match := range inlineAttachmentExtension.FindAllStringIndex(name, -1) {
+		candidate := name[:match[1]-1]
+		switch strings.ToLower(filepath.Ext(candidate)) {
+		case ".pdf", ".png", ".jpeg", ".jpg", ".webp":
+		default:
+			if !input.IsDocument(candidate) && !input.IsText(candidate) {
+				continue
+			}
+		}
+		if _, err := os.Stat(path); err == nil || errors.Is(err, os.ErrPermission) {
+			return path, nil
+		}
+		return input.ExpandHome(candidate)
+	}
+	return path, nil
 }
 
 func readChatFile(path string, remaining int) ([]byte, error) {
