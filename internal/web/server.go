@@ -61,10 +61,13 @@ type Server struct {
 	runCode   bool
 	ui        fs.FS
 
-	mu        sync.Mutex // Guards sessions. Acquire before a session's mutex.
-	sessions  map[string]*session
-	downloads sync.Map // One-time export tickets, keyed by a random token.
-	deletions confirmation.Deletions
+	mu            sync.Mutex // Guards sessions. Acquire before a session's mutex.
+	sessions      map[string]*session
+	downloads     sync.Map // One-time export tickets, keyed by a random token.
+	deletions     confirmation.Deletions
+	notifyMu      sync.Mutex // Leaf lock for gradebook-wide grading completion subscribers.
+	notifySeq     uint64
+	notifyWaiters map[chan gradingCompleteEvent]struct{}
 
 	settingsMu   sync.Mutex // Leaf lock for grading settings.
 	team         gradingTeam
@@ -81,7 +84,8 @@ const maxConcurrency = 16
 func New(ctx context.Context, opts Options) *Server {
 	ctx, cancel := context.WithCancel(ctx)
 	s := &Server{ctx: ctx, stop: cancel, sandboxes: opts.Sandboxes, db: opts.DB, provider: opts.Provider, claude: opts.Claude, runtimes: opts.Runtimes, mcp: opts.MCP, workspace: opts.Workspace,
-		runCode: opts.RunCode, ui: opts.UI, model: opts.Model, sessions: map[string]*session{}}
+		runCode: opts.RunCode, ui: opts.UI, model: opts.Model, sessions: map[string]*session{},
+		notifyWaiters: map[chan gradingCompleteEvent]struct{}{}}
 	s.prefs = loadPreferences(opts.Workspace)
 	s.sources = opts.Sources
 	s.team = s.prefs.data.Team

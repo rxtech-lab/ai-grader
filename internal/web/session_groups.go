@@ -133,6 +133,7 @@ func (sess *session) enqueueIdentification(i int) bool {
 	j.issue, j.retry = "", nil
 	j.status, j.err, j.identifyOnly = jobQueued, "", true
 	j.rev++
+	sess.runStopped = false
 	sess.pending = append(sess.pending, queuedGrade{index: i})
 	return true
 }
@@ -335,6 +336,7 @@ func (s *Server) answerGroupQuestion(r *http.Request, in struct {
 	q.clarification += "\nQuestion: " + j.issue + "\nInstructor: " + answer
 	j.status, j.err, j.issue, j.retry = jobQueued, "", "", nil
 	j.rev++
+	sess.runStopped = false
 	sess.pending = append(sess.pending, q)
 	sess.touch()
 	sess.mu.Unlock()

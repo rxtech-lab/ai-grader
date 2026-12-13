@@ -1,6 +1,6 @@
 import { useEffect, useState, type ReactNode } from "react";
 import {
-  Alert, Box, Button, Dialog, DialogActions, DialogContent, DialogTitle, FormControlLabel,
+  Alert, Box, Button, Dialog, DialogActions, DialogContent, DialogTitle, Divider, FormControlLabel,
   IconButton, List, ListItemButton, ListItemIcon, ListItemText, Stack, Switch,
   TextField, Tooltip, Typography, useMediaQuery,
 } from "@mui/material";
@@ -14,6 +14,7 @@ import { ContainerSettingsPane } from "./ContainerSettingsPane";
 import { GitHubSettingsPane } from "./GitHubSettingsPane";
 import { api } from "../api/client";
 import { useFeedback } from "./Feedback";
+import { useGradingNotificationSettings } from "./gradingNotifications";
 import { useSettingsContext } from "./SettingsContext";
 
 type Category = "general" | "agent" | "container" | "github";
@@ -29,6 +30,7 @@ export function SettingsDialog({ open, onClose }: { open: boolean; onClose: () =
   const narrow = useMediaQuery("(max-width:600px)");
   const [category, setCategory] = useState<Category>("general");
   const feedback = useFeedback();
+  const notifications = useGradingNotificationSettings();
   const [port, setPort] = useState("8765");
 
   useEffect(() => {
@@ -64,6 +66,27 @@ export function SettingsDialog({ open, onClose }: { open: boolean; onClose: () =
       {settings.mcp?.error && <Alert severity="error" sx={{ mt: 2 }}>{settings.mcp.error}</Alert>}
       <Typography variant="caption" color="text.secondary" component="p" sx={{ mt: 1 }}>
         Local MCP clients can connect with Streamable HTTP while Grader runs.
+      </Typography>
+      <Divider sx={{ my: 3 }} />
+      <Typography variant="overline" color="text.secondary">Notifications</Typography>
+      <Stack direction="row" spacing={2} sx={{ alignItems: "center", mt: 1, flexWrap: "wrap" }}>
+        <FormControlLabel
+          control={<Switch checked={notifications.enabled} onChange={(e) => notifications.setEnabled(e.target.checked)} />}
+          label="Notify when grading completes"
+        />
+        {notifications.enabled && notifications.permission === "default" && (
+          <Button size="small" variant="outlined" onClick={() => void notifications.requestPermission()}>
+            Enable browser notifications
+          </Button>
+        )}
+      </Stack>
+      {notifications.enabled && notifications.permission === "denied" && (
+        <Alert severity="info" sx={{ mt: 1.5 }}>
+          Browser notifications are blocked for this site. Allow notifications in your browser settings to receive desktop alerts in the background.
+        </Alert>
+      )}
+      <Typography variant="caption" color="text.secondary" component="p" sx={{ mt: 1 }}>
+        Sends an in-app and browser notification when a grading or group identification batch finishes.
       </Typography>
     </Box>
   );

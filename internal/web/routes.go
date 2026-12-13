@@ -22,6 +22,7 @@ import (
 func (s *Server) routes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/settings", handle(s.getSettings))
 	mux.HandleFunc("PUT /api/settings", handle(s.putSettings))
+	mux.HandleFunc("GET /api/grading/events", s.gradingEvents)
 	mux.HandleFunc("GET /api/models", handle(s.getModels))
 	mux.HandleFunc("PUT /api/mcp", handle(s.putMCP))
 	mux.HandleFunc("GET /api/fs", handle(s.listDir))

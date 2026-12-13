@@ -189,6 +189,7 @@ extension EditorView {
     return true
   }
   private func enqueue(_ indices: [Int], generation: Int, skipCompleted: Bool = false) async throws {
+    Task { _ = await model.notifier.requestAuthorizationIfNeeded() }
     try await model.action(
       currentPath + "/grade",
       values: ["indices": indices, "regradeInstruction": draft, "homeworkGeneration": generation,
@@ -197,6 +198,7 @@ extension EditorView {
   private func prepareSource(path: String, reference: String) async throws -> Bool {
     var values: [String: Any] = ["path": path, "reference": reference]
     if editor == .source && group && identifyGroups {
+      Task { _ = await model.notifier.requestAuthorizationIfNeeded() }
       values["identifyGroups"] = true
       progress = "Queuing group identification…"
     }

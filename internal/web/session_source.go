@@ -157,6 +157,11 @@ func (sess *session) stopForReplacement(ctx context.Context) error {
 	}
 	sess.pending = nil
 	sess.gradingPaused = false
+	sess.runStopped = true
+	if sess.running == 0 {
+		sess.runStats = gradingRunStats{}
+		sess.runStopped = false
+	}
 	sess.touch()
 	sess.mu.Unlock()
 	for _, ch := range done {
