@@ -20,8 +20,10 @@ import (
 	"sync"
 	"time"
 
+	"github.com/sirily11/ai-grader/internal/agent"
 	"github.com/sirily11/ai-grader/internal/buildinfo"
 	"github.com/sirily11/ai-grader/internal/gradebookmcp"
+	"github.com/sirily11/ai-grader/internal/grader"
 	"github.com/sirily11/ai-grader/internal/passkey"
 	"github.com/sirily11/ai-grader/internal/storage"
 	"github.com/sirily11/ai-grader/internal/vault"
@@ -459,7 +461,7 @@ func (a *App) activate(ctx context.Context, in draft, cli bool) (retErr error) {
 	service := a.mcp
 	swap := func() {}
 	if service == nil {
-		service = gradebookmcp.OpenWithGate(db, a.opts.Workspace, &a.access)
+		service = gradebookmcp.OpenWithGate(db, a.opts.Workspace, &a.access, a.addSubmissionFile)
 		if err := service.StartupError(); err != nil {
 			service.Close()
 			db.Close()
@@ -510,6 +512,14 @@ func (a *App) activate(ctx context.Context, in draft, cli bool) (retErr error) {
 	a.state.Profiles, a.state.Migrations = profiles, committed
 	a.mu.Unlock()
 	return nil
+}
+
+// The MCP request holds the activation barrier while resolving the active app.
+func (a *App) addSubmissionFile(ctx context.Context, classID int64, homeworkID, studentID string, file agent.ChatAttachment) (grader.Student, bool, error) {
+	if a.active == nil {
+		return grader.Student{}, false, errors.New("open a gradebook before adding a submission file")
+	}
+	return a.active.app.AddSubmissionFile(ctx, classID, homeworkID, studentID, file)
 }
 
 // Source paths travel with their saved database across working directories.
