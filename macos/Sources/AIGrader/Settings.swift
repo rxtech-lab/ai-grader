@@ -227,9 +227,34 @@ private struct NotificationSettingsSection: View {
 
 // MARK: Container
 
+private struct GradingStatus {
+  let phase: String
+  let admitting: Bool
+  let detail: String
+
+  init(_ diagnostics: [String: Any]) {
+    phase = diagnostics["phase"] as? String ?? ""
+    admitting = diagnostics["admitting"] as? Bool ?? false
+    detail = diagnostics["detail"] as? String ?? ""
+  }
+
+  var label: String {
+    if admitting { return "Accepting jobs" }
+    switch phase {
+    case "blocked": return "Blocked"
+    case "reconciling": return "Recovering containers…"
+    case "warming": return "Preparing grading container…"
+    case "draining": return "Finishing active jobs…"
+    default: return "Waiting for recovery"
+    }
+  }
+}
+
 private struct ContainerSettings: View {
   @ObservedObject var model: Workspace
   @State private var runtimes: [RuntimeInfo] = []
+  @State private var gradingStatus: GradingStatus?
+  @State private var gradingStatusError = ""
   @State private var images: [ContainerImage] = []
   @State private var imagesError = ""
   @State private var runtime = "docker"
@@ -341,7 +366,7 @@ private struct ContainerSettings: View {
       if let version = current?.version {
         LabeledContent("Version", value: version)
       }
-      LabeledContent("Status") {
+      LabeledContent("Service status") {
         HStack(spacing: 8) {
           Label {
             Text(runtimeStatus.text)
@@ -355,18 +380,17 @@ private struct ContainerSettings: View {
             Button("Start Service") { startRuntime() }
           }
           Button("Refresh", systemImage: "arrow.clockwise") {
-            Task {
-              if loaded { await refreshRuntime() } else { await loadAll() }
-            }
+            Task { await refreshStatuses() }
           }
           .labelStyle(.iconOnly)
           .buttonStyle(.borderless)
-          .help("Refresh runtime status")
+          .help("Refresh service and grading status")
         }
       }
       if let detail = current?.detail, !detail.isEmpty {
         Text(detail).font(.callout).foregroundStyle(.secondary)
       }
+      gradingStatusRows
     }
   }
 
@@ -490,9 +514,36 @@ private struct ContainerSettings: View {
 }
 
 private extension ContainerSettings {
+  @ViewBuilder var gradingStatusRows: some View {
+    LabeledContent("Grading status") {
+      HStack(spacing: 8) {
+        if let gradingStatus {
+          Text(gradingStatus.label)
+            .foregroundStyle(gradingStatus.admitting ? Color.green : Color.orange)
+          if gradingStatus.phase == "blocked" {
+            Button("Retry Recovery") { retryRecovery() }
+          }
+        } else {
+          Text(gradingStatusError.isEmpty ? "Checking…" : "Unavailable")
+            .foregroundStyle(.secondary)
+        }
+      }
+    }
+    if let gradingStatus, gradingStatus.phase != "warming", !gradingStatus.detail.isEmpty {
+      if gradingStatus.phase == "blocked" {
+        FormError(message: gradingStatus.detail)
+      } else {
+        Text(gradingStatus.detail).font(.callout).foregroundStyle(.secondary)
+      }
+    } else if !gradingStatusError.isEmpty {
+      FormError(message: gradingStatusError)
+    }
+  }
+
   func loadAll() async {
     do {
       let diagnostics = try await api.object("/api/containers")
+      updateGradingStatus(diagnostics)
       let settings = diagnostics["settings"] as? [String: Any] ?? [:]
       saved = settings
       runtime = settings["runtime"] as? String ?? "docker"
@@ -502,8 +553,44 @@ private extension ContainerSettings {
       capacity = settings["capacity"] as? Int ?? 3
       digest = diagnostics["digest"] as? String ?? ""
       tested = digest.isEmpty ? "" : reference
-    } catch { state.alert = error.localizedDescription }
+    } catch {
+      gradingStatusError = error.localizedDescription
+    }
     await refreshRuntime()
+  }
+  func updateGradingStatus(_ diagnostics: [String: Any]) {
+    gradingStatus = GradingStatus(diagnostics)
+    gradingStatusError = ""
+  }
+  func refreshStatuses() async {
+    guard loaded else {
+      await loadAll()
+      return
+    }
+    async let grading: Void = refreshGradingStatus()
+    await refreshRuntime()
+    await grading
+  }
+  func refreshGradingStatus() async {
+    do {
+      updateGradingStatus(try await api.object("/api/containers"))
+    } catch {
+      gradingStatus = nil
+      gradingStatusError = error.localizedDescription
+    }
+  }
+  func retryRecovery() {
+    run($state, "Recovering containers…") {
+      do {
+        let diagnostics = try await api.object(
+          "/api/containers/retry", method: "POST", body: [:], timeout: 260)
+        updateGradingStatus(diagnostics)
+      } catch {
+        await refreshGradingStatus()
+        throw error
+      }
+      await refreshRuntime()
+    }
   }
   func refreshRuntime() async {
     runtimes = (try? await api.decode("/api/containers/runtimes")) ?? []
@@ -590,9 +677,16 @@ private extension ContainerSettings {
           timeout: 620)
         state.label = "Applying container settings…"
       }
-      let diagnostics = try await api.object(
-        "/api/containers/settings", method: "PUT", body: ["settings": config, "cancelActive": false],
-        timeout: 300)
+      let diagnostics: [String: Any]
+      do {
+        diagnostics = try await api.object(
+          "/api/containers/settings", method: "PUT", body: ["settings": config, "cancelActive": false],
+          timeout: 300)
+      } catch {
+        await refreshGradingStatus()
+        throw error
+      }
+      updateGradingStatus(diagnostics)
       saved = diagnostics["settings"] as? [String: Any] ?? config
       digest = diagnostics["digest"] as? String ?? ""
       tested = digest.isEmpty ? "" : reference

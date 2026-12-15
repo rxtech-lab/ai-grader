@@ -35,6 +35,7 @@ The listener accepts connections on `127.0.0.1` while Grader runs. It gives loca
 | `rename_homework`, `delete_homework` | Change the gradebook display name or move a homework to the Recycle Bin. |
 | `list_recycle_bin`, `restore_recycled_item` | List deleted items and restore by kind and ID. |
 | `get_homework_grades` | Read scores, completion, overall feedback, question feedback, and submission annotation notes for an assignment. |
+| `add_submission_file` | Append a file to one student's individual homework submission. Send `classId`, `homeworkId`, `studentId`, `filename`, and `data` containing the original bytes as standard base64 (up to 4 MiB decoded). Call once per file. An identical retry returns `added: false`. Saved grades stay linked to the files originally graded. |
 
 Use `list_homeworks` to find the `classId` and `homeworkId` pair. A portable homework ID can appear in multiple offerings. Use `classId: 0` for homework in the legacy workspace. This example requests one student's grade.
 

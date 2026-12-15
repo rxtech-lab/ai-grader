@@ -31,6 +31,7 @@ type Service struct {
 	mu        sync.Mutex
 	gate      *sync.RWMutex
 	endpoint  http.Handler
+	addFile   SubmissionFileAdder
 	workspace string
 	path      string
 	settings  Settings
@@ -41,12 +42,12 @@ type Service struct {
 
 // Open loads the workspace's MCP settings and starts the listener if enabled.
 func Open(db *storage.Store, workspace string) *Service {
-	return OpenWithGate(db, workspace, new(sync.RWMutex))
+	return OpenWithGate(db, workspace, new(sync.RWMutex), nil)
 }
 
 // OpenWithGate shares the activation barrier with web requests and grading.
-func OpenWithGate(db *storage.Store, workspace string, gate *sync.RWMutex) *Service {
-	s := &Service{gate: gate, endpoint: handler(db, workspace), workspace: workspace, path: filepath.Join(workspace, ".grader-mcp.json"), settings: Settings{Port: DefaultPort}}
+func OpenWithGate(db *storage.Store, workspace string, gate *sync.RWMutex, addFile SubmissionFileAdder) *Service {
+	s := &Service{gate: gate, endpoint: handler(db, workspace, addFile), addFile: addFile, workspace: workspace, path: filepath.Join(workspace, ".grader-mcp.json"), settings: Settings{Port: DefaultPort}}
 	data, err := os.ReadFile(s.path)
 	if errors.Is(err, os.ErrNotExist) {
 		return s
@@ -161,7 +162,7 @@ func (s *Service) listen(port int) (*http.Server, net.Listener, error) {
 // PrepareReplacement builds a fresh MCP session namespace. The caller holds
 // the exclusive activation barrier until the replacement is committed.
 func (s *Service) PrepareReplacement(db *storage.Store) func() {
-	next := handler(db, s.workspace)
+	next := handler(db, s.workspace, s.addFile)
 	return func() { s.endpoint = next }
 }
 
@@ -179,8 +180,11 @@ func (s *Service) serve(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-func handler(db *storage.Store, workspace string) http.Handler {
+func handler(db *storage.Store, workspace string, addFile SubmissionFileAdder) http.Handler {
 	server := newServer(db, workspace, db.UpdateHomework)
+	if addFile != nil {
+		registerSubmissionFile(server, addFile)
+	}
 	transport := mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return server }, &mcp.StreamableHTTPOptions{
 		JSONResponse: true, SessionTimeout: 10 * time.Minute,
 	})

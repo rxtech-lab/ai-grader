@@ -56,13 +56,9 @@ func (s *Server) chatSubmissionTool(files []agent.ChatAttachment) agent.ChatTool
 				selected = &file
 			}
 			if selected == nil {
-				return "", errors.New("choose the exact filename of an attachment in the current message")
+				return "", fmt.Errorf("attach %q to the current message or paste its full local path at the start of a line", in.Filename)
 			}
-			sess, err := s.homeworkSession(ctx, *in.ClassID, in.HomeworkID)
-			if err != nil {
-				return "", err
-			}
-			student, added, err := sess.addSubmissionFile(ctx, in.StudentID, *selected)
+			student, added, err := s.AddSubmissionFile(ctx, *in.ClassID, in.HomeworkID, in.StudentID, *selected)
 			if err != nil {
 				return "", err
 			}
@@ -73,6 +69,18 @@ func (s *Server) chatSubmissionTool(files []agent.ChatAttachment) agent.ChatTool
 			return string(result), err
 		},
 	}
+}
+
+// AddSubmissionFile attaches an uploaded snapshot through the live homework session.
+func (s *Server) AddSubmissionFile(ctx context.Context, classID int64, homeworkID, studentID string, file agent.ChatAttachment) (grader.Student, bool, error) {
+	if classID < 0 || homeworkID == "" || studentID == "" {
+		return grader.Student{}, false, errors.New("choose a class, homework and exact student ID")
+	}
+	sess, err := s.homeworkSession(ctx, classID, homeworkID)
+	if err != nil {
+		return grader.Student{}, false, err
+	}
+	return sess.addSubmissionFile(ctx, studentID, file)
 }
 
 // Resolve roster aliases through the same rows that the homework shows.
