@@ -57,3 +57,12 @@ func TestExportScopeAndScores(t *testing.T) {
 		t.Fatalf("%v, %v", rows, err)
 	}
 }
+
+func TestAdjustedHomeworkColumns(t *testing.T) {
+	hw := grader.Homework{TotalPoints: 100, Questions: []grader.Question{{TotalPoints: 10}}}
+	records := []grader.Record{{Student: grader.Student{ID: "001", Name: "Ada"}, Grades: []grader.Grade{{Score: 8}}, Complete: true, Adjustment: -1.5, AdjustmentReason: "Late"}}
+	table := makeTable(hw, records, true)
+	if !reflect.DeepEqual(table[1], []any{"001", "Ada", 8.0, 10.0, -1.5, "Late", 8.0, 10.0, 78.5}) {
+		t.Fatalf("adjustment or raw score lost: %+v", table)
+	}
+}

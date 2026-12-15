@@ -63,6 +63,16 @@ func makeTable(hw grader.Homework, records []grader.Record, gradedOnly bool) [][
 		header = append(header, fmt.Sprintf("Q%d Score", i+1), fmt.Sprintf("Q%d Max", i+1))
 		possible += q.TotalPoints
 	}
+	adjusted := false
+	for _, r := range records {
+		if r.Adjustment != 0 && (!gradedOnly || r.Complete) {
+			adjusted = true
+			break
+		}
+	}
+	if adjusted {
+		header = append(header, "Adjustment", "Adjustment Reason")
+	}
 	table := [][]any{append(header, "Total Score", "Total Possible", "Final Score")}
 	for _, record := range records {
 		if gradedOnly && !record.Complete {
@@ -80,10 +90,10 @@ func makeTable(hw grader.Homework, records []grader.Record, gradedOnly bool) [][
 			row = append(row, scores[i], q.TotalPoints)
 			total += scores[i]
 		}
-		var final float64
-		if possible > 0 {
-			final = math.Round(total/possible*hw.TotalPoints*100) / 100
+		if adjusted {
+			row = append(row, record.Adjustment, record.AdjustmentReason)
 		}
+		final := grader.AdjustedScore(total, possible, hw.TotalPoints, record.Adjustment)
 		table = append(table, append(row, total, possible, final))
 	}
 	return table

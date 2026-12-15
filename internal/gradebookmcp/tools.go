@@ -319,12 +319,14 @@ type gradesOutput struct {
 }
 
 type studentGrade struct {
-	StudentID string          `json:"studentId"`
-	Name      string          `json:"name"`
-	Score     *float64        `json:"score,omitempty"`
-	Complete  bool            `json:"complete"`
-	Feedback  string          `json:"feedback"`
-	Questions []questionGrade `json:"questions"`
+	Adjustment       float64         `json:"adjustment"`
+	AdjustmentReason string          `json:"adjustmentReason,omitempty"`
+	StudentID        string          `json:"studentId"`
+	Name             string          `json:"name"`
+	Score            *float64        `json:"score,omitempty"`
+	Complete         bool            `json:"complete"`
+	Feedback         string          `json:"feedback"`
+	Questions        []questionGrade `json:"questions"`
 }
 
 type annotationComment struct {
@@ -361,7 +363,7 @@ func homeworkGrades(ctx context.Context, db *storage.Store, in gradesInput) (gra
 	var seen int
 	for _, rec := range book.Class.ExportRows(book.Records, false) {
 		id := rec.Student.DisplayID()
-		if (len(rec.Grades) == 0 && rec.Feedback == "") || (in.StudentID != "" && in.StudentID != id) {
+		if (len(rec.Grades) == 0 && rec.Feedback == "" && rec.Adjustment == 0) || (in.StudentID != "" && in.StudentID != id) {
 			continue
 		}
 		if seen < in.Offset {
@@ -372,7 +374,7 @@ func homeworkGrades(ctx context.Context, db *storage.Store, in gradesInput) (gra
 			out.NextOffset = &seen
 			break
 		}
-		grade := studentGrade{StudentID: id, Name: rec.Student.Name, Complete: rec.Complete, Feedback: rec.Feedback, Questions: make([]questionGrade, 0, len(rec.Grades))}
+		grade := studentGrade{Adjustment: rec.Adjustment, AdjustmentReason: rec.AdjustmentReason, StudentID: id, Name: rec.Student.Name, Complete: rec.Complete, Feedback: rec.Feedback, Questions: make([]questionGrade, 0, len(rec.Grades))}
 		var total float64
 		for _, g := range rec.Grades {
 			if g.Index < 0 || g.Index >= len(hw.Questions) {
@@ -389,7 +391,7 @@ func homeworkGrades(ctx context.Context, db *storage.Store, in gradesInput) (gra
 			grade.Questions = append(grade.Questions, question)
 		}
 		if len(rec.Grades) > 0 {
-			score := grader.ScaleScore(total, possible, hw.TotalPoints)
+			score := grader.AdjustedScore(total, possible, hw.TotalPoints, rec.Adjustment)
 			grade.Score = &score
 		}
 		out.Grades = append(out.Grades, grade)

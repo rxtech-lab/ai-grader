@@ -98,6 +98,7 @@ func archiveCanvasLate(ctx context.Context, tx *queries, hwID string) error {
 		`UPDATE graded_questions AS g SET question_id=archived.id FROM questions original
 			JOIN questions archived ON archived.homework_id=? AND archived."index"=original."index"
 			WHERE original.homework_id=? AND g.question_id=original.id AND g.student_id='LATE'`,
+		`UPDATE grade_adjustments SET homework_id=? WHERE homework_id=? AND student_id='LATE'`,
 		`UPDATE homework_feedback SET homework_id=? WHERE homework_id=? AND student_id='LATE'`,
 		`UPDATE usage SET homework_id=? WHERE homework_id=? AND student_id='LATE'`,
 		`UPDATE homework_roster_matches SET homework_id=? WHERE homework_id=? AND student_id='LATE'`,

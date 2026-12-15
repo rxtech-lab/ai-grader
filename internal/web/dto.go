@@ -60,28 +60,30 @@ func studentsOf(list []grader.Student) []studentDTO {
 }
 
 type recordDTO struct {
-	Student        studentDTO     `json:"student"`
-	Grades         []grader.Grade `json:"grades"`
-	Feedback       string         `json:"feedback"`
-	Usage          grader.Usage   `json:"usage"`
-	HasUsage       bool           `json:"hasUsage"`
-	Complete       bool           `json:"complete"`
-	GroupKey       string         `json:"groupKey,omitempty"`
-	GroupFile      string         `json:"groupFile,omitempty"`
-	MemberEvidence string         `json:"memberEvidence,omitempty"`
-	Raw            float64        `json:"raw"`
-	Possible       float64        `json:"possible"`
-	Final          float64        `json:"final"`
+	Adjustment       float64        `json:"adjustment"`
+	AdjustmentReason string         `json:"adjustmentReason,omitempty"`
+	Student          studentDTO     `json:"student"`
+	Grades           []grader.Grade `json:"grades"`
+	Feedback         string         `json:"feedback"`
+	Usage            grader.Usage   `json:"usage"`
+	HasUsage         bool           `json:"hasUsage"`
+	Complete         bool           `json:"complete"`
+	GroupKey         string         `json:"groupKey,omitempty"`
+	GroupFile        string         `json:"groupFile,omitempty"`
+	MemberEvidence   string         `json:"memberEvidence,omitempty"`
+	Raw              float64        `json:"raw"`
+	Possible         float64        `json:"possible"`
+	Final            float64        `json:"final"`
 }
 
-func totals(hw grader.Homework, grades []grader.Grade) (raw, possible, final float64) {
+func totals(hw grader.Homework, grades []grader.Grade, adjustment float64) (raw, possible, final float64) {
 	for _, g := range grades {
 		raw += g.Score
 	}
 	for _, q := range hw.Questions {
 		possible += q.TotalPoints
 	}
-	return raw, possible, grader.ScaleScore(raw, possible, hw.TotalPoints)
+	return raw, possible, grader.AdjustedScore(raw, possible, hw.TotalPoints, adjustment)
 }
 
 func recordOf(hw grader.Homework, r grader.Record) recordDTO {
@@ -89,8 +91,8 @@ func recordOf(hw grader.Homework, r grader.Record) recordDTO {
 	if grades == nil {
 		grades = []grader.Grade{}
 	}
-	raw, possible, final := totals(hw, grades)
-	return recordDTO{studentOf(r.Student), grades, r.Feedback, r.Usage, r.HasUsage, r.Complete, r.GroupKey, r.GroupFile, r.MemberEvidence, raw, possible, final}
+	raw, possible, final := totals(hw, grades, r.Adjustment)
+	return recordDTO{r.Adjustment, r.AdjustmentReason, studentOf(r.Student), grades, r.Feedback, r.Usage, r.HasUsage, r.Complete, r.GroupKey, r.GroupFile, r.MemberEvidence, raw, possible, final}
 }
 
 func recordsOf(hw grader.Homework, list []grader.Record) []recordDTO {

@@ -16,6 +16,7 @@ import DescriptionOutlined from "@mui/icons-material/DescriptionOutlined";
 import { animate, motion, useMotionValue, useTransform } from "motion/react";
 import type { Annotation, HomeworkSession, LogLine } from "../api/types";
 import { fmt, ScoreBar, scoreColor } from "../components/common";
+import { AdjustmentDialog, signedPoints } from "./AdjustmentDialog";
 import { scoreOf, type RowView } from "./useHomeworkSession";
 
 function AnimatedNumber({ value }: { value: number }) {
@@ -38,8 +39,9 @@ export function GradePanel({ session, view, canEdit, onEditScore, onJump, onEdit
   onEditMark: (question: number, position: number) => void;
   onAddMark: (question: number) => void;
 }) {
+  const [adjusting, setAdjusting] = useState(false);
   const hw = session.homework;
-  const { final, raw, possible } = scoreOf(session, view.grades);
+  const { final, raw, possible } = scoreOf(session, view.grades, view.record?.adjustment);
   const graded = view.grades.length;
   const live = view.grading ? view.job : null;
   if (view.row.kind === "group") {
@@ -74,6 +76,21 @@ export function GradePanel({ session, view, canEdit, onEditScore, onJump, onEdit
           {view.grading && <Chip size="small" color="primary" label={live?.identifyOnly ? "Identifying…" : "Grading…"} />}
         </Stack>
       </Card>
+      {view.record && (
+        <Card sx={{ px: 2, py: 1.5 }}>
+          <Stack direction="row" spacing={1} sx={{ alignItems: "center" }}>
+            <Typography variant="subtitle2" sx={{ flex: 1 }}>Adjustment</Typography>
+            {!!view.record.adjustment && (
+              <Chip size="small" color={view.record.adjustment > 0 ? "success" : "warning"} label={signedPoints(view.record.adjustment)} />
+            )}
+            <Button size="small" disabled={!canEdit || !!session.running || !!session.queued} onClick={() => setAdjusting(true)}>
+              {view.record.adjustment ? "Edit adjustment" : "Adjust points"}
+            </Button>
+          </Stack>
+          {view.record.adjustmentReason && <Typography variant="body2" color="text.secondary" sx={{ overflowWrap: "anywhere" }}>{view.record.adjustmentReason}</Typography>}
+          {adjusting && <AdjustmentDialog key={view.row.id} session={session} current={view.row} onClose={() => setAdjusting(false)} />}
+        </Card>
+      )}
       {view.job?.status === "error" && <Alert severity="error" sx={{ whiteSpace: "pre-wrap" }}>{view.job.error}</Alert>}
       {view.record?.memberEvidence && (
         <Alert severity="info" icon={<InfoOutlined />}><b>Group membership</b><br />{view.record.memberEvidence}</Alert>

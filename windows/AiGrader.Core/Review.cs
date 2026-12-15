@@ -63,7 +63,10 @@ public sealed record SavedRecord(
     Grade[] Grades,
     string Feedback,
     string? GroupFile,
-    string? MemberEvidence
+    string? MemberEvidence,
+    double Final = 0,
+    double Adjustment = 0,
+    string? AdjustmentReason = null
 );
 
 public sealed record LogLine(string Kind, string Text);

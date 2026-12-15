@@ -328,6 +328,7 @@ func resetRevisedGrades(ctx context.Context, tx *queries, hw grader.Homework, mo
 		}
 		for _, query := range []string{
 			`DELETE FROM group_submission_members WHERE homework_id=?`,
+			`DELETE FROM grade_adjustments WHERE homework_id=?`,
 			`DELETE FROM group_display_names WHERE homework_id=?`,
 			`DELETE FROM submission_files WHERE homework_id=?`,
 			`DELETE FROM usage WHERE homework_id=?`,
@@ -593,7 +594,7 @@ func readRecords(ctx context.Context, db reader, hwID, studentID string) (result
 			marked.idx,marked.score,coalesce(marked.feedback,''),coalesce(marked.pdf_annotation,''),
 			coalesce(f.feedback,''), coalesce(u.model,''),coalesce(u.input_tokens,0),coalesce(u.output_tokens,0),
 			coalesce(u.cache_read_tokens,0),coalesce(u.cache_creation_tokens,0),coalesce(u.total_cost_usd,0), coalesce(marked.completed,0)>0 AND marked.completed=(SELECT count(*) FROM q),u.id IS NOT NULL,
-			coalesce(gm.submission_key,''),coalesce(gm.filename,''),coalesce(gm.group_name,''),coalesce(gm.evidence,''),coalesce(sf.paths,'')
+			coalesce(gm.submission_key,''),coalesce(gm.filename,''),coalesce(gm.group_name,''),coalesce(gm.evidence,''),coalesce(sf.paths,''),coalesce(adj.points,0),coalesce(adj.reason,'')
 		FROM roster JOIN students s USING(student_id)
 			JOIN homeworks h ON h.id=? `+homeworkClassJoins+`
 			LEFT JOIN homework_roster_matches match ON match.homework_id=? AND match.student_id=s.student_id
@@ -604,6 +605,7 @@ func readRecords(ctx context.Context, db reader, hwID, studentID string) (result
 				(SELECT m.position FROM class_members m WHERE m.class_id=c.class_id AND m.student_id=profile.student_id))
 			LEFT JOIN marked ON marked.student_id=s.student_id
 			LEFT JOIN homework_feedback f ON f.student_id=s.student_id AND f.homework_id=?
+			LEFT JOIN grade_adjustments adj ON adj.homework_id=h.id AND adj.student_id=s.student_id
 			LEFT JOIN submission_files sf ON sf.homework_id=h.id AND sf.student_id=s.student_id
 			LEFT JOIN group_submission_members gm ON gm.student_id=s.student_id AND gm.homework_id=?
 			LEFT JOIN usage u ON u.homework_id=? AND u.id=coalesce(
@@ -634,7 +636,7 @@ func readRecords(ctx context.Context, db reader, hwID, studentID string) (result
 		var feedback, annotation, paths string
 		if err := rows.Scan(&r.Student.ID, &r.Student.Name, &r.Student.FirstName, &r.Student.LastName, &r.Student.Email, &index, &score, &feedback, &annotation, &r.Feedback, &r.Usage.Model, &r.Usage.InputTokens, &r.Usage.OutputTokens,
 			&r.Usage.CacheReadTokens, &r.Usage.CacheCreationTokens, &r.Usage.TotalCostUSD, &r.Complete, &r.HasUsage,
-			&r.GroupKey, &r.GroupFile, &r.GroupName, &r.MemberEvidence, &paths); err != nil {
+			&r.GroupKey, &r.GroupFile, &r.GroupName, &r.MemberEvidence, &paths, &r.Adjustment, &r.AdjustmentReason); err != nil {
 			return nil, err
 		}
 		if len(result) == 0 || result[len(result)-1].Student.ID != r.Student.ID {
