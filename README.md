@@ -85,7 +85,11 @@ questions:
 
 The homework workspace has three panes: the student list with live status, the submission viewer, and the **Grades** and **Activity** tabs. The activity tab streams the agent's reasoning summaries, comments, marks, and scores for the selected hand-in. Use **↑/↓** to move between students.
 
-Each top-level question receives one score. The final score is the sum of awarded points divided by the sum of possible points, scaled to the homework's `totalPoints`.
+Each top-level question receives one score. Grader scales the sum of question scores to the homework's `totalPoints`, then applies any adjustment.
+
+In **Grades → Adjust Points**, select one or more students with submissions, choose **Deduct** or **Bonus**, enter points and an optional reason, then apply. Each student has one adjustment per homework. Applying a new value replaces the old one. **Clear** removes it. Bonuses can exceed full marks and deductions stop at zero. Adjustments leave the rubric, question grades and completion status unchanged.
+
+The assistant can also use `update_question_grade` to set a question score and `set_grade_adjustment` to set or clear adjustments. Try “Set Q2 to 7.5 for student 001” or “Deduct 2 final points from students 001 and 003 for late submission.”
 
 ### Review scores and PDF marks
 

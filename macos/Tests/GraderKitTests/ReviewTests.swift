@@ -139,6 +139,17 @@ final class ReviewTests: XCTestCase {
     XCTAssertEqual(review.grades(student).map(\.index), [0, 3])
   }
 
+  func testAdjustmentScalesWithHomeworkAndPreservesRawPoints() {
+    let homework = Homework(
+      id: "lab", title: "Lab", description: "", name: "Lab", totalPoints: 100,
+      groupWork: false, classId: 1, questions: [Question(title: "A", description: "", totalPoints: 10)])
+    let scores = ReviewScores([0: 8], homework: homework, displayTotal: 10, adjustment: -2.5)
+    XCTAssertEqual(scores.earned, 8)
+    XCTAssertEqual(scores.final, 7.75)
+    XCTAssertEqual(ReviewScores([0: 10], homework: homework, displayTotal: nil, adjustment: 2).final, 102)
+    XCTAssertEqual(ReviewScores([0: 1], homework: homework, displayTotal: nil, adjustment: -11).final, 0)
+  }
+
   func testDraftUpdatesOverallScoreOnTheHomeworkDisplayScale() {
     let questions = [6.0, 4.0].map { Question(title: "Question", description: "", totalPoints: $0) }
     let homework = Homework(id: "lab", title: "Lab", description: "", name: "Lab",

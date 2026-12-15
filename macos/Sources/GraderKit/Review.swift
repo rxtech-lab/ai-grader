@@ -81,6 +81,8 @@ package struct Grade: Codable {
   package let annotations: [Mark]?
 }
 package struct Record: Decodable {
+  package var adjustment: Double?
+  package var adjustmentReason: String?
   package let complete: Bool
   package let grades: [Grade]
   package let feedback: String
@@ -195,14 +197,26 @@ package struct ReviewScores {
   package let byQuestion: [Int: Double]
   package let earned, possible, total: Double
 
-  package init(_ scores: [Int: Double], homework: Homework, displayTotal: Double?) {
+  private let adjustment, maximum: Double
+
+  package init(
+    _ scores: [Int: Double], homework: Homework, displayTotal: Double?, adjustment: Double = 0
+  ) {
+    self.adjustment = adjustment
+    maximum = homework.totalPoints
     byQuestion = scores
     earned = scores.sorted { $0.key < $1.key }.reduce(0) { $0 + $1.value }
     possible = homework.questions.reduce(0) { $0 + $1.totalPoints }
     total = displayTotal ?? homework.totalPoints
   }
 
-  package var final: Double { possible > 0 ? earned / possible * total : 0 }
+  package var final: Double {
+    guard possible > 0 else { return 0 }
+    guard adjustment != 0, maximum > 0 else { return earned / possible * total }
+    let base = (earned / possible * maximum * 100).rounded()
+    let adjusted = max(0, base + (adjustment * 100).rounded())
+    return (adjusted / maximum * total).rounded() / 100
+  }
 }
 
 package struct Review {

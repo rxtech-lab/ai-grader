@@ -18,6 +18,7 @@ struct GradesView: View {
   @State private var marking: MarkSelection?
   @State private var question: QuestionSelection?
   @State private var displayScale: DisplayScaleSelection?
+  @State private var adjustment: AdjustmentTarget?
   @State private var scrollTarget: Int?
 
   private var panePicker: some View {
@@ -90,6 +91,7 @@ struct GradesView: View {
         if model.key(target) == key { focused = key }
       }
     }
+    .sheet(item: $adjustment) { AdjustmentSheet(model: model, target: $0) }
     .sheet(item: $marking) { MarkEditor(model: model, selection: $0) }
     .sheet(item: $question) { QuestionSheet(selection: $0) }
     .sheet(item: $displayScale) { selection in
@@ -108,7 +110,8 @@ struct GradesView: View {
     let displayTotal = model.displayTotal
     let displayed = model.review.displayedScores(
       row, grades: grades, homework: snap.homework, book: model.book, drafts: model.drafts)
-    let scores = ReviewScores(displayed, homework: snap.homework, displayTotal: displayTotal)
+    let scores = ReviewScores(
+      displayed, homework: snap.homework, displayTotal: displayTotal, adjustment: record?.adjustment ?? 0)
     return ScrollViewReader { proxy in
       ScrollView {
         LazyVStack(alignment: .leading, spacing: 12) {
@@ -129,6 +132,12 @@ struct GradesView: View {
                 displayScale = DisplayScaleSelection(
                   id: displayKey, name: snap.homework.name, original: snap.homework.totalPoints, custom: displayTotal)
               })
+          }
+          if let record, row.kind != "group" {
+            AdjustmentCard(record: record) {
+              adjustment = AdjustmentTarget(row: row, snapshot: snap, generation: model.generation)
+            }
+            .disabled(model.review.gradingActive)
           }
           notices(row, job: job, record: record)
           feedback(record)

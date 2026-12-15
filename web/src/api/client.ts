@@ -135,6 +135,8 @@ export const api = {
   grade: (classId: number, id: string, indices: number[], skipCompleted: boolean, regradeInstruction?: string) =>
     post<{ queued: number }>(`${hwPath(classId, id)}/grade`, { indices, skipCompleted, regradeInstruction }),
   cancel: (classId: number, id: string, indices: number[] = []) => post(`${hwPath(classId, id)}/cancel`, { indices }),
+  setAdjustments: (hw: Homework, studentIds: string[], points: number, reason: string) =>
+    post(`${hwPath(hw.classId, hw.id)}/adjustments`, { studentIds, points, reason }),
   saveScore: (classId: number, id: string, studentId: string, index: number, score: number) =>
     post(`${hwPath(classId, id)}/score`, { studentId, index, score }),
   saveAnnotation: (classId: number, id: string, body: {
