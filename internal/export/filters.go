@@ -15,7 +15,7 @@ type Condition struct {
 	Value string `json:"value" jsonschema:"Number as a string or case-insensitive text"`
 }
 
-func (p Plan) validateFilters() error {
+func (p Sheet) validateFilters() error {
 	for _, c := range p.Filters {
 		switch c.Field {
 		case "score", "percent", "max":
@@ -101,8 +101,8 @@ func (row Row) status() string {
 	return "Partial"
 }
 
-// FilterRows retains rows matching the conditions of a validated plan.
-func (p Plan) FilterRows(rows []Row) []Row {
+// FilterRows retains rows matching the conditions of a validated sheet.
+func (p Sheet) FilterRows(rows []Row) []Row {
 	if len(p.Filters) == 0 {
 		return rows
 	}

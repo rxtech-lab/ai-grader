@@ -21,6 +21,7 @@ const examples = [
   "2027 Fall MSBD5016 grades with HW2 normalized to a maximum of 10",
   "Roster of every Spring 2027 class",
   "All homework grades for MSBD5017",
+  "MSBD5016 gradebook with one row per student, plus a sheet per homework",
 ];
 
 /** Conversational export builder: the agent drafts a plan and the report is built locally. */
@@ -72,11 +73,13 @@ export function ExportChatPage() {
     const saved = await feedback.run("Saving export recipe…", () => api.saveExport(name, draft.plan), (s) => `Saved ${s.name}`);
     if (saved) setDraft({ ...draft, name: saved.name });
   };
-  const doExport = async (format: "csv" | "xlsx") => {
+  const sheets = draft?.report.sheets ?? [];
+  const doExport = async (format: "csv" | "xlsx", sheet?: number) => {
     setExportMenu(null);
     if (!draft) return;
-    const name = `${slug(draft.name) || "custom_export"}_${today()}`;
-    const file = await feedback.run("Preparing download…", () => api.prepareDownload(draft.plan, name, format));
+    const suffix = sheet !== undefined && sheets.length > 1 ? `_${slug(sheets[sheet]?.name ?? "") || `sheet_${sheet + 1}`}` : "";
+    const name = `${slug(draft.name) || "custom_export"}${suffix}_${today()}`;
+    const file = await feedback.run("Preparing download…", () => api.prepareDownload(draft.plan, name, format, sheet));
     if (!file) return;
     const link = document.createElement("a");
     link.href = file.url;
@@ -137,7 +140,9 @@ export function ExportChatPage() {
                       <Typography variant="overline" color="text.secondary">{draft.report.rosterOnly ? "Roster draft" : "Grade draft"}</Typography>
                       <Typography variant="h6">{draft.name || "Custom export"}</Typography>
                       <Stack direction="row" spacing={1} useFlexGap sx={{ mt: 1, flexWrap: "wrap" }}>
-                        <Chip size="small" label={`${draft.report.rows.length} rows`} />
+                        {sheets.length > 1
+                          ? <Chip size="small" color="primary" label={`${sheets.length} sheets`} />
+                          : <Chip size="small" label={`${sheets[0]?.cells.length ?? draft.report.rows.length} rows`} />}
                         <Chip size="small" label={`${draft.plan.classIds.length} ${draft.plan.classIds.length === 1 ? "class" : "classes"}`} />
                         {draft.plan.normalize.length > 0 && <Chip size="small" color="info" label={`${draft.plan.normalize.length} normalized`} />}
                       </Stack>
@@ -165,8 +170,10 @@ export function ExportChatPage() {
         </Box>
       </Box>
       <Menu id="export-format" anchorEl={exportMenu} open={!!exportMenu} onClose={() => setExportMenu(null)}>
-        <MenuItem onClick={() => doExport("xlsx")}>Download Excel (.xlsx)</MenuItem>
-        <MenuItem onClick={() => doExport("csv")}>Download CSV (.csv)</MenuItem>
+        <MenuItem onClick={() => doExport("xlsx")}>{sheets.length > 1 ? `Download Excel workbook (${sheets.length} sheets)` : "Download Excel (.xlsx)"}</MenuItem>
+        {sheets.length > 1
+          ? sheets.map((s, i) => <MenuItem key={i} onClick={() => doExport("csv", i)}>Download CSV of {s.name}</MenuItem>)
+          : <MenuItem onClick={() => doExport("csv")}>Download CSV (.csv)</MenuItem>}
       </Menu>
       <PromptDialog open={saving} title="Save export recipe" label="Export name" initial={draft?.name} onClose={() => setSaving(false)} onSubmit={save} />
       <Dialog open={!!savedList} onClose={() => setSavedList(null)} maxWidth="xs" fullWidth>
@@ -176,7 +183,7 @@ export function ExportChatPage() {
           <List>
             {savedList?.map((s) => (
               <ListItemButton key={s.id} onClick={() => loadSaved(s)}>
-                <ListItemText primary={s.name} secondary={`${s.plan.rosterOnly ? "Roster" : "Grades"} · ${s.plan.classIds.length} classes`} />
+                <ListItemText primary={s.name} secondary={`${s.plan.rosterOnly ? "Roster" : "Grades"} · ${s.plan.classIds.length} classes${s.plan.sheets?.length ? ` · ${s.plan.sheets.length + 1} sheets` : ""}`} />
               </ListItemButton>
             ))}
           </List>

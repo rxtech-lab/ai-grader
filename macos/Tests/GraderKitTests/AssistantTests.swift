@@ -47,6 +47,28 @@ final class AssistantTests: XCTestCase {
     return try JSONDecoder().decode(MarksReport.self, from: Data(json.utf8))
   }
 
+  func testWorkbookSheetsDecodeCellsAndKeepOlderReports() throws {
+    let json = #"""
+      {"report":{"rosterOnly":false,"rows":[],"sheets":[
+        {"name":"Grid","rosterOnly":false,"custom":true,"columns":["Student","Year","HW1"],
+         "cells":[["Ada",2027,8.5],["Bo",2027,""]],"rows":[],"csv":"QQ=="},
+        {"name":"Roster","rosterOnly":true,"custom":false,"columns":["Student"],"cells":[["Ada"]],"rows":[]}]},
+       "files":{"xlsx":"QQ=="}}
+      """#
+    let table = try MarksTable(title: "Book", plan: [:], data: Data(json.utf8))
+    XCTAssertTrue(table.report.isCustom)
+    XCTAssertEqual(table.sheets.map(\.name), ["Grid", "Roster"])
+    let grid = try XCTUnwrap(table.sheets.first)
+    XCTAssertEqual(grid.cells[0].map(\.text), ["Ada", "2027", 8.5.markText])
+    XCTAssertTrue(grid.cells[0][2].isNumber)
+    XCTAssertEqual(grid.matching("bo"), [1])
+    XCTAssertEqual(grid.csv, Data("A".utf8))
+    XCTAssertNil(table.sheets[1].csv)
+    let older = try report([.init(name: "Ada", score: "1", max: 2)])
+    XCTAssertNil(older.sheets)
+    XCTAssertFalse(older.isCustom)
+  }
+
   func testMarksSummaryIgnoresUngradedRows() throws {
     let marks = try report([
       .init(name: "Ada", score: "30", max: 30),

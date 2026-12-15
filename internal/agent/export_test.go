@@ -1,6 +1,7 @@
 package agent
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -21,7 +22,7 @@ func TestCodexRefinesExport(t *testing.T) {
 		Homeworks: []export.Assignment{{ID: "fall-hw2", RubricID: "HW2", Title: "Homework 2", Max: 30}},
 	}}
 	req := ExportRequest{
-		Model: "fixture-model", Catalog: catalog, Draft: export.Plan{ClassIDs: []int64{4}},
+		Model: "fixture-model", Catalog: catalog, Draft: export.Plan{Sheet: export.Sheet{ClassIDs: []int64{4}}},
 		Messages: []ExportMessage{
 			{Role: "user", Text: "Export the 2027 Fall class grades"},
 			{Role: "assistant", Text: "I found MSBD5016"},
@@ -39,5 +40,29 @@ func TestCodexRefinesExport(t *testing.T) {
 	}
 	if _, err := parseExportReply(`{"message":"Done","ready":true,"plan":{"classIds":[4],"normalize":[{"homeworkId":"spring-hw2","max":10}]}}`, catalog); err == nil {
 		t.Fatal("accepted a normalization outside the selected offering")
+	}
+}
+
+func TestExportPlanSchemaRequiresEveryProperty(t *testing.T) {
+	var schema struct {
+		Properties struct {
+			Plan struct {
+				Required   []string
+				Properties map[string]struct {
+					Items struct {
+						Required   []string
+						Properties map[string]json.RawMessage
+					}
+				}
+			}
+		}
+	}
+	if err := json.Unmarshal([]byte(exportPlanSchema), &schema); err != nil {
+		t.Fatal(err)
+	}
+	plan := schema.Properties.Plan
+	sheet := plan.Properties["sheets"].Items
+	if len(plan.Required) != len(plan.Properties) || len(sheet.Required) != len(sheet.Properties) || len(sheet.Properties) != len(plan.Properties)-1 {
+		t.Fatalf("plan %v sheet %v", plan.Required, sheet.Required)
 	}
 }

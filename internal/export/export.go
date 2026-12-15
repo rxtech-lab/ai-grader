@@ -17,13 +17,22 @@ import (
 // Write uses the file extension to choose a format. Rename only after the full
 // export has been written so a failed export cannot truncate a previous one.
 func Write(path string, hw grader.Homework, records []grader.Record, gradedOnly bool) error {
-	return writeTable(path, makeTable(hw, records, gradedOnly))
+	return writeTables(path, []namedTable{{"Grades", makeTable(hw, records, gradedOnly)}})
 }
 
-func writeTable(path string, table [][]any) error {
+// namedTable is one worksheet: a header row followed by cells.
+type namedTable struct {
+	name  string
+	cells [][]any
+}
+
+func writeTables(path string, sheets []namedTable) error {
 	ext := strings.ToLower(filepath.Ext(path))
 	if ext != ".csv" && ext != ".xlsx" {
 		return fmt.Errorf("choose a .csv or .xlsx filename")
+	}
+	if ext == ".csv" && len(sheets) != 1 {
+		return fmt.Errorf("CSV holds one sheet; choose an .xlsx filename")
 	}
 	tmp, err := os.CreateTemp(filepath.Dir(path), ".grades-*")
 	if err != nil {
@@ -31,9 +40,9 @@ func writeTable(path string, table [][]any) error {
 	}
 	defer os.Remove(tmp.Name())
 	if ext == ".csv" {
-		err = writeCSV(tmp, table)
+		err = writeCSV(tmp, sheets[0].cells)
 	} else {
-		err = writeWorkbook(tmp, table)
+		err = writeWorkbook(tmp, sheets)
 	}
 	closeErr := tmp.Close()
 	if err != nil {
@@ -102,26 +111,65 @@ func writeCSV(out io.Writer, table [][]any) error {
 	return w.Error()
 }
 
-func writeWorkbook(out io.Writer, table [][]any) error {
+// writeWorkbook writes each table to its own worksheet with a bold, frozen header row.
+func writeWorkbook(out io.Writer, sheets []namedTable) error {
 	w := excelize.NewFile()
 	defer w.Close()
-	const sheet = "Grades"
-	if err := w.SetSheetName("Sheet1", sheet); err != nil {
+	bold, err := w.NewStyle(&excelize.Style{Font: &excelize.Font{Bold: true}})
+	if err != nil {
 		return err
 	}
+	names := make([]string, len(sheets))
+	for i, sheet := range sheets {
+		names[i] = sheet.name
+	}
+	names = uniqueSheetNames(names)
+	for i, sheet := range sheets {
+		name := names[i]
+		if i == 0 {
+			err = w.SetSheetName("Sheet1", name)
+		} else {
+			_, err = w.NewSheet(name)
+		}
+		if err != nil {
+			return err
+		}
+		if err := writeSheet(w, name, sheet.cells, bold); err != nil {
+			return err
+		}
+	}
+	w.SetActiveSheet(0)
+	return w.Write(out)
+}
+
+func writeSheet(w *excelize.File, sheet string, table [][]any, bold int) error {
 	for i, row := range table {
 		if err := w.SetSheetRow(sheet, fmt.Sprintf("A%d", i+1), &row); err != nil {
 			return err
 		}
+	}
+	if len(table) == 0 || len(table[0]) == 0 {
+		return nil
+	}
+	last, err := excelize.ColumnNumberToName(len(table[0]))
+	if err != nil {
+		return err
+	}
+	if err := w.SetCellStyle(sheet, "A1", last+"1", bold); err != nil {
+		return err
+	}
+	if err := w.SetPanes(sheet, &excelize.Panes{Freeze: true, YSplit: 1, TopLeftCell: "A2", ActivePane: "bottomLeft"}); err != nil {
+		return err
 	}
 	for i, label := range table[0] {
 		col, err := excelize.ColumnNumberToName(i + 1)
 		if err != nil {
 			return err
 		}
-		if err := w.SetColWidth(sheet, col, col, math.Max(12, float64(len(label.(string))+2))); err != nil {
+		width := math.Min(60, math.Max(12, float64(len([]rune(fmt.Sprint(label)))+2)))
+		if err := w.SetColWidth(sheet, col, col, width); err != nil {
 			return err
 		}
 	}
-	return w.Write(out)
+	return nil
 }

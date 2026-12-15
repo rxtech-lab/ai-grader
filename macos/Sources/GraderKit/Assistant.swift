@@ -29,6 +29,9 @@ package struct MarksTable: Identifiable, Codable {
   package let report: MarksReport
   package let files: [String: Data]
 
+  /// Worksheets laid out as exported. Empty for chats saved before workbooks.
+  package var sheets: [MarksGrid] { report.sheets ?? [] }
+
   package var plan: [String: Any] {
     (try? JSONSerialization.jsonObject(with: selection)) as? [String: Any] ?? [:]
   }

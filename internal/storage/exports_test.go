@@ -48,11 +48,12 @@ func TestVirtualClassExportLeavesGradesUntouched(t *testing.T) {
 	}
 	fallHW := addGrade(fall.ID, 12)
 	springHW := addGrade(spring.ID, 0)
-	plan := export.Plan{ClassIDs: []int64{fall.ID, spring.ID}, Normalize: []export.Normalization{{HomeworkID: fallHW.GradebookID(), Max: 10}}}
-	report, err := db.BuildExport(ctx, plan)
-	if err != nil || len(report.Rows) != 3 {
-		t.Fatalf("reports: %+v, %v", report, err)
+	plan := export.Plan{Sheet: export.Sheet{ClassIDs: []int64{fall.ID, spring.ID}, Normalize: []export.Normalization{{HomeworkID: fallHW.GradebookID(), Max: 10}}}}
+	book, err := db.BuildExport(ctx, plan)
+	if err != nil || len(book) != 1 || len(book[0].Rows) != 3 {
+		t.Fatalf("reports: %+v, %v", book, err)
 	}
+	report := book[0]
 	fallGrade, absent, springGrade := report.Rows[0], report.Rows[1], report.Rows[2]
 	if fallGrade.Class.Term != roster.Fall || fallGrade.Student != ada || fallGrade.Score == nil || *fallGrade.Score != 6 || fallGrade.Max != 10 || !fallGrade.Virtual {
 		t.Fatalf("incorrect normalized row: %+v", fallGrade)
@@ -79,8 +80,8 @@ func TestVirtualClassExportLeavesGradesUntouched(t *testing.T) {
 			filtered.Filters = tc.filters
 			filtered.MatchAny = tc.any
 			result, err := db.BuildExport(ctx, filtered)
-			if err != nil || len(result.Rows) != tc.want {
-				t.Fatalf("rows=%v, err=%v", result.Rows, err)
+			if err != nil || len(result[0].Rows) != tc.want {
+				t.Fatalf("rows=%v, err=%v", result, err)
 			}
 		})
 	}
@@ -110,7 +111,7 @@ func TestVirtualClassExportLeavesGradesUntouched(t *testing.T) {
 		}
 	}
 	file := filepath.Join(dir, "export.csv")
-	if err := export.WriteReport(file, report); err != nil {
+	if err := export.WriteReport(file, book); err != nil {
 		t.Fatal(err)
 	}
 	f, err := os.Open(file)
@@ -122,7 +123,11 @@ func TestVirtualClassExportLeavesGradesUntouched(t *testing.T) {
 	if err != nil || len(rows) != 4 || rows[1][4] != "0042" || rows[1][11] != "6" || rows[2][11] != "" || rows[3][11] != "0" {
 		t.Fatalf("CSV: %q, %v", rows, err)
 	}
-	rosterReport, err := reopened.BuildExport(ctx, export.Plan{ClassIDs: []int64{fall.ID}, RosterOnly: true})
+	rosterBook, err := reopened.BuildExport(ctx, export.Plan{Sheet: export.Sheet{ClassIDs: []int64{fall.ID}, RosterOnly: true}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	rosterReport := rosterBook[0]
 	if err != nil || !rosterReport.RosterOnly || len(rosterReport.Rows) != 2 || rosterReport.Rows[0].Homework != nil || rosterReport.Rows[0].Student != ada {
 		t.Fatalf("roster: %+v, %v", rosterReport, err)
 	}

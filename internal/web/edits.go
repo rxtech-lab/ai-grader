@@ -261,7 +261,7 @@ func (s *Server) classReport(r *http.Request, _ none) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	report, err := s.db.BuildExport(r.Context(), export.Plan{ClassIDs: []int64{id}})
+	report, err := s.db.BuildExport(r.Context(), export.Plan{Sheet: export.Sheet{ClassIDs: []int64{id}}})
 	return reportOf(report), err
 }
 

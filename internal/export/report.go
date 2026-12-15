@@ -4,7 +4,10 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"math"
+	"path/filepath"
+	"strings"
 
 	"github.com/sirily11/ai-grader/internal/grader"
 	"github.com/sirily11/ai-grader/internal/roster"
@@ -33,19 +36,70 @@ type Normalization struct {
 	Max        float64 `json:"max"`
 }
 
-// Plan is a reproducible export recipe. Empty HomeworkIDs selects every
-// assignment in scope. IDs are supplied by Catalog and are stable per offering.
-type Plan struct {
+// Sheet selects the rows of one worksheet and how they are laid out. Empty
+// HomeworkIDs selects every assignment in scope. IDs are supplied by Catalog
+// and are stable per offering.
+type Sheet struct {
+	Name        string          `json:"name,omitempty" jsonschema:"Worksheet name, at most 31 characters. Defaults to Grades for the first sheet."`
 	ClassIDs    []int64         `json:"classIds"`
 	RosterOnly  bool            `json:"rosterOnly"`
 	HomeworkIDs []string        `json:"homeworkIds"`
 	Normalize   []Normalization `json:"normalize"`
 	Filters     []Condition     `json:"filters,omitempty"`
 	MatchAny    bool            `json:"matchAny,omitempty"`
+	Layout
 }
 
-// Validate checks the plan against the classes and assignments in the catalog.
+// Plan is a reproducible export recipe. It describes the first worksheet and
+// any additional worksheets of an Excel workbook.
+type Plan struct {
+	Sheet
+	Sheets []Sheet `json:"sheets,omitempty" jsonschema:"Additional worksheets in the same Excel file, each with its own selection and layout. Leave empty for one sheet."`
+}
+
+// maxSheets keeps a workbook within what a person can review.
+const maxSheets = 30
+
+// All returns every worksheet in workbook order.
+func (p Plan) All() []Sheet {
+	return append([]Sheet{p.Sheet}, p.Sheets...)
+}
+
+// ClassScope returns every class offering any worksheet selects.
+func (p Plan) ClassScope() []int64 {
+	var ids []int64
+	seen := make(map[int64]bool)
+	for _, sheet := range p.All() {
+		for _, id := range sheet.ClassIDs {
+			if !seen[id] {
+				seen[id] = true
+				ids = append(ids, id)
+			}
+		}
+	}
+	return ids
+}
+
+// Validate checks every worksheet against the classes and assignments in the catalog.
 func (p Plan) Validate(catalog Catalog) error {
+	if len(p.Sheets)+1 > maxSheets {
+		return fmt.Errorf("an export can have at most %d sheets", maxSheets)
+	}
+	sheets := p.All()
+	names := SheetNames(sheets)
+	for i, sheet := range sheets {
+		if err := sheet.Validate(catalog); err != nil {
+			if len(sheets) > 1 {
+				return fmt.Errorf("sheet %q: %w", names[i], err)
+			}
+			return err
+		}
+	}
+	return nil
+}
+
+// Validate checks one worksheet against the classes and assignments in the catalog.
+func (p Sheet) Validate(catalog Catalog) error {
 	if len(p.ClassIDs) == 0 {
 		return errors.New("choose at least one class offering")
 	}
@@ -79,6 +133,7 @@ func (p Plan) Validate(catalog Catalog) error {
 		}
 		selected = homeworks
 	}
+	inScope := maps.Clone(selected)
 	for _, change := range p.Normalize {
 		hw, ok := selected[change.HomeworkID]
 		if !ok {
@@ -92,7 +147,10 @@ func (p Plan) Validate(catalog Catalog) error {
 			return fmt.Errorf("enter a positive finite maximum for homework %q", hw.Title)
 		}
 	}
-	return p.validateFilters()
+	if err := p.validateFilters(); err != nil {
+		return err
+	}
+	return p.validateLayout(inScope)
 }
 
 // Saved is a named export plan stored in the gradebook.
@@ -113,57 +171,59 @@ type Row struct {
 	Virtual  bool
 }
 
-// Report contains the rows and layout choice for a gradebook export.
+// Report contains the rows and layout of one worksheet.
 type Report struct {
+	Name       string
 	RosterOnly bool
 	Rows       []Row
+	Layout     Layout
 }
 
-// WriteReport writes the report to a path whose extension selects the output format.
-func WriteReport(path string, report Report) error {
-	return writeTable(path, report.Table())
+// Workbook holds one report per worksheet, in plan order.
+type Workbook []Report
+
+// WriteReport writes the workbook to a path whose extension selects the output format.
+func WriteReport(path string, book Workbook) error {
+	sheets, err := book.tables(strings.ToLower(filepath.Ext(path)) == ".csv")
+	if err != nil {
+		return err
+	}
+	return writeTables(path, sheets)
 }
 
-// StreamReport writes a report in the same layout used for file exports.
-func StreamReport(w io.Writer, format string, report Report) error {
+// StreamReport writes a workbook in the same layout used for file exports.
+// CSV holds a single worksheet.
+func StreamReport(w io.Writer, format string, book Workbook) error {
 	switch format {
 	case "csv":
-		return writeCSV(w, report.Table())
+		sheets, err := book.tables(true)
+		if err != nil {
+			return err
+		}
+		return writeCSV(w, sheets[0].cells)
 	case "xlsx":
-		return writeWorkbook(w, report.Table())
+		sheets, _ := book.tables(false)
+		return writeWorkbook(w, sheets)
 	default:
 		return fmt.Errorf("unknown report format %q", format)
 	}
 }
 
-// Table returns the headers and cells shared by the preview and file writers.
-func (report Report) Table() [][]any {
-	header := []any{"Class Number", "Class Name", "Term", "Year", "Student ID", "First Name", "Last Name", "Student Name", "Email"}
-	if !report.RosterOnly {
-		header = append(header, "Homework ID", "Homework", "Score", "Max Score", "Status", "Score Type")
+// StreamCSV writes one worksheet as CSV.
+func StreamCSV(w io.Writer, report Report) error {
+	return writeCSV(w, report.Table())
+}
+
+func (book Workbook) tables(single bool) ([]namedTable, error) {
+	if len(book) == 0 {
+		return nil, errors.New("the export has no sheets")
 	}
-	table := make([][]any, 0, len(report.Rows)+1)
-	table = append(table, header)
-	for _, row := range report.Rows {
-		class, student := row.Class, row.Student
-		var year any = ""
-		if class.Year != 0 {
-			year = class.Year
-		}
-		cells := []any{class.CourseNumber, class.Name, string(class.Term), year, student.DisplayID(), student.FirstName, student.LastName, student.Name, student.Email}
-		if !report.RosterOnly && row.Homework != nil {
-			var score any = ""
-			status := row.status()
-			if row.Score != nil {
-				score = *row.Score
-			}
-			kind := "Recorded"
-			if row.Virtual {
-				kind = "Normalized"
-			}
-			cells = append(cells, row.Homework.RubricID, row.Homework.Title, score, row.Max, status, kind)
-		}
-		table = append(table, cells)
+	if single && len(book) > 1 {
+		return nil, errors.New("CSV holds one sheet; export this workbook as Excel or choose a single sheet")
 	}
-	return table
+	sheets := make([]namedTable, len(book))
+	for i, report := range book {
+		sheets[i] = namedTable{report.Name, report.Table()}
+	}
+	return sheets, nil
 }

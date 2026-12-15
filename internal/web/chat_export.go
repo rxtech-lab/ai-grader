@@ -37,7 +37,10 @@ func (s *Server) marksTools(show func(marksTable)) ([]agent.ChatTool, error) {
 				data, err := json.Marshal(catalog)
 				return string(data), err
 			}},
-		{Name: agent.MarksToolName, Description: "Show the instructor a table of student marks in the chat, with a menu to export it as CSV, Excel or PDF. Select classes and homework from export_catalog. Empty homeworkIds selects all. For rosters use rosterOnly. Apply filters to individual rows, all conditions by default or any with matchAny. Use percent for percentages and score for marks; full marks is percent gte 100. Normalize only when asked to rescale marks. When refining an earlier table, start from exportDraft in the context. Ask for clarification if the selection is ambiguous. Returns summary statistics for your reply.", InputSchema: input,
+		{Name: agent.MarksToolName, Description: "Show the instructor a table of student marks in the chat, with a menu to export it as CSV, Excel or PDF. Select classes and homework from export_catalog. Empty homeworkIds selects all. For rosters use rosterOnly. Apply filters to individual homework entries, all conditions by default or any with matchAny. Use percent for percentages and score for marks; full marks is percent gte 100. Normalize only when asked to rescale marks. " +
+			"Customize the layout only when asked: rows=students gives one row per student with a column per homework (a gradebook grid), columns picks and orders the columns and renames headers, sort orders rows, and limit keeps the first N rows, such as the top 5. " +
+			"For several tables in one Excel workbook, such as one sheet per class or per homework, describe the first sheet in plan and the others in plan.sheets, naming each sheet. CSV exports one sheet at a time. " +
+			"When refining an earlier table, start from exportDraft in the context. Ask for clarification if the selection is ambiguous. Returns summary statistics for your reply.", InputSchema: input,
 			Call: func(ctx context.Context, raw json.RawMessage) (string, error) {
 				var table marksTable
 				decoder := json.NewDecoder(bytes.NewReader(raw))
@@ -45,18 +48,29 @@ func (s *Server) marksTools(show func(marksTable)) ([]agent.ChatTool, error) {
 				if err := decoder.Decode(&table); err != nil {
 					return "", err
 				}
-				report, err := s.db.BuildExport(ctx, table.Plan)
+				book, err := s.db.BuildExport(ctx, table.Plan)
 				if err != nil {
 					return "", err
 				}
 				show(table)
-				data, err := json.Marshal(summarize(report))
+				summaries := make([]marksSummary, len(book))
+				for i, report := range book {
+					summaries[i] = summarize(report)
+				}
+				if len(summaries) == 1 {
+					summaries[0].Sheet = ""
+					data, err := json.Marshal(summaries[0])
+					return string(data), err
+				}
+				data, err := json.Marshal(map[string]any{"sheets": summaries})
 				return string(data), err
 			}},
 	}, nil
 }
 
 type marksSummary struct {
+	Sheet string `json:"sheet,omitempty"`
+	// Rows counts the rows written, which group entries by student in a students layout.
 	Rows      int `json:"rows"`
 	Scored    int `json:"scored"`
 	FullMarks int `json:"fullMarks"`
@@ -67,7 +81,7 @@ type marksSummary struct {
 }
 
 func summarize(report export.Report) marksSummary {
-	out := marksSummary{Rows: len(report.Rows)}
+	out := marksSummary{Sheet: report.Name, Rows: len(report.Table()) - 1}
 	var sum, low, high float64
 	for _, row := range report.Rows {
 		if row.Score == nil || row.Max <= 0 {
@@ -92,21 +106,29 @@ func summarize(report export.Report) marksSummary {
 }
 
 // marksPreview returns the rows to display and the files to save from one
-// database snapshot, so an export always matches the table on screen.
+// database snapshot, so an export always matches the table on screen. The
+// workbook holds every sheet; each sheet carries its own CSV.
 func (s *Server) marksPreview(r *http.Request, in struct {
 	Plan export.Plan `json:"plan"`
 }) (any, error) {
-	report, err := s.db.BuildExport(r.Context(), in.Plan)
+	book, err := s.db.BuildExport(r.Context(), in.Plan)
 	if err != nil {
 		return nil, err
 	}
+	report := reportOf(book)
 	files := make(map[string][]byte, 2)
-	for _, format := range []string{"csv", "xlsx"} {
+	for i, sheet := range book {
 		var file bytes.Buffer
-		if err := export.StreamReport(&file, format, report); err != nil {
+		if err := export.StreamCSV(&file, sheet); err != nil {
 			return nil, err
 		}
-		files[format] = file.Bytes()
+		report.Sheets[i].CSV = file.Bytes()
 	}
-	return map[string]any{"report": reportOf(report), "files": files}, nil
+	files["csv"] = report.Sheets[0].CSV
+	var file bytes.Buffer
+	if err := export.StreamReport(&file, "xlsx", book); err != nil {
+		return nil, err
+	}
+	files["xlsx"] = file.Bytes()
+	return map[string]any{"report": report, "files": files}, nil
 }

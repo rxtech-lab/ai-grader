@@ -172,7 +172,7 @@ extension EditorView {
     .frame(maxWidth: .infinity, alignment: .leading)
   }
 
-  func exportMarks(_ table: MarksTable, _ format: ExportFormat) {
+  func exportMarks(_ table: MarksTable, _ format: ExportChoice) {
     savedExport = nil
     Task {
       defer { exporting = false }

@@ -52,6 +52,27 @@ The draft's rows appear beside the chat. Choose **Export** and select Excel
 or CSV to download the file in your browser. Choose **Save recipe** to save
 the recipe under a name, and **Saved** to reopen one.
 
+### Custom layouts and workbooks
+
+Ask for the layout you need, and the agent arranges the export to match. For
+example:
+
+- “One row per student with a column for each homework, a total, and a
+  percent” groups the rows by student, like a gradebook grid.
+- “Only student ID, name, and HW2 score, and call the score column Mark”
+  chooses, orders, and renames the columns.
+- “The top 5 students in HW1 by percent” sorts the rows and keeps the
+  first five.
+- “Put each class on its own sheet” or “Add a roster sheet” writes several
+  worksheets to one Excel workbook. Each sheet has its own classes, homework,
+  filters, and layout.
+
+The preview shows each sheet in its own tab. Excel downloads contain every
+sheet. CSV holds one sheet, so a workbook's **Export** menu offers a CSV of
+each sheet. In the macOS assistant, the table's **Export** menu offers the same
+choices, and a PDF starts each sheet on a new page. Saved recipes keep the
+layout and every sheet.
+
 Normalization preserves the original proportion. A score of `18/30`
 appears as `6/10` in the normalized report. Saved recipes keep the selected
 offerings and rules, so reopening them uses the grades currently in the
@@ -62,7 +83,8 @@ rows and writes files locally.
 ## Formats and scope
 
 - **Format** can be CSV (`.csv`) or Excel (`.xlsx`). Excel files contain a
-  worksheet named **Grades**.
+  worksheet named **Grades**, or one worksheet per sheet of a custom
+  workbook. The header row is bold and stays visible while scrolling.
 - **Graded students** includes students with a saved grade for every top-level
   question, including a grade of zero. **All students** also includes incomplete
   and ungraded records for the assignment. With a class attached, the preview
