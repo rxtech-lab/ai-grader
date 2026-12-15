@@ -1,6 +1,8 @@
 package web
 
 import (
+	"fmt"
+
 	"github.com/sirily11/ai-grader/internal/export"
 	"github.com/sirily11/ai-grader/internal/grader"
 	"github.com/sirily11/ai-grader/internal/roster"
@@ -109,15 +111,41 @@ type reportRowDTO struct {
 	Virtual  bool               `json:"virtual"`
 }
 
+// sheetDTO is one worksheet: the raw rows for statistics and the laid-out
+// cells written to files. Custom marks a layout other than the standard columns.
+type sheetDTO struct {
+	Name       string         `json:"name"`
+	RosterOnly bool           `json:"rosterOnly"`
+	Custom     bool           `json:"custom"`
+	Columns    []string       `json:"columns"`
+	Cells      [][]any        `json:"cells"`
+	Rows       []reportRowDTO `json:"rows"`
+	CSV        []byte         `json:"csv,omitempty"`
+}
+
+// reportDTO mirrors the first sheet at the top level for older clients.
 type reportDTO struct {
 	RosterOnly bool           `json:"rosterOnly"`
 	Rows       []reportRowDTO `json:"rows"`
+	Sheets     []sheetDTO     `json:"sheets"`
 }
 
-func reportOf(r export.Report) reportDTO {
-	out := reportDTO{RosterOnly: r.RosterOnly, Rows: make([]reportRowDTO, 0, len(r.Rows))}
-	for _, row := range r.Rows {
-		out.Rows = append(out.Rows, reportRowDTO{classOf(row.Class), studentOf(row.Student), row.Homework, row.Score, row.Max, row.Complete, row.Virtual})
+func reportOf(book export.Workbook) reportDTO {
+	out := reportDTO{Rows: []reportRowDTO{}, Sheets: make([]sheetDTO, 0, len(book))}
+	for i, r := range book {
+		table := r.Table()
+		sheet := sheetDTO{Name: r.Name, RosterOnly: r.RosterOnly, Custom: r.Custom(), Columns: make([]string, len(table[0])),
+			Cells: table[1:], Rows: make([]reportRowDTO, 0, len(r.Rows))}
+		for j, label := range table[0] {
+			sheet.Columns[j] = fmt.Sprint(label)
+		}
+		for _, row := range r.Rows {
+			sheet.Rows = append(sheet.Rows, reportRowDTO{classOf(row.Class), studentOf(row.Student), row.Homework, row.Score, row.Max, row.Complete, row.Virtual})
+		}
+		if i == 0 {
+			out.RosterOnly, out.Rows = sheet.RosterOnly, sheet.Rows
+		}
+		out.Sheets = append(out.Sheets, sheet)
 	}
 	return out
 }

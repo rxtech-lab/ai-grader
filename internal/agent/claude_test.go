@@ -83,7 +83,7 @@ printf '%s\n' "$GRADER_TEST_REPLY"
 
 	t.Setenv("GRADER_TEST_REPLY", `{"type":"result","result":"Draft ready","structured_output":{"message":"Roster","ready":true,"plan":{"classIds":[7],"rosterOnly":true,"homeworkIds":[],"normalize":[]}}}`)
 	catalog := export.Catalog{{Class: roster.Summary{ID: 7, Name: "Algebra"}}}
-	req := ExportRequest{Model: "sonnet", Catalog: catalog, Draft: export.Plan{ClassIDs: []int64{7}}, Messages: messages}
+	req := ExportRequest{Model: "sonnet", Catalog: catalog, Draft: export.Plan{Sheet: export.Sheet{ClassIDs: []int64{7}}}, Messages: messages}
 	reply, err := cli.PlanExport(t.Context(), req)
 	args := read("args")
 	if err != nil || reply.Message != "Roster" || reply.Plan == nil || !reply.Plan.RosterOnly {

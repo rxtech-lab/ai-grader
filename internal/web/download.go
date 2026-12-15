@@ -14,7 +14,7 @@ import (
 )
 
 type reportDownload struct {
-	report   export.Report
+	book     export.Workbook
 	filename string
 	format   string
 	mimeType string
@@ -24,6 +24,8 @@ func (s *Server) prepareDownload(r *http.Request, in struct {
 	Plan   export.Plan `json:"plan"`
 	Name   string      `json:"name"`
 	Format string      `json:"format"`
+	// Sheet selects one worksheet by index, such as for a CSV of a workbook.
+	Sheet *int `json:"sheet"`
 }) (any, error) {
 	var mimeType string
 	switch in.Format {
@@ -34,9 +36,18 @@ func (s *Server) prepareDownload(r *http.Request, in struct {
 	default:
 		return nil, httpError(http.StatusBadRequest, "choose CSV or Excel")
 	}
-	report, err := s.db.BuildExport(r.Context(), in.Plan)
+	book, err := s.db.BuildExport(r.Context(), in.Plan)
 	if err != nil {
 		return nil, err
+	}
+	if in.Sheet != nil {
+		if *in.Sheet < 0 || *in.Sheet >= len(book) {
+			return nil, httpError(http.StatusBadRequest, "choose a sheet in this export")
+		}
+		book = book[*in.Sheet : *in.Sheet+1]
+	}
+	if in.Format == "csv" && len(book) > 1 {
+		return nil, httpError(http.StatusBadRequest, "CSV holds one sheet; choose Excel or a single sheet")
 	}
 	name := path.Base(strings.ReplaceAll(in.Name, "\\", "/"))
 	name = strings.Trim(strings.Map(func(r rune) rune {
@@ -53,7 +64,7 @@ func (s *Server) prepareDownload(r *http.Request, in struct {
 		name = string(runes[:160])
 	}
 	token := rand.Text()
-	s.downloads.Store(token, reportDownload{report: report, filename: name + "." + in.Format, format: in.Format, mimeType: mimeType})
+	s.downloads.Store(token, reportDownload{book: book, filename: name + "." + in.Format, format: in.Format, mimeType: mimeType})
 	time.AfterFunc(time.Minute, func() { s.downloads.Delete(token) })
 	return map[string]string{"url": "/api/export/downloads/" + token}, nil
 }
@@ -72,7 +83,7 @@ func (s *Server) downloadReport(w http.ResponseWriter, r *http.Request) {
 	download := value.(reportDownload)
 	w.Header().Set("Content-Type", download.mimeType)
 	w.Header().Set("Content-Disposition", mime.FormatMediaType("attachment", map[string]string{"filename": download.filename}))
-	if err := export.StreamReport(w, download.format, download.report); err != nil {
+	if err := export.StreamReport(w, download.format, download.book); err != nil {
 		log.Printf("stream export: %v", err)
 		panic(http.ErrAbortHandler)
 	}

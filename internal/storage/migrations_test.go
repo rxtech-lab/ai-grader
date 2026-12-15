@@ -438,8 +438,12 @@ func exerciseGradebook(t *testing.T, p vault.Profile, points float64) {
 	if err = db.Restore(ctx, bin[0].Kind, bin[0].ID); err != nil {
 		t.Fatal("restore", err)
 	}
-	report, err := db.BuildExport(ctx, export.Plan{ClassIDs: []int64{class.ID}})
-	if err != nil || len(report.Rows) != 1 || report.Rows[0].Score == nil || *report.Rows[0].Score != points {
+	exported, err := db.BuildExport(ctx, export.Plan{Sheet: export.Sheet{ClassIDs: []int64{class.ID}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	report := exported[0]
+	if len(report.Rows) != 1 || report.Rows[0].Score == nil || *report.Rows[0].Score != points {
 		t.Fatal("export", err)
 	}
 	db.Close()

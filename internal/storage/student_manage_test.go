@@ -126,7 +126,7 @@ func TestDeletingStudentKeepsOtherMembersAndSharedUsage(t *testing.T) {
 	if err := db.Save(ctx, individual, student, grader.Result{Grades: []grader.Grade{{Index: 0, Score: 2}}}); err != nil {
 		t.Fatal(err)
 	}
-	plan := export.Plan{ClassIDs: []int64{class.ID}}
+	plan := export.Plan{Sheet: export.Sheet{ClassIDs: []int64{class.ID}}}
 	saved, err := db.SaveExport(ctx, "Saved report", plan)
 	if err != nil {
 		t.Fatal(err)

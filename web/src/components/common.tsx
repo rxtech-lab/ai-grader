@@ -1,11 +1,11 @@
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import {
-  Box, Button, Chip, Dialog, DialogActions, DialogContent, DialogTitle, InputAdornment, LinearProgress, Table,
-  TableBody, TableCell, TableContainer, TableHead, TableRow, TextField, Typography,
+  Box, Button, Chip, Dialog, DialogActions, DialogContent, DialogTitle, InputAdornment, LinearProgress, Tab, Table,
+  TableBody, TableCell, TableContainer, TableHead, TableRow, Tabs, TextField, Typography,
 } from "@mui/material";
 import SearchRounded from "@mui/icons-material/SearchRounded";
 import { ApiError } from "../api/client";
-import type { Report } from "../api/types";
+import type { Report, ReportSheet } from "../api/types";
 import type { PickOptions } from "./FilePicker";
 import { useFeedback } from "./Feedback";
 
@@ -84,7 +84,65 @@ export function useExportFlow(pick: (o: PickOptions) => Promise<string | null>) 
   };
 }
 
+/** Shows a report, with a tab per worksheet and each custom sheet laid out as exported. */
 export function ReportTable({ report, maxHeight = 520 }: { report: Report; maxHeight?: number | null }) {
+  const sheets = report.sheets ?? [];
+  const [selected, setSelected] = useState(0);
+  useEffect(() => setSelected(0), [report]);
+  const sheet = sheets[selected] as ReportSheet | undefined;
+  const table = sheet?.custom
+    ? <SheetTable sheet={sheet} maxHeight={maxHeight} />
+    : <EntryTable report={sheet ? { rosterOnly: sheet.rosterOnly, rows: sheet.rows } : report} maxHeight={maxHeight} />;
+  if (sheets.length < 2) return table;
+  return (
+    <Box sx={{ display: "flex", flexDirection: "column", minHeight: 0 }}>
+      <Tabs value={Math.min(selected, sheets.length - 1)} onChange={(_, v: number) => setSelected(v)} variant="scrollable"
+        aria-label="Workbook sheets" sx={{ flexShrink: 0, mb: 1 }}>
+        {sheets.map((s, i) => <Tab key={i} label={`${s.name} (${s.cells.length})`} />)}
+      </Tabs>
+      {table}
+    </Box>
+  );
+}
+
+/** Cells exactly as written to the file, for sheets with custom rows or columns. */
+function SheetTable({ sheet, maxHeight }: { sheet: ReportSheet; maxHeight: number | null }) {
+  const [query, setQuery] = useState("");
+  const rows = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    return sheet.cells.filter((cells) => !q || cells.some((c) => String(c).toLowerCase().includes(q)));
+  }, [sheet, query]);
+  return (
+    <Box sx={{ display: "flex", flexDirection: "column", minHeight: 0 }}>
+      <Box sx={{ flexShrink: 0, mb: 1.5 }}><SearchField value={query} onChange={setQuery} placeholder="Search this sheet" /></Box>
+      <TableContainer role="region" aria-label={`${sheet.name} rows`} tabIndex={0}
+        sx={{ overflow: "auto", maxHeight: maxHeight ?? undefined, border: 1, borderColor: "divider", borderRadius: 3 }}>
+        <Table size="small" stickyHeader>
+          <TableHead>
+            <TableRow>{sheet.columns.map((c, i) => <TableCell key={i} sx={{ whiteSpace: "nowrap" }}>{c}</TableCell>)}</TableRow>
+          </TableHead>
+          <TableBody>
+            {rows.map((cells, i) => (
+              <TableRow key={i} hover>
+                {sheet.columns.map((_, j) => {
+                  const cell = cells[j] ?? "";
+                  return (
+                    <TableCell key={j} align={typeof cell === "number" ? "right" : "left"} sx={{ whiteSpace: "nowrap", fontVariantNumeric: "tabular-nums" }}>
+                      {typeof cell === "number" ? fmt(cell) : cell}
+                    </TableCell>
+                  );
+                })}
+              </TableRow>
+            ))}
+            {rows.length === 0 && <TableRow><TableCell colSpan={Math.max(1, sheet.columns.length)} align="center" sx={{ py: 4, color: "text.secondary" }}>No rows.</TableCell></TableRow>}
+          </TableBody>
+        </Table>
+      </TableContainer>
+    </Box>
+  );
+}
+
+function EntryTable({ report, maxHeight }: { report: Report; maxHeight: number | null }) {
   const [query, setQuery] = useState("");
   const rows = useMemo(() => {
     const q = query.trim().toLowerCase();

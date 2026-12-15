@@ -6,8 +6,10 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"testing"
 
+	"github.com/google/jsonschema-go/jsonschema"
 	"github.com/sirily11/ai-grader/internal/agent"
 	"github.com/sirily11/ai-grader/internal/export"
 	"github.com/sirily11/ai-grader/internal/grader"
@@ -25,7 +27,7 @@ func TestAssistantShowsMarksTable(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	plan := export.Plan{ClassIDs: []int64{class.ID}, RosterOnly: true, Filters: []export.Condition{{Field: "name", Op: "eq", Value: "Ada"}}}
+	plan := export.Plan{Sheet: export.Sheet{ClassIDs: []int64{class.ID}, RosterOnly: true, Filters: []export.Condition{{Field: "name", Op: "eq", Value: "Ada"}}}}
 	args, err := json.Marshal(marksTable{Title: "Ada only", Plan: plan})
 	if err != nil {
 		t.Fatal(err)
@@ -84,6 +86,38 @@ func TestAssistantShowsMarksTable(t *testing.T) {
 	}
 	if len(preview.Files["xlsx"]) == 0 {
 		t.Fatal("missing workbook")
+	}
+	workbook := map[string]any{"classIds": []int64{class.ID}, "rosterOnly": true, "homeworkIds": []string{}, "normalize": []any{},
+		"name": "Everyone", "columns": []map[string]string{{"field": "name", "label": "Student"}, {"field": "studentId"}},
+		"sort":   []map[string]any{{"field": "name", "desc": true}},
+		"sheets": []map[string]any{{"name": "First", "classIds": []int64{class.ID}, "rosterOnly": true, "homeworkIds": []string{}, "normalize": []any{}, "limit": 1}}}
+	preview.Report = reportDTO{}
+	if err := json.NewDecoder(post("/api/export/preview", map[string]any{"plan": workbook})).Decode(&preview); err != nil {
+		t.Fatal(err)
+	}
+	sheets := preview.Report.Sheets
+	if len(sheets) != 2 || sheets[0].Name != "Everyone" || !sheets[0].Custom || !reflect.DeepEqual(sheets[0].Columns, []string{"Student", "Student ID"}) ||
+		!reflect.DeepEqual(sheets[0].Cells, [][]any{{"Bo", "02"}, {"Ada", "01"}}) || sheets[1].Name != "First" || len(sheets[1].Cells) != 1 {
+		t.Fatalf("sheets: %+v", sheets)
+	}
+	if rows, err := csv.NewReader(bytes.NewReader(sheets[1].CSV)).ReadAll(); err != nil || len(rows) != 2 {
+		t.Fatalf("sheet CSV: %v %v", rows, err)
+	}
+}
+
+func TestMarksToolSchemaOffersLayoutAndSheets(t *testing.T) {
+	schema, err := jsonschema.For[marksTable](nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	plan := schema.Properties["plan"]
+	for _, name := range []string{"classIds", "name", "rows", "columns", "sort", "limit", "sheets"} {
+		if plan.Properties[name] == nil {
+			t.Fatalf("plan schema lacks %s: %v", name, plan.Properties)
+		}
+	}
+	if sheet := plan.Properties["sheets"].Items; sheet.Properties["columns"] == nil || sheet.Properties["sheets"] != nil {
+		t.Fatalf("sheet schema: %+v", sheet.Properties)
 	}
 }
 

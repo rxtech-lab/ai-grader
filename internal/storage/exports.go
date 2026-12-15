@@ -52,28 +52,35 @@ func readExportCatalog(ctx context.Context, db reader, classIDs []int64) (export
 	return catalog, homeworks, nil
 }
 
-// BuildExport derives a report from one database snapshot. Normalizations are
+// BuildExport derives a workbook from one database snapshot. Normalizations are
 // applied only to the resulting rows, leaving each homework and record intact.
-func (s *Store) BuildExport(ctx context.Context, plan export.Plan) (report export.Report, err error) {
+func (s *Store) BuildExport(ctx context.Context, plan export.Plan) (book export.Workbook, err error) {
 	err = s.transaction(ctx, func(tx *queries) error {
-		report = export.Report{}
-		if err := buildExport(ctx, tx, plan, &report); err != nil {
+		catalog, homeworks, err := readExportCatalog(ctx, tx, plan.ClassScope())
+		if err != nil {
 			return err
 		}
-		report.Rows = plan.FilterRows(report.Rows)
+		if err := plan.Validate(catalog); err != nil {
+			return err
+		}
+		sheets := plan.All()
+		names := export.SheetNames(sheets)
+		book = make(export.Workbook, len(sheets))
+		for i, sheet := range sheets {
+			report := export.Report{Name: names[i], Layout: sheet.Layout}
+			if err := buildExport(ctx, tx, catalog, homeworks, sheet, &report); err != nil {
+				return err
+			}
+			report.Rows = sheet.FilterRows(report.Rows)
+			report.Arrange()
+			book[i] = report
+		}
 		return nil
 	})
-	return report, err
+	return book, err
 }
 
-func buildExport(ctx context.Context, tx *queries, plan export.Plan, report *export.Report) error {
-	catalog, homeworks, err := readExportCatalog(ctx, tx, plan.ClassIDs)
-	if err != nil {
-		return err
-	}
-	if err := plan.Validate(catalog); err != nil {
-		return err
-	}
+func buildExport(ctx context.Context, tx *queries, catalog export.Catalog, homeworks map[string]grader.Homework, plan export.Sheet, report *export.Report) error {
 	offerings := make(map[int64]export.Offering, len(catalog))
 	for _, offering := range catalog {
 		offerings[offering.Class.ID] = offering
@@ -174,7 +181,7 @@ func (s *Store) SaveExport(ctx context.Context, name string, plan export.Plan) (
 		return saved, err
 	}
 	err = s.transaction(ctx, func(tx *queries) error {
-		catalog, _, err := readExportCatalog(ctx, tx, plan.ClassIDs)
+		catalog, _, err := readExportCatalog(ctx, tx, plan.ClassScope())
 		if err != nil {
 			return err
 		}

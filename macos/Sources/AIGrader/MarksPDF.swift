@@ -35,9 +35,53 @@ import SwiftUI
     return data as Data
   }
 
-  private static func paginate(
-    _ rows: [MarksReport.Entry], first: Int, rest: Int
-  ) -> [[MarksReport.Entry]] {
+  /// Lays out each worksheet as written to files, starting every sheet on a new
+  /// page. Wide sheets use landscape pages and narrower text.
+  static func data(title: String, sheets: [MarksGrid]) throws -> Data {
+    let portrait = NSPrintInfo.shared.paperSize
+    let landscape = CGSize(width: max(portrait.width, portrait.height), height: min(portrait.width, portrait.height))
+    struct Slice {
+      let sheet: MarksGrid
+      let rows: [[MarksGrid.Cell]]
+      let paper: CGSize
+      let first: Bool
+    }
+    var pages: [Slice] = []
+    for sheet in sheets {
+      let natural = sheet.widths(character: 5, minimum: 40, maximum: 180).reduce(0, +)
+      let paper = natural > portrait.width - 2 * margin ? landscape : portrait
+      let body = paper.height - 2 * margin - chrome
+      let chunks = paginate(
+        sheet.cells, first: max(1, Int((body - GridPage.heading) / rowHeight)), rest: max(1, Int(body / rowHeight)))
+      for (index, rows) in chunks.enumerated() {
+        pages.append(Slice(sheet: sheet, rows: rows, paper: paper, first: index == 0))
+      }
+    }
+    let data = NSMutableData()
+    var box = CGRect(origin: .zero, size: portrait)
+    let info = [kCGPDFContextTitle: title] as CFDictionary
+    guard let consumer = CGDataConsumer(data: data),
+      let context = CGContext(consumer: consumer, mediaBox: &box, info)
+    else { throw GraderError("Could not create the PDF.") }
+    for (index, page) in pages.enumerated() {
+      var media = CGRect(origin: .zero, size: page.paper)
+      let view = GridPage(
+        title: title, sheet: page.sheet, rows: page.rows, first: page.first, number: index + 1, count: pages.count,
+        width: page.paper.width - 2 * margin)
+      let renderer = ImageRenderer(
+        content: view.frame(width: page.paper.width, height: page.paper.height).environment(\.colorScheme, .light))
+      renderer.render { _, draw in
+        let pageInfo = [kCGPDFContextMediaBox: Data(bytes: &media, count: MemoryLayout<CGRect>.size)] as CFDictionary
+        context.beginPDFPage(pageInfo)
+        draw(context)
+        context.endPDFPage()
+      }
+    }
+    context.closePDF()
+    return data as Data
+  }
+
+  private static func paginate<Row>(_ rows: [Row], first: Int, rest: Int) -> [[Row]] {
     var pages = [Array(rows.prefix(first))]
     var start = first
     while start < rows.count {
@@ -156,6 +200,71 @@ private struct MarksPage: View {
     }
     .lineLimit(1)
     .minimumScaleFactor(0.75)
+    .frame(height: MarksPDF.rowHeight - 1)
+  }
+}
+
+/// One page of a worksheet laid out as exported, with columns scaled to fit the page.
+private struct GridPage: View {
+  static let heading: CGFloat = 52
+  let title: String
+  let sheet: MarksGrid
+  let rows: [[MarksGrid.Cell]]
+  let first: Bool
+  let number, count: Int
+  let width: CGFloat
+
+  private var widths: [CGFloat] {
+    let natural = sheet.widths(character: 5, minimum: 40, maximum: 180).map { CGFloat($0) }
+    let spacing = CGFloat(max(0, natural.count - 1)) * 6
+    let scale = min(1, max(0.1, (width - spacing) / max(1, natural.reduce(0, +))))
+    return natural.map { $0 * scale }
+  }
+
+  var body: some View {
+    let widths = widths
+    VStack(alignment: .leading, spacing: 0) {
+      if first {
+        VStack(alignment: .leading, spacing: 4) {
+          Text(sheet.name).font(.system(size: 18, weight: .bold)).lineLimit(1).minimumScaleFactor(0.6)
+          Text("\(title) · \(sheet.cells.count) \(sheet.cells.count == 1 ? "row" : "rows")")
+            .font(.system(size: 10)).foregroundStyle(.gray).lineLimit(1)
+        }
+        .frame(height: Self.heading - 12, alignment: .topLeading)
+        .padding(.bottom, 12)
+      }
+      line(sheet.columns.map(MarksGrid.Cell.text), widths: widths)
+        .font(.system(size: 8, weight: .semibold))
+        .foregroundStyle(.gray)
+      Rectangle().fill(.black.opacity(0.45)).frame(height: 1)
+      ForEach(Array(rows.enumerated()), id: \.offset) { _, cells in
+        line(cells, widths: widths).font(.system(size: 9))
+        Rectangle().fill(.black.opacity(0.1)).frame(height: 1)
+      }
+      Spacer(minLength: 0)
+      HStack {
+        Text("\(title) · \(sheet.name)").lineLimit(1)
+        Spacer()
+        Text("Page \(number) of \(count)")
+      }
+      .font(.system(size: 8)).foregroundStyle(.gray)
+    }
+    .padding(MarksPDF.margin)
+    .foregroundStyle(.black)
+    .background(.white)
+  }
+
+  private func line(_ cells: [MarksGrid.Cell], widths: [CGFloat]) -> some View {
+    HStack(spacing: 6) {
+      ForEach(Array(widths.enumerated()), id: \.offset) { column, width in
+        let cell = column < cells.count ? cells[column] : .text("")
+        Text(cell.text)
+          .monospacedDigit()
+          .frame(width: width, alignment: cell.isNumber ? .trailing : .leading)
+      }
+    }
+    .lineLimit(1)
+    .minimumScaleFactor(0.7)
     .frame(height: MarksPDF.rowHeight - 1)
   }
 }

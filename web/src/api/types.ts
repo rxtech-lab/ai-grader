@@ -292,11 +292,24 @@ export interface DirListing {
   entries: DirEntry[];
 }
 
-export interface ExportPlan {
+/** One worksheet: what it selects and how its rows and columns are laid out. */
+export interface ExportSheet {
+  name?: string;
   classIds: number[];
   rosterOnly: boolean;
   homeworkIds: string[];
   normalize: { homeworkId: string; max: number }[];
+  filters?: { field: string; op: string; value: string }[];
+  matchAny?: boolean;
+  rows?: "entries" | "students" | "";
+  columns?: { field: string; label?: string }[];
+  sort?: { field: string; desc?: boolean }[];
+  limit?: number;
+}
+
+/** The first worksheet, plus any further sheets of the Excel workbook. */
+export interface ExportPlan extends ExportSheet {
+  sheets?: ExportSheet[];
 }
 
 export interface ReportRow {
@@ -309,9 +322,20 @@ export interface ReportRow {
   virtual: boolean;
 }
 
+/** A worksheet laid out as written to files. */
+export interface ReportSheet {
+  name: string;
+  rosterOnly: boolean;
+  custom: boolean;
+  columns: string[];
+  cells: (string | number)[][];
+  rows: ReportRow[];
+}
+
 export interface Report {
   rosterOnly: boolean;
   rows: ReportRow[];
+  sheets?: ReportSheet[];
 }
 
 export interface SavedExport {

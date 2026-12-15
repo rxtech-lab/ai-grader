@@ -149,8 +149,8 @@ export const api = {
   exportReport: (plan: ExportPlan) => post<Report>("/api/export/report", { plan }),
   writeReport: (plan: ExportPlan, path: string, overwrite = false) =>
     post<{ path: string }>("/api/export/write", { plan, path, overwrite }),
-  prepareDownload: (plan: ExportPlan, name: string, format: "csv" | "xlsx") =>
-    post<{ url: string }>("/api/export/downloads", { plan, name, format }),
+  prepareDownload: (plan: ExportPlan, name: string, format: "csv" | "xlsx", sheet?: number) =>
+    post<{ url: string }>("/api/export/downloads", { plan, name, format, sheet }),
   savedExports: () => get<SavedExport[]>("/api/export/saved"),
   saveExport: (name: string, plan: ExportPlan) => post<SavedExport>("/api/export/saved", { name, plan }),
 };
