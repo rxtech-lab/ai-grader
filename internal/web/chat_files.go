@@ -88,9 +88,9 @@ func chatAttachmentPath(line string) (string, error) {
 	for _, match := range inlineAttachmentExtension.FindAllStringIndex(name, -1) {
 		candidate := name[:match[1]-1]
 		switch strings.ToLower(filepath.Ext(candidate)) {
-		case ".pdf", ".png", ".jpeg", ".jpg", ".webp":
+		case ".pdf", ".png", ".jpeg", ".jpg", ".webp", ".zip":
 		default:
-			if !input.IsDocument(candidate) && !input.IsText(candidate) {
+			if !input.IsDocument(candidate) && !input.IsText(candidate) && !input.IsTar(candidate) {
 				continue
 			}
 		}

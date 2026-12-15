@@ -12,6 +12,7 @@ import (
 	"github.com/sirily11/ai-grader/internal/grader"
 	"github.com/sirily11/ai-grader/internal/input"
 	"github.com/sirily11/ai-grader/internal/storage"
+	"github.com/sirily11/ai-grader/internal/viewer"
 )
 
 type sourceInput struct {
@@ -263,4 +264,50 @@ func (s *Server) homeworkSource(ctx context.Context, hw grader.Homework, root st
 		}
 	}
 	return folder, nil
+}
+
+// install replaces the queue. Callers hold op but not mu.
+func (sess *session) install(source, reference string, subs []grader.Submission, prepared bool) {
+	sess.mu.Lock()
+	defer sess.mu.Unlock()
+	sess.source, sess.reference, sess.sourceQueue, sess.prepared = source, reference, subs, prepared
+	sess.pending, sess.match = nil, nil
+	sess.gradingPaused = false
+	sess.runStats, sess.runStopped = gradingRunStats{}, false
+	sess.setQueue(sess.withIndividualUploads(subs), nil)
+}
+
+// setQueue rebuilds the viewer indices. Callers hold mu and op and have stopped grading.
+func (sess *session) setQueue(subs []grader.Submission, retained map[string]*job) {
+	paths := make([][]string, len(subs))
+	attempts := make([][]submissionAttempt, len(subs))
+	owners := make(map[int]int)
+	for i, sub := range subs {
+		paths[i] = sub.Files()
+		attempts[i] = []submissionAttempt{{Index: i, Number: sub.AttemptNumber, ModifiedAt: sub.ModifiedAt.UnixMilli(), Late: sub.CanvasLate}}
+		for _, previous := range sub.EarlierAttempts {
+			index := len(paths)
+			owners[index] = i
+			paths = append(paths, previous.Paths)
+			attempts[i] = append(attempts[i], submissionAttempt{Index: index, Number: previous.Number, ModifiedAt: previous.ModifiedAt.UnixMilli(), Late: previous.CanvasLate})
+		}
+	}
+	files, _ := viewer.NewFiles(paths)
+	old := sess.files
+	sess.queue = subs
+	sess.filePaths, sess.attempts, sess.previousOwners = paths, attempts, owners
+	sess.jobs = make([]*job, len(subs))
+	for i, sub := range subs {
+		sess.jobs[i] = retained[sub.Student.ID]
+		if sess.jobs[i] == nil {
+			sess.jobs[i] = &job{status: jobIdle}
+		}
+	}
+	sess.generation++
+	sess.files, sess.extras = files, nil
+	sess.rebuild()
+	sess.touch()
+	if old != nil {
+		old.Close()
+	}
 }

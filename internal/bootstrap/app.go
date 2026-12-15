@@ -472,6 +472,7 @@ func (a *App) activate(ctx context.Context, in draft, cli bool) (retErr error) {
 	opts := a.opts
 	opts.DB = db
 	opts.MCP = service
+	opts.SubmissionDirectory = filepath.Join(a.dir, ".grader-submissions")
 	key := p.Key()
 	if !cli {
 		opts.Sources = profileSources{broker: a.auth, dir: a.dir, profile: key}

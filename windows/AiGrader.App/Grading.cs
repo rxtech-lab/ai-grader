@@ -621,7 +621,9 @@ internal sealed partial class MainWindow
         {
             documentKey = identity;
             var attempts =
-                s.Submissions?.FirstOrDefault(h => h.Index == row.Submission)?.Attempts ?? [];
+                row.ReviewAttempts
+                ?? s.Submissions?.FirstOrDefault(h => h.Index == row.Submission)?.Attempts
+                ?? [];
             var ids = attempts.Select(a => a.Index).Append(row.Submission).ToHashSet();
             viewer.Open(
                 s.Files.Where(f => ids.Contains(f.Submission)).ToArray(),

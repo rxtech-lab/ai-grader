@@ -85,22 +85,24 @@ type jobDTO struct {
 
 // row is one identity in the student list. Group hand-ins list each member.
 type row struct {
-	RosterStudent *studentDTO `json:"rosterStudent,omitempty"`
-	ID            string      `json:"id"`
-	Name          string      `json:"name"`
-	DisplayID     string      `json:"displayId"`
-	Submission    int         `json:"submission"` // Index into the viewable submissions, or -1.
-	Queue         int         `json:"queue"`      // Index of the gradable hand-in, or -1.
-	Record        int         `json:"record"`     // Index into records, or -1.
-	Kind          string      `json:"kind"`       // student, group, record, roster
-	Late          bool        `json:"late,omitempty"`
+	ReviewAttempts []submissionAttempt `json:"reviewAttempts,omitempty"`
+	RosterStudent  *studentDTO         `json:"rosterStudent,omitempty"`
+	ID             string              `json:"id"`
+	Name           string              `json:"name"`
+	DisplayID      string              `json:"displayId"`
+	Submission     int                 `json:"submission"` // Index into the viewable submissions, or -1.
+	Queue          int                 `json:"queue"`      // Index of the gradable hand-in, or -1.
+	Record         int                 `json:"record"`     // Index into records, or -1.
+	Kind           string              `json:"kind"`       // student, group, record, roster
+	Late           bool                `json:"late,omitempty"`
 }
 
 type submissionAttempt struct {
-	Index      int   `json:"index"` // Index into the viewable submissions.
-	Number     int   `json:"number"`
-	ModifiedAt int64 `json:"modifiedAt"` // Local file modification time in milliseconds.
-	Late       bool  `json:"late"`
+	Label      string `json:"label,omitempty"`
+	Index      int    `json:"index"` // Index into the viewable submissions.
+	Number     int    `json:"number"`
+	ModifiedAt int64  `json:"modifiedAt"` // Local file modification time in milliseconds.
+	Late       bool   `json:"late"`
 }
 
 type pendingMatch struct {
@@ -130,37 +132,40 @@ type session struct {
 	key string
 	op  sync.Mutex // Serializes source changes and reloads.
 
-	groupSave      sync.Mutex
-	joined         map[int]int
-	mu             sync.Mutex
-	hw             grader.Homework
-	class          roster.Class
-	records        []grader.Record
-	groupNames     map[string]string
-	hiddenStudents map[string]bool
-	source         string
-	reference      string
-	prepared       bool
-	closed         bool
-	queue          []grader.Submission
-	filePaths      [][]string            // Current submissions first, then earlier attempts.
-	attempts       [][]submissionAttempt // Indexed by queue position, newest first.
-	previousOwners map[int]int           // Viewable index of an earlier attempt to its queue position.
-	extras         [][]string            // Saved group uploads outside the queue, viewable only.
-	files          *viewer.Files
-	rows           []row
-	jobs           []*job
-	pending        []queuedGrade
-	running        int
-	gradingPaused  bool
-	waiting        bool
-	runStats       gradingRunStats
-	runStopped     bool
-	generation     uint64
-	revision       uint64
-	changed        chan struct{}
-	match          *pendingMatch
-	notice         string
+	groupSave         sync.Mutex
+	joined            map[int]int
+	mu                sync.Mutex
+	hw                grader.Homework
+	class             roster.Class
+	records           []grader.Record
+	groupNames        map[string]string
+	hiddenStudents    map[string]bool
+	source            string
+	reference         string
+	prepared          bool
+	closed            bool
+	individualRoot    string
+	individualUploads []individualUpload
+	sourceQueue       []grader.Submission
+	queue             []grader.Submission
+	filePaths         [][]string            // Current submissions first, then earlier attempts.
+	attempts          [][]submissionAttempt // Indexed by queue position, newest first.
+	previousOwners    map[int]int           // Viewable index of an earlier attempt to its queue position.
+	extras            [][]string            // Saved group uploads outside the queue, viewable only.
+	files             *viewer.Files
+	rows              []row
+	jobs              []*job
+	pending           []queuedGrade
+	running           int
+	gradingPaused     bool
+	waiting           bool
+	runStats          gradingRunStats
+	runStopped        bool
+	generation        uint64
+	revision          uint64
+	changed           chan struct{}
+	match             *pendingMatch
+	notice            string
 }
 
 func (s *Server) existingSession(key string) *session {
@@ -193,16 +198,24 @@ func (s *Server) homeworkSession(ctx context.Context, classID int64, homeworkID 
 	created := sess == nil
 	if created {
 		sess = &session{srv: s, key: key, changed: make(chan struct{})}
+		sess.op.Lock()
 		s.sessions[key] = sess
 	}
 	s.mu.Unlock()
-	sess.op.Lock()
+	if !created {
+		sess.op.Lock()
+	}
 	defer sess.op.Unlock()
 	sess.mu.Lock()
 	sess.hw = hw
 	sess.useGradebook(book)
 	sess.mu.Unlock()
 	if created {
+		if err := sess.loadIndividualUploads(ctx); err != nil {
+			sess.mu.Lock()
+			sess.notice = "Could not load individual submission files: " + err.Error()
+			sess.mu.Unlock()
+		}
 		var source, reference string
 		if s.sources != nil {
 			source, reference = s.sources.Source(key)
@@ -224,6 +237,9 @@ func (s *Server) homeworkSession(ctx context.Context, classID int64, homeworkID 
 			} else if subs, err := sess.discover(source, reference); err == nil {
 				sess.install(source, reference, subs, false)
 			}
+		}
+		if sess.source == "" && len(sess.individualUploads) > 0 {
+			sess.install("", "", nil, true)
 		}
 	}
 	sess.mu.Lock()
@@ -331,43 +347,6 @@ func (sess *session) discover(source, reference string) ([]grader.Submission, er
 	return input.Submissions(path)
 }
 
-// install replaces the queue. Callers hold op but not mu.
-func (sess *session) install(source, reference string, subs []grader.Submission, prepared bool) {
-	paths := make([][]string, len(subs))
-	attempts := make([][]submissionAttempt, len(subs))
-	owners := make(map[int]int)
-	for i, sub := range subs {
-		paths[i] = sub.Files()
-		attempts[i] = []submissionAttempt{{Index: i, Number: sub.AttemptNumber, ModifiedAt: sub.ModifiedAt.UnixMilli(), Late: sub.CanvasLate}}
-		for _, previous := range sub.EarlierAttempts {
-			index := len(paths)
-			owners[index] = i
-			paths = append(paths, previous.Paths)
-			attempts[i] = append(attempts[i], submissionAttempt{Index: index, Number: previous.Number, ModifiedAt: previous.ModifiedAt.UnixMilli(), Late: previous.CanvasLate})
-		}
-	}
-	files, _ := viewer.NewFiles(paths)
-	sess.mu.Lock()
-	defer sess.mu.Unlock()
-	old := sess.files
-	sess.source, sess.reference, sess.queue, sess.prepared = source, reference, subs, prepared
-	sess.filePaths, sess.attempts, sess.previousOwners = paths, attempts, owners
-	sess.jobs = make([]*job, len(subs))
-	for i := range sess.jobs {
-		sess.jobs[i] = &job{status: jobIdle}
-	}
-	sess.pending, sess.match = nil, nil
-	sess.gradingPaused = false
-	sess.runStats, sess.runStopped = gradingRunStats{}, false
-	sess.generation++
-	sess.files, sess.extras = files, nil
-	sess.rebuild()
-	sess.touch()
-	if old != nil {
-		old.Close()
-	}
-}
-
 // rebuild recomputes display names and the student list. Callers hold mu.
 func (sess *session) rebuild() {
 	if sess.hw.GroupWork {
@@ -421,8 +400,11 @@ func (sess *session) rebuild() {
 			localFiles[path] = true
 		}
 	}
-	addExtra := func(paths []string) int {
+	addExtra := func(paths []string, queue int) int {
 		key := strings.Join(paths, "\x00")
+		if sess.hasIndividualUpload(queue) {
+			key = strconv.Itoa(queue) + "\x00" + key
+		}
 		if idx, ok := extraIndex[key]; ok {
 			return idx
 		}
@@ -449,11 +431,20 @@ func (sess *session) rebuild() {
 				if queue >= 0 && sess.hw.GroupWork {
 					available = input.DistinctGroupFiles(available, sess.queue[queue].ContentIDs)
 				}
-				submission = addExtra(available)
+				submission = addExtra(available, queue)
+			} else if sess.hasIndividualUpload(queue) {
+				submission = addExtra(nil, queue)
 			}
 		}
-		return row{ID: st.ID, Name: st.Name, DisplayID: st.DisplayID(), Submission: submission, Queue: queue, Record: i, Kind: kind,
+		item := row{ID: st.ID, Name: st.Name, DisplayID: st.DisplayID(), Submission: submission, Queue: queue, Record: i, Kind: kind,
 			Late: queue >= 0 && sess.queue[queue].CanvasLate}
+		if submission >= len(sess.filePaths) && sess.hasIndividualUpload(queue) {
+			attempts := slices.Clone(sess.attempts[queue])
+			attempts[0].Label = "Latest submission"
+			graded := submissionAttempt{Index: submission, Label: "Graded submission", Late: item.Late}
+			item.ReviewAttempts = append([]submissionAttempt{graded}, attempts...)
+		}
+		return item
 	}
 	for i, sub := range sess.queue {
 		if sess.hw.GroupWork {
@@ -486,7 +477,7 @@ func (sess *session) rebuild() {
 		submission := -1
 		if p := r.GroupKey; filepath.IsAbs(p) && (len(r.SubmissionPaths) == 0 || !localFiles[p]) {
 			if info, err := os.Stat(p); err == nil && info.Mode().IsRegular() {
-				submission = addExtra([]string{p})
+				submission = addExtra([]string{p}, -1)
 			}
 		}
 		add(recordRow(i, submission, -1, "record"))

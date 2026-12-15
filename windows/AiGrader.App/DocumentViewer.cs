@@ -188,9 +188,12 @@ internal sealed class DocumentViewer : Grid
             .Select(a =>
             {
                 string title =
-                    a.Index == latest ? "Latest submission"
-                    : a.Number > 0 ? $"Attempt {a.Number}"
-                    : "Earlier submission";
+                    a.Label
+                    ?? (
+                        a.Index == latest ? "Latest submission"
+                        : a.Number > 0 ? $"Attempt {a.Number}"
+                        : "Earlier submission"
+                    );
                 if (a.Late)
                     title += " · Late";
                 if (a.ModifiedAt > 0)

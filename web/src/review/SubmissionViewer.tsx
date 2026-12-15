@@ -35,7 +35,7 @@ export function SubmissionViewer({ session, view, focus, zoom, setZoom, canEdit:
 }) {
   const feedback = useFeedback();
   const latest = view.row.submission;
-  const attempts = session.submissions.find((sub) => sub.index === latest)?.attempts;
+  const attempts = view.row.reviewAttempts ?? session.submissions.find((sub) => sub.index === latest)?.attempts;
   const [attemptIndex, setAttemptIndex] = useState(latest);
   const [pickerOpen, setPickerOpen] = useState(false);
   const historical = attemptIndex !== latest;
@@ -73,13 +73,13 @@ export function SubmissionViewer({ session, view, focus, zoom, setZoom, canEdit:
     }
   }, [focus, focusAttempt, focusIndex]);
 
-  const attemptLabel = attempt?.number ? `Attempt ${attempt.number}` : "Earlier submission";
+  const attemptLabel = attempt?.label ?? (attemptIndex === latest ? "Latest submission" : attempt?.number ? `Attempt ${attempt.number}` : "Earlier submission");
   const attemptControls = (canChooseAttempt || late) ? (
     <Box sx={{ display: "flex", alignItems: "center", gap: 1, px: 1.5, py: 0.5, borderBottom: 1, borderColor: "divider" }}>
       {canChooseAttempt && (
         <>
           <Button size="small" aria-label="Choose submission attempt" aria-haspopup="dialog" startIcon={<HistoryRounded />} onClick={() => setPickerOpen(true)}>
-            {historical ? attemptLabel : "Latest submission"}
+            {attemptLabel}
           </Button>
           <Dialog open={pickerOpen} onClose={() => setPickerOpen(false)} maxWidth="xs" fullWidth aria-labelledby="attempt-picker-title">
             <DialogTitle id="attempt-picker-title">Choose submission attempt</DialogTitle>
@@ -95,9 +95,9 @@ export function SubmissionViewer({ session, view, focus, zoom, setZoom, canEdit:
                     }
                     setPickerOpen(false);
                   }} sx={{ gap: 1.5 }}>
-                    <ListItemText primary={item.number ? `Attempt ${item.number}` : "Unnumbered submission"}
+                    <ListItemText primary={item.label ?? (item.number ? `Attempt ${item.number}` : "Unnumbered submission")}
                       secondary={item.modifiedAt > 0 ? `Files modified ${new Date(item.modifiedAt).toLocaleString()}` : undefined} />
-                    {item.index === latest && <Chip size="small" label="Latest" />}
+                    {item.index === latest && !item.label && <Chip size="small" label="Latest" />}
                     {item.late && <Chip size="small" color="warning" label="Late" variant="outlined" />}
                   </ListItemButton>
                 ))}

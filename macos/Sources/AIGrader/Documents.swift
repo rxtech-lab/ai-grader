@@ -47,7 +47,8 @@ struct SubmissionView<Actions: ToolbarContent>: View {
   }
   var latest: Int { model.review.current?.submission ?? -1 }
   var attempts: [SubmissionAttempt] {
-    model.review.session?.submissions?.first { $0.index == latest }?.attempts ?? []
+    model.review.current?.reviewAttempts
+      ?? model.review.session?.submissions?.first { $0.index == latest }?.attempts ?? []
   }
   var activeAttempt: Int { attempts.first { $0.index == attemptID }?.index ?? latest }
   var related: [SubmissionFile] {
@@ -115,6 +116,10 @@ struct SubmissionView<Actions: ToolbarContent>: View {
     .toolbar {
       if let request {
         ToolbarItem { filePicker(request.file) }
+      } else if attempts.count > 1 {
+        ToolbarItem {
+          Menu("Submission Attempt") { attemptPicker }
+        }
       }
       GlassToolbarSpacer(flexible: true)
       if let request, ["pdf", "document"].contains(request.file.kind) {
@@ -177,6 +182,21 @@ extension SubmissionView {
     default: return "doc"
     }
   }
+  private var attemptPicker: some View {
+    Picker(
+      "Submission Attempt",
+      selection: Binding(
+        get: { activeAttempt },
+        set: {
+          attemptID = $0
+          fileID = nil
+          marking = false
+        })
+    ) {
+      ForEach(attempts) { Text($0.label(latest: latest)).tag($0.index) }
+    }
+    .pickerStyle(.inline)
+  }
   /// The document title in the toolbar doubles as the file and attempt switcher, like Preview.
   private func filePicker(_ shown: SubmissionFile) -> some View {
     let attempt = attempts.first { $0.index == activeAttempt }
@@ -192,19 +212,7 @@ extension SubmissionView {
       }
       .pickerStyle(.inline)
       if attempts.count > 1 {
-        Picker(
-          "Submission Attempt",
-          selection: Binding(
-            get: { activeAttempt },
-            set: {
-              attemptID = $0
-              fileID = nil
-              marking = false
-            })
-        ) {
-          ForEach(attempts) { Text($0.label(latest: latest)).tag($0.index) }
-        }
-        .pickerStyle(.inline)
+        attemptPicker
       }
     } label: {
       Label {
