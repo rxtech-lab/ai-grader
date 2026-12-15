@@ -10,6 +10,8 @@ import (
 	"os"
 	"strings"
 	"unicode"
+
+	handin "github.com/sirily11/ai-grader/internal/input"
 )
 
 const (
@@ -37,6 +39,11 @@ func chatFileInputs(ctx context.Context, dir string, files []ChatAttachment) ([]
 		}
 		if len(file.Data) > a.bytesLeft {
 			return nil, errors.New("attachments must total at most 4 MiB")
+		}
+		if len(file.Data) > 0 && (strings.HasSuffix(strings.ToLower(file.Name), ".zip") || handin.IsTar(file.Name)) {
+			a.bytesLeft -= len(file.Data)
+			a.addText(file.Name, "", "Archive available to attach to a submission. Its contents were not read.", false)
+			continue
 		}
 		start := len(a.parts)
 		if err := a.add(file.Name, bytes.NewReader(file.Data)); err != nil {

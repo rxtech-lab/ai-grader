@@ -436,6 +436,9 @@ func (s *Server) chat(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	tools = append(tools, groups...)
+	if len(files) > 0 && len(in.Messages) > 0 && in.Messages[len(in.Messages)-1].Role == "user" {
+		tools = append(tools, s.chatSubmissionTool(files))
+	}
 	var finishCode func(error) error
 	if s.sandboxes != nil && s.sandboxes.Settings().Enabled {
 		var tool agent.ChatTool

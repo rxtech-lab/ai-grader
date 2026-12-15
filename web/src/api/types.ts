@@ -103,6 +103,7 @@ export interface SubmissionFile {
 }
 
 export interface SubmissionAttempt {
+  label?: string;
   index: number;
   number: number;
   modifiedAt: number;
@@ -110,6 +111,7 @@ export interface SubmissionAttempt {
 }
 
 export interface Row {
+  reviewAttempts?: SubmissionAttempt[];
   rosterStudent?: Student;
   id: string;
   name: string;

@@ -26,3 +26,12 @@ func TestLocalChatFiles(t *testing.T) {
 		}
 	}
 }
+
+func TestChatArchiveIsAvailableByFilename(t *testing.T) {
+	parts, err := chatFileInputs(t.Context(), t.TempDir(), []ChatAttachment{
+		{Name: "project.zip", Data: []byte{0, 1, 2, 3}},
+	})
+	if err != nil || len(parts) != 1 || !strings.Contains(parts[0].Text, "project.zip") {
+		t.Fatalf("archive reference %+v: %v", parts, err)
+	}
+}

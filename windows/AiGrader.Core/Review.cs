@@ -33,7 +33,8 @@ public sealed record Row(
     int Record,
     string Kind,
     RosterStudent? RosterStudent = null,
-    string? GroupName = null
+    string? GroupName = null,
+    SubmissionAttempt[]? ReviewAttempts = null
 )
 {
     public string Label =>
@@ -79,7 +80,13 @@ public sealed record Job(
     ulong? QuestionId = null
 );
 
-public sealed record SubmissionAttempt(int Index, int Number, long ModifiedAt, bool Late);
+public sealed record SubmissionAttempt(
+    int Index,
+    int Number,
+    long ModifiedAt,
+    bool Late,
+    string? Label = null
+);
 
 public sealed record Handin(int Index, SubmissionAttempt[]? Attempts);
 

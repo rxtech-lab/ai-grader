@@ -35,6 +35,7 @@ package struct Row: Decodable, Identifiable, Equatable {
   package let id, name, displayId, kind: String
   package let record, submission, queue: Int
   package var rosterStudent: [String: String]?
+  package var reviewAttempts: [SubmissionAttempt]?
 }
 package struct Bounds: Codable, Equatable {
   package let left, top, right, bottom: Double
@@ -109,15 +110,16 @@ package struct Job: Decodable {
   package var finishedAt: Double?
   package var active: Bool { ["grading", "canceling"].contains(status) }
 }
-package struct SubmissionAttempt: Decodable, Identifiable {
+package struct SubmissionAttempt: Decodable, Identifiable, Equatable {
+  package let label: String?
   package let index, number: Int
   package let modifiedAt: Int64
   package let late: Bool
   package var id: Int { index }
   package func label(latest: Int) -> String {
     let name =
-      index == latest
-      ? "Latest submission" : number > 0 ? "Attempt \(number)" : "Earlier submission"
+      label ?? (index == latest
+        ? "Latest submission" : number > 0 ? "Attempt \(number)" : "Earlier submission")
     let date = Date(timeIntervalSince1970: Double(modifiedAt) / 1000)
     return name + (late ? " · Late" : "")
       + (modifiedAt > 0 ? " · " + date.formatted(date: .abbreviated, time: .shortened) : "")

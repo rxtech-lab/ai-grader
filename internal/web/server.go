@@ -13,6 +13,7 @@ import (
 	"net"
 	"net/http"
 	"path"
+	"path/filepath"
 	"strings"
 	"sync"
 
@@ -37,6 +38,8 @@ type Options struct {
 	RunCode     bool
 	Concurrency int
 	UI          fs.FS // Built single-page app. Nil serves a placeholder page.
+
+	SubmissionDirectory string // Local storage for files explicitly added to individual students.
 }
 
 // SourcePreferences provides persistence for a homework's submission and reference paths.
@@ -60,6 +63,8 @@ type Server struct {
 	closed    bool
 	runCode   bool
 	ui        fs.FS
+
+	submissionDirectory string
 
 	mu            sync.Mutex // Guards sessions. Acquire before a session's mutex.
 	sessions      map[string]*session
@@ -87,6 +92,10 @@ func New(ctx context.Context, opts Options) *Server {
 		runCode: opts.RunCode, ui: opts.UI, model: opts.Model, sessions: map[string]*session{},
 		notifyWaiters: map[chan gradingCompleteEvent]struct{}{}}
 	s.prefs = loadPreferences(opts.Workspace)
+	s.submissionDirectory = opts.SubmissionDirectory
+	if s.submissionDirectory == "" {
+		s.submissionDirectory = filepath.Join(opts.Workspace, ".grader-submissions")
+	}
 	s.sources = opts.Sources
 	s.team = s.prefs.data.Team
 	s.gradingAgent = s.prefs.GradingAgent()

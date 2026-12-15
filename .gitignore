@@ -39,6 +39,7 @@ __pycache__/
 # Local submissions, credentials, databases and exports
 src/contracts/
 submissions
+.grader-submissions/
 *.pdf
 !internal/viewer/testdata/three-pages.pdf
 *.csv
