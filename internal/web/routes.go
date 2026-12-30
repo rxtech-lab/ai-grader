@@ -65,6 +65,7 @@ func (s *Server) routes(mux *http.ServeMux) {
 	mux.HandleFunc("POST "+hw+"/grade", handle(s.grade))
 	mux.HandleFunc("PUT "+hw+"/grading-pause", handle(s.setGradingPaused))
 	mux.HandleFunc("POST "+hw+"/cancel", handle(s.cancel))
+	mux.HandleFunc("POST "+hw+"/adjustments", handle(s.saveAdjustments))
 	mux.HandleFunc("POST "+hw+"/score", handle(s.saveScore))
 	mux.HandleFunc("POST "+hw+"/annotation", handle(s.saveAnnotation))
 	mux.HandleFunc("POST "+hw+"/export", handle(s.exportHomework))

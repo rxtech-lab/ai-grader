@@ -184,7 +184,7 @@ function QueueRow({ session, view, header, member, expanded, onToggle, selected,
   onMenu: (anchor: HTMLElement) => void; onContext: (position: { left: number; top: number }) => void;
 }) {
   const hw = session.homework;
-  const { final } = scoreOf(session, view.grades);
+  const { final } = scoreOf(session, view.grades, view.record?.adjustment);
   const group = header?.group;
   const name = group?.name ?? view.row.name;
   const unresolved = view.row.kind === "group";

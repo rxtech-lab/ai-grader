@@ -43,7 +43,7 @@ Use `list_homeworks` to find the `classId` and `homeworkId` pair. A portable hom
 {"classId": 3, "homeworkId": "hw2", "studentId": "0017"}
 ```
 
-Omit `studentId` to retrieve the assignment's saved grades, including partial records. The `score` is scaled to the homework's `totalPoints`. Individual question scores are returned in the rubric's original points. The tool returns 50 students per call by default. To continue, send the returned `nextOffset` as `offset` with the same filters. You can set `limit` up to 100.
+Omit `studentId` to retrieve the assignment's saved grades, including partial records. The `score` includes the signed `adjustment` after scaling to the homework's `totalPoints`. An optional `adjustmentReason` explains the change. Individual question scores are returned in the rubric's original points. The tool returns 50 students per call by default. To continue, send the returned `nextOffset` as `offset` with the same filters. You can set `limit` up to 100.
 
 ## Tools available during grading
 

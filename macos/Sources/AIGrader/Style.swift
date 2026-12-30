@@ -168,7 +168,8 @@ enum RowStatus {
       self = .failed
     } else if record?.complete == true, let homework = review.session?.homework {
       let scores = ReviewScores(
-        review.gradesByIndex(row).mapValues(\.score), homework: homework, displayTotal: displayTotal)
+        review.gradesByIndex(row).mapValues(\.score), homework: homework, displayTotal: displayTotal,
+        adjustment: record?.adjustment ?? 0)
       self = .graded(scores.final, scores.total)
     } else if !review.grades(row).isEmpty {
       self = .partial

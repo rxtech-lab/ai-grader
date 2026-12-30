@@ -277,17 +277,29 @@ type MemberResult struct {
 
 // Record is a persisted grading result for a student.
 type Record struct {
-	SubmissionPaths []string `json:"-"` // Ordered uploads used to produce the saved grade.
-	Student         Student
-	Grades          []Grade // Stored scores and feedback, in rubric order. Empty ungraded placeholders are omitted.
-	Feedback        string
-	Usage           Usage
-	HasUsage        bool
-	Complete        bool
-	GroupKey        string // Shared submission that supplied this grade.
-	GroupFile       string
-	GroupName       string
-	MemberEvidence  string
+	Adjustment       float64
+	AdjustmentReason string
+	SubmissionPaths  []string `json:"-"` // Ordered uploads used to produce the saved grade.
+	Student          Student
+	Grades           []Grade // Stored scores and feedback, in rubric order. Empty ungraded placeholders are omitted.
+	Feedback         string
+	Usage            Usage
+	HasUsage         bool
+	Complete         bool
+	GroupKey         string // Shared submission that supplied this grade.
+	GroupFile        string
+	GroupName        string
+	MemberEvidence   string
+}
+
+// AdjustedScore applies instructor points in homework units before any optional
+// report normalization. Bonuses may exceed the maximum.
+func AdjustedScore(raw, possible, maximum, adjustment float64) float64 {
+	base := ScaleScore(raw, possible, maximum)
+	if adjustment == 0 {
+		return base
+	}
+	return roundPoints(max(0, base+adjustment))
 }
 
 // ScaleScore converts raw question points to the homework or report maximum.
@@ -295,7 +307,10 @@ func ScaleScore(total, possible, maximum float64) float64 {
 	if possible <= 0 {
 		return 0
 	}
-	score := total / possible * maximum
+	return roundPoints(total / possible * maximum)
+}
+
+func roundPoints(score float64) float64 {
 	if math.Abs(score) < 1e14 {
 		return math.Round(score*100) / 100
 	}

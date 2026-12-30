@@ -97,25 +97,31 @@ func (s *Server) saveScore(r *http.Request, in struct {
 	if err != nil {
 		return nil, err
 	}
+	sess.op.Lock()
+	defer sess.op.Unlock()
+	return nil, sess.updateScore(r.Context(), in.StudentID, in.Index, in.Score)
+}
+
+func (sess *session) updateScore(ctx context.Context, studentID string, index int, score float64) error {
 	sess.mu.Lock()
 	hw := sess.hw
-	rw, _, err := sess.editable(in.StudentID, in.Index, false)
+	rw, _, err := sess.editable(studentID, index, false)
 	var paths []string
 	if err == nil && rw.Queue >= 0 && rw.Submission == rw.Queue && len(sess.records[rw.Record].SubmissionPaths) == 0 {
 		paths = sess.queue[rw.Queue].Files()
 	}
 	sess.mu.Unlock()
 	if err != nil {
-		return nil, err
+		return err
 	}
-	possible := hw.Questions[in.Index].TotalPoints
-	if math.IsNaN(in.Score) || math.IsInf(in.Score, 0) || in.Score < 0 || in.Score > possible {
-		return nil, fmt.Errorf("Q%d score must be between 0 and %g", in.Index+1, possible)
+	possible := hw.Questions[index].TotalPoints
+	if math.IsNaN(score) || math.IsInf(score, 0) || score < 0 || score > possible {
+		return fmt.Errorf("Q%d score must be between 0 and %g", index+1, possible)
 	}
-	if err := s.db.UpdateScoreForHomework(r.Context(), hw, in.StudentID, in.Index, in.Score, paths...); err != nil {
-		return nil, err
+	if err := sess.srv.db.UpdateScoreForHomework(ctx, hw, studentID, index, score, paths...); err != nil {
+		return err
 	}
-	return nil, sess.reload(r.Context())
+	return sess.reload(ctx)
 }
 
 // saveAnnotation adds (position -1), replaces or deletes (nil annotation) one
@@ -438,6 +444,7 @@ func (s *Server) chat(w http.ResponseWriter, r *http.Request) {
 	tools = append(tools, groups...)
 	if len(in.Messages) > 0 && in.Messages[len(in.Messages)-1].Role == "user" {
 		tools = append(tools, s.chatSubmissionTool(files))
+		tools = append(tools, s.gradeTools()...)
 	}
 	var finishCode func(error) error
 	if s.sandboxes != nil && s.sandboxes.Settings().Enabled {

@@ -672,6 +672,9 @@ internal sealed partial class MainWindow
             currentFields = identity;
             fields.Clear();
             gradesPanel.Children.Clear();
+            gradesPanel.Children.Add(adjustmentSummary);
+            adjustPoints = Button("Adjust Points…", AdjustPoints);
+            gradesPanel.Children.Add(adjustPoints);
             foreach (var (q, i) in session.Homework.Questions.Select((q, i) => (q, i)))
             {
                 var box = new TextBox { Header = $"{q.Title} / {q.TotalPoints}" };
@@ -712,6 +715,7 @@ internal sealed partial class MainWindow
                 };
             }
         }
+        UpdateAdjustment(row, session);
         refreshing = true;
         var grades = review.Grades(row);
         foreach (var (i, f) in fields)

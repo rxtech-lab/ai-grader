@@ -237,6 +237,7 @@ func removeGroupMember(ctx context.Context, tx *queries, hwID, studentID string)
 	for _, statement := range []string{
 		`DELETE FROM usage WHERE homework_id=? AND student_id=?`,
 		`DELETE FROM submission_files WHERE homework_id=? AND student_id=?`,
+		`DELETE FROM grade_adjustments WHERE homework_id=? AND student_id=?`,
 		`DELETE FROM homework_feedback WHERE homework_id=? AND student_id=?`,
 		`DELETE FROM group_submission_members WHERE homework_id=? AND student_id=?`,
 		// A group regrade may have adopted a legacy uploader's question rows.

@@ -80,6 +80,8 @@ export interface Usage {
 }
 
 export interface GradeRecord {
+  adjustment: number;
+  adjustmentReason?: string;
   student: Student;
   grades: Grade[];
   feedback: string;

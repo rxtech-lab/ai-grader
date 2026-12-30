@@ -482,13 +482,13 @@ func TestSubmissionMigrationFromVersionFour(t *testing.T) {
 		t.Fatal(err)
 	}
 	// Recreate the last schema before per-homework removals.
-	for _, query := range []string{"DROP TABLE deleted_enrollments", "DROP TABLE group_display_names", "DROP TABLE class_student_overrides", "DROP TABLE deleted_submissions", "ALTER TABLE group_submission_members DROP COLUMN group_name", "DELETE FROM grader_migrations WHERE version>=5"} {
+	for _, query := range []string{"DROP TABLE grade_adjustments", "DROP TABLE deleted_enrollments", "DROP TABLE group_display_names", "DROP TABLE class_student_overrides", "DROP TABLE deleted_submissions", "ALTER TABLE group_submission_members DROP COLUMN group_name", "DELETE FROM grader_migrations WHERE version>=5"} {
 		if _, err := db.db.ExecContext(ctx, query); err != nil {
 			t.Fatal(err)
 		}
 	}
 	versions, err := db.Migrate(ctx, false)
-	if err != nil || len(versions) != 4 || versions[0] != 5 || versions[1] != 6 || versions[2] != 7 || versions[3] != 8 {
+	if err != nil || len(versions) != 5 || versions[0] != 5 || versions[1] != 6 || versions[2] != 7 || versions[3] != 8 || versions[4] != 9 {
 		t.Fatalf("upgrade from v4: %v, %v", versions, err)
 	}
 	records, err := db.Records(ctx, hw.GradebookID())

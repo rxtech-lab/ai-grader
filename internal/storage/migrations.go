@@ -13,7 +13,7 @@ import (
 	"github.com/sirily11/ai-grader/internal/vault"
 )
 
-const currentVersion = 8
+const currentVersion = 9
 const probeTimeout = 8 * time.Second
 
 // ProbeResult describes the database schema and any migrations needed for activation.
@@ -46,6 +46,7 @@ var legacyColumns = map[string]string{
 	"usage":             "id homework_id student_id input_tokens output_tokens cache_read_tokens cache_creation_tokens total_cost_usd model created_at",
 }
 var managedColumns = map[string]string{
+	"grade_adjustments":       "homework_id student_id points reason",
 	"deleted_enrollments":     "id class_id position deleted_at",
 	"group_display_names":     "homework_id submission_key name",
 	"class_student_overrides": "class_id position name first_name last_name email",
@@ -512,6 +513,12 @@ func (s *Store) migrateOnce(ctx context.Context, create bool) (versions []int, e
 					homework_id TEXT NOT NULL REFERENCES homeworks(id) ON DELETE CASCADE,
 					submission_key TEXT NOT NULL, name TEXT NOT NULL, PRIMARY KEY(homework_id,submission_key))`},
 			}
+		case 9:
+			statements = []migrationStatement{{sql: `CREATE TABLE grade_adjustments (
+				homework_id TEXT NOT NULL REFERENCES homeworks(id) ON DELETE CASCADE,
+				student_id TEXT NOT NULL REFERENCES students(student_id) ON DELETE CASCADE,
+				points DOUBLE PRECISION NOT NULL, reason TEXT NOT NULL,
+				PRIMARY KEY(homework_id,student_id))`}}
 		}
 		statements = append(statements, migrationStatement{
 			sql:  "INSERT INTO grader_migrations(version,applied_at) VALUES(?,?)",

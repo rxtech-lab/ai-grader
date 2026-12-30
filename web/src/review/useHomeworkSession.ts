@@ -64,9 +64,10 @@ export function viewRow(session: HomeworkSession, jobs: Record<number, Job>, row
   return { row, record, job, grading, grades };
 }
 
-export function scoreOf(session: HomeworkSession, grades: Grade[]) {
+export function scoreOf(session: HomeworkSession, grades: Grade[], adjustment = 0) {
   const raw = grades.reduce((n, g) => n + g.score, 0);
   const possible = session.homework.questions.reduce((n, q) => n + q.totalPoints, 0);
-  const final = possible > 0 ? Math.round((raw / possible) * session.homework.totalPoints * 100) / 100 : 0;
+  const base = possible > 0 ? Math.round((raw / possible) * session.homework.totalPoints * 100) / 100 : 0;
+  const final = Math.max(0, Math.round((base + adjustment) * 100) / 100);
   return { raw, possible, final };
 }

@@ -126,7 +126,7 @@ func buildExport(ctx context.Context, tx *queries, catalog export.Catalog, homew
 			for _, rec := range courseExportRows(book) {
 				report.Rows = append(report.Rows, export.Row{
 					Class: offering.Class, Student: rec.Student, Homework: &assignment,
-					Max: maxScore, Score: reportScore(rec, possible, maxScore), Complete: rec.Complete, Virtual: normalized,
+					Max: maxScore, Score: reportScore(rec, possible, hw.TotalPoints, maxScore), Complete: rec.Complete, Virtual: normalized,
 				})
 			}
 		}
@@ -158,7 +158,7 @@ func courseExportRows(book Gradebook) []grader.Record {
 	return book.Class.ExportRows(book.Records, false)
 }
 
-func reportScore(rec grader.Record, possible, maxScore float64) *float64 {
+func reportScore(rec grader.Record, possible, homeworkMax, maxScore float64) *float64 {
 	if len(rec.Grades) == 0 {
 		return nil
 	}
@@ -167,6 +167,12 @@ func reportScore(rec grader.Record, possible, maxScore float64) *float64 {
 		total += grade.Score
 	}
 	score := grader.ScaleScore(total, possible, maxScore)
+	if rec.Adjustment != 0 {
+		score = grader.AdjustedScore(total, possible, homeworkMax, rec.Adjustment)
+		if homeworkMax != maxScore {
+			score = grader.ScaleScore(score, homeworkMax, maxScore)
+		}
+	}
 	return &score
 }
 
